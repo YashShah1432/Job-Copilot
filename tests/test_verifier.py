@@ -8,6 +8,7 @@ from job_copilot.core.requirements import (
     AnyOfSkills,
     Experience,
     Requirements,
+    Workplace,
     drop_unsupported,
 )
 from job_copilot.core.settings import Config, Profile
@@ -45,6 +46,12 @@ def test_claims_without_support_in_the_jd_are_dropped() -> None:
     # Dashes and spacing may differ from the original.
     loose = Requirements(experience=Experience(min_years=3, quote="experience - with  python"))
     assert drop_unsupported(loose, JD) == loose
+
+
+def test_a_place_named_in_the_jd_needs_no_quote() -> None:
+    claimed = Requirements(workplace=Workplace(work_mode="Remote", locations=["Pune", "Paris"]))
+    kept = drop_unsupported(claimed, "Location: Pune")
+    assert kept.workplace == Workplace(locations=["Pune"])
 
 
 def test_skip_is_saved_and_rechecked_only_after_a_change(db: sqlite3.Connection) -> None:

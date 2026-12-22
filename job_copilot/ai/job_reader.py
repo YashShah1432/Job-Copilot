@@ -16,7 +16,7 @@ General rules
 - Report only what the text states. Never guess or use outside knowledge.
 - Report only firm requirements. Ignore anything preferred, desired, "good to have" or "a plus".
 - Each quote must be one short passage, copied exactly from the text, that proves the values
-  beside it.
+  beside it. Whenever you give a value, its quote is mandatory.
 - If something is not stated, use null, an empty list or false, and an empty quote.
 
 Fields

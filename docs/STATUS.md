@@ -48,7 +48,8 @@ tailoring and LaTeX). It is waiting for the user's experience details.
 ## Latest Changes
 
 - 2026-12-22: Confirmed JD checking with the real Groq API on two job descriptions (about $0.0003 and
-  7 seconds each). `--verify` now shows what the AI read; skills in the role summary are now included.
+  7 seconds each). `--verify` now shows what the AI read; skills in the role summary are now included,
+  and a location the AI gives without a quote is kept if the JD names it.
 - 2026-12-22: Decided the resume location rule; simplified the instructions for trying `--verify`.
 - 2026-12-22: Added the Groq client, JD reader, filters (including fresher mode) and verifier, plus
   `--verify` to check one JD from a file or the clipboard.

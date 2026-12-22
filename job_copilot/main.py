@@ -81,8 +81,10 @@ def print_requirements(needs: Requirements) -> None:
     skills = ", ".join(" or ".join(group.any_of) for group in needs.required_skills)
     print(f"  required skills: {skills or 'not stated'}")
     for name in ("experience", "education", "workplace", "authorisation", "notice"):
-        quote = getattr(needs, name).quote
-        print(f"  {name}: {quote or 'not stated'}")
+        found = getattr(needs, name).quote
+        if name == "workplace" and not found:
+            found = ", ".join(needs.workplace.locations)
+        print(f"  {name}: {found or 'not stated'}")
 
 
 def verify_text(source: str, listing: Listing) -> int:
