@@ -1,0 +1,46 @@
+[project]
+name = "job-copilot"
+version = "0.1.0"
+description = "Human-in-the-loop job application assistant"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+]
+
+[project.scripts]
+job-copilot = "job_copilot.main:launch_app"
+
+[dependency-groups]
+dev = [
+    "httpx2",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["job_copilot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "T20"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+".claude/hooks/*" = ["S603", "T20"]
+"job_copilot/main.py" = ["T20"]
+
+[tool.mypy]
+files = ["job_copilot", "tests"]
+strict = true

@@ -4,7 +4,7 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Day-0 setup. Next: build step 2 in [SPEC.md](SPEC.md) (database, config, profile, deduplication).
+Day-0 setup is complete. Next: build step 2 in [SPEC.md](SPEC.md) (database, config, profile, deduplication).
 
 ## Architecture Decisions
 
@@ -28,8 +28,11 @@ Day-0 setup. Next: build step 2 in [SPEC.md](SPEC.md) (database, config, profile
 - Its saved cookies are unencrypted until the session vault exists.
 - Groq limits are unconfirmed for this account. One table shows 100 requests/day, which would cap jobs.
 - Portal terms restrict automation, so accounts carry some risk of restriction.
+- `.env` deny rules cover Claude's file tools, not every script that could open the file.
 - The API has no token yet. Add it before any endpoint beyond health.
 
 ## Latest Changes
 
+- 2026-12-22: Added the walking skeleton: `--check`, `GET /api/health`, smoke test.
+- 2026-12-22: Added CLAUDE.md, two skills, `.env` deny rules and the ruff/mypy Stop hook.
 - 2026-12-22: Wrote the v1 spec and this status file.

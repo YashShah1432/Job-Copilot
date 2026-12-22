@@ -1,0 +1,21 @@
+# JobCopilot
+
+A desktop assistant that finds jobs, checks each job description against your profile, tailors your
+resume to it, and fills in the application. **You always review and submit it yourself.**
+
+Early development: only the environment check and health endpoint work so far.
+
+## Setup
+
+Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+uv run job-copilot --check
+uv run job-copilot          # then open http://127.0.0.1:8765/api/health
+uv run pytest
+```
+
+Your data stays in `~/.job-copilot`, outside this repository. Set `JOB_COPILOT_DATA_DIR` to move it.
+
+See [docs/SPEC.md](docs/SPEC.md) for the design and [docs/STATUS.md](docs/STATUS.md) for progress.
