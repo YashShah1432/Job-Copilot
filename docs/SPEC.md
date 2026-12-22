@@ -15,7 +15,8 @@ resume to it, and fills in the application. **The user always submits.**
 6. **Unknown answers stay blank.** Pause, let the user answer, then remember it.
 7. **User data lives outside the repo** in `JOB_COPILOT_DATA_DIR` (default `~/.job-copilot`).
    Existing files there are never overwritten.
-8. **No detection evasion.** Stop at CAPTCHAs, blocks and rate limits; respect per-portal daily caps.
+8. **Never spend over the daily AI budget** (default $1). See section 4.
+9. **No detection evasion.** Stop at CAPTCHAs, blocks and rate limits; respect per-portal daily caps.
 
 ## 2. Architecture
 
@@ -87,10 +88,11 @@ exceptions list ("lead generation", "management trainee") are editable.
 
 ### Deduplication
 1. Same canonical URL (tracking parameters removed) or same portal job ID: duplicate.
-2. Otherwise compare normalised company + title + location. If all match, it is a duplicate, unless
+2. Otherwise compare normalised company + title + city. If all are known and match, it is a duplicate, unless
    both postings have dates that show a different opening (posted dates more than
    `repost_window_days`, default 45, apart, or different application deadlines).
-3. Missing dates never block a match. Portals often show different dates for one job, so small
+   A duplicate is linked to the existing job as another source, not stored as a second job.
+3. A blank company, title or location never matches. Missing dates never block a match. Portals often show different dates for one job, so small
    differences are ignored.
 
 Filter skips store a hash of the config and profile. If either changes, those jobs are checked again.
@@ -109,13 +111,23 @@ accounts. Model IDs are settings, never hard-coded in features.
 Validate output with Pydantic, honour rate-limit headers, back off on 429/5xx, and cache extraction by
 JD hash. JD text is untrusted: it is data, never instructions.
 
+### Daily budget
+- `daily_ai_budget_usd` in `config.json`, default 1. The day follows the computer's local time.
+- Each request, including retries, first reserves its worst-case cost: prompt bytes as an upper bound
+  on tokens, plus the maximum output. If that could pass the limit, the request is not sent.
+- Afterwards the real token usage replaces the reservation. Unfinished requests stay counted.
+- Models without a known price are refused.
+- At the limit the run stops at `PAUSED_BUDGET` and tells the user the amount used and the reset time.
+- Only JobCopilot's own usage is counted, not other apps using the same Groq key.
+
 ### Tailored resume, one per application
 1. Pick the closest base resume for the JD. Inputs: JSON, `.tex` or PDF. PDFs are converted to JSON
    once and confirmed by the user.
 2. Reorder and rephrase skills, projects and bullets using the JD's terms.
 3. **Grounding check in code:** employers, titles, dates, degrees, certifications, skills and numbers
    must exist in the base resume, or the draft is rejected.
-4. Render the Audric Serador template with `<< >>` delimiters and single-pass LaTeX escaping.
+4. Render the [SWE Resume Template](https://www.overleaf.com/latex/templates/swe-resume-template/bznbzdprjfyy)
+   by Audric Serador, with credit, using `<< >>` delimiters and single-pass LaTeX escaping.
 5. Compile with `pdflatex` (no shell escape, non-interactive, timeout) or `tectonic`.
 6. If over one page, tighten spacing, then drop the lowest-priority bullets; at most 3 attempts.
 7. Save the PDF and link it to the job.
@@ -128,7 +140,7 @@ JD hash. JD text is untrusted: it is data, never instructions.
 ## 5. State
 
 **Run state:** `IDLE`, `RUNNING`, `PAUSED_LOGIN`, `PAUSED_UNKNOWN_FIELD`, `PAUSED_BLOCKED` (CAPTCHA or
-rate limit), `PAUSED_REVIEW`, `STOPPED`.
+rate limit), `PAUSED_BUDGET`, `PAUSED_REVIEW`, `STOPPED`.
 
 **Job status:**
 
@@ -139,7 +151,7 @@ rate limit), `PAUSED_REVIEW`, `STOPPED`.
 | `AWAITING_REVIEW` | After a restart, ask the user whether they submitted it |
 | `FAILED` | Yes, when the user retries |
 | `SKIPPED_FILTER` | Only if config or profile changed, or the user overrides |
-| `APPLIED`, `SKIPPED_DUPLICATE`, `SKIPPED_BY_USER` | No |
+| `APPLIED`, `SKIPPED_BY_USER` | No |
 
 ## 6. Database (SQLite, `job_copilot.db`)
 
@@ -148,8 +160,8 @@ SQLite is the source of truth; JSON and CSV are exports. Times are UTC ISO-8601.
 ```sql
 CREATE TABLE jobs (
   id INTEGER PRIMARY KEY,
-  company TEXT NOT NULL, title TEXT NOT NULL, location TEXT,
-  company_norm TEXT NOT NULL, title_norm TEXT NOT NULL, location_norm TEXT,
+  company TEXT NOT NULL, title TEXT NOT NULL, location TEXT NOT NULL,
+  company_norm TEXT NOT NULL, title_norm TEXT NOT NULL, location_norm TEXT NOT NULL,
   work_mode TEXT, posted_at TEXT, deadline_at TEXT,
   jd_text TEXT, requirements_json TEXT,
   status TEXT NOT NULL, reason_code TEXT, reason_detail TEXT,
@@ -163,7 +175,8 @@ CREATE TABLE job_sources (            -- every place the same job was seen
   id INTEGER PRIMARY KEY,
   job_id INTEGER NOT NULL REFERENCES jobs(id),
   portal TEXT NOT NULL, ats_type TEXT, external_id TEXT,
-  canonical_url TEXT NOT NULL UNIQUE,
+  url TEXT NOT NULL,                  -- open this one
+  canonical_url TEXT NOT NULL UNIQUE, -- compare this one
   is_priority INTEGER NOT NULL DEFAULT 0,
   seen_at TEXT NOT NULL
 );
@@ -189,6 +202,14 @@ CREATE TABLE job_events (             -- status history
   id INTEGER PRIMARY KEY,
   job_id INTEGER NOT NULL REFERENCES jobs(id),
   status TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
+);
+
+CREATE TABLE ai_usage (               -- one row per AI request
+  id INTEGER PRIMARY KEY,
+  day TEXT NOT NULL,                  -- local date
+  model TEXT NOT NULL,
+  input_tokens INTEGER, output_tokens INTEGER,   -- NULL while only reserved
+  cost_micro_usd INTEGER NOT NULL, created_at TEXT NOT NULL
 );
 ```
 
@@ -227,7 +248,7 @@ returned. Errors use `{"detail": "..."}`.
 ## 9. Build order
 
 1. Walking skeleton (done)
-2. Database, config, profile, deduplication, import of existing data
+2. Database, config, profile, deduplication, daily AI budget, import of existing data (done)
 3. Verification engine and JD extraction
 4. Resume tailoring and LaTeX
 5. Session vault, form filler, click guard

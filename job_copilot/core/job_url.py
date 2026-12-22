@@ -1,0 +1,96 @@
+"""Recognise job sites and reduce job links to one stable form."""
+
+import re
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
+
+PORTAL_DOMAINS = {
+    "hirist": ("hirist.tech",),
+    "instahyre": ("instahyre.com",),
+    "cutshort": ("cutshort.io",),
+    "weekday": ("weekday.works",),
+    "wellfound": ("wellfound.com",),
+    "naukri": ("naukri.com",),
+    "linkedin": ("linkedin.com",),
+    "glassdoor": ("glassdoor.com", "glassdoor.co.in"),
+    "foundit": ("foundit.in",),
+    "internshala": ("internshala.com",),
+    "unstop": ("unstop.com",),
+    "ycombinator": ("workatastartup.com", "ycombinator.com"),
+}
+ATS_DOMAINS = {
+    "greenhouse": ("greenhouse.io",),
+    "lever": ("lever.co",),
+    "ashby": ("ashbyhq.com",),
+    "workday": ("myworkdayjobs.com",),
+    "keka": ("keka.com",),
+    "smartrecruiters": ("smartrecruiters.com",),
+    "icims": ("icims.com",),
+    "taleo": ("taleo.net",),
+}
+
+_TRACKING_PARAMS = {
+    "fbclid",
+    "gclid",
+    "gh_src",
+    "lever-source",
+    "msclkid",
+    "refid",
+    "trackingid",
+    "trk",
+    "trkinfo",
+}
+_LINKEDIN_PATH = re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)/?")
+
+
+def _host(url: str) -> str:
+    try:
+        parts = urlsplit(url.strip())
+        host = parts.hostname
+    except ValueError:
+        host = None
+    if not host or parts.scheme.lower() not in ("http", "https"):
+        raise ValueError(f"Not a web address: {url!r}")
+    return host.removeprefix("www.")
+
+
+def identify_site(url: str) -> str:
+    """Key of the portal or ATS that owns the link, or "other"."""
+    host = _host(url)
+    for key, domains in (PORTAL_DOMAINS | ATS_DOMAINS).items():
+        if any(host == domain or host.endswith(f".{domain}") for domain in domains):
+            return key
+    return "other"
+
+
+def employer_host(url: str) -> str:
+    return _host(url)
+
+
+def external_id_from_url(url: str) -> str | None:
+    """The site's own job ID, where the link format is known."""
+    if identify_site(url) != "linkedin":
+        return None
+    parts = urlsplit(url.strip())
+    if match := _LINKEDIN_PATH.fullmatch(parts.path):
+        return match[1]
+    return parse_qs(parts.query).get("currentJobId", [None])[0]
+
+
+def canonical_url(url: str) -> str:
+    """One stable form per job link, for comparing. Open the original link instead."""
+    host = _host(url)
+    if identify_site(url) == "linkedin" and (job_id := external_id_from_url(url)):
+        return f"https://linkedin.com/jobs/view/{job_id}"
+
+    parts = urlsplit(url.strip())
+    params = sorted(
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key.lower() not in _TRACKING_PARAMS and not key.lower().startswith("utm_")
+    )
+    query = f"?{urlencode(params)}" if params else ""
+    # Some single-page sites keep the job in the fragment (#/job/7); others are just anchors.
+    fragment = f"#{parts.fragment}" if parts.fragment.startswith(("/", "!/")) else ""
+    port = f":{parts.port}" if parts.port else ""
+    path = parts.path.rstrip("/") or ("/" if fragment else "")
+    return f"https://{host}{port}{path}{query}{fragment}"

@@ -1,0 +1,274 @@
+"""Job records: deduplication, status and history."""
+
+import re
+import sqlite3
+import unicodedata
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict
+
+from job_copilot.core.database import transaction, utc_text
+from job_copilot.core.job_url import (
+    ATS_DOMAINS,
+    PORTAL_DOMAINS,
+    canonical_url,
+    employer_host,
+    external_id_from_url,
+    identify_site,
+)
+
+_COMPANY_SUFFIXES = {
+    "co",
+    "corp",
+    "corporation",
+    "gmbh",
+    "inc",
+    "incorporated",
+    "limited",
+    "llc",
+    "llp",
+    "ltd",
+    "private",
+    "pvt",
+}
+_CITY_ALIASES = {
+    "bangalore": "bengaluru",
+    "bombay": "mumbai",
+    "gurgaon": "gurugram",
+    "madras": "chennai",
+}
+
+
+class JobStatus(StrEnum):
+    DISCOVERED = "DISCOVERED"
+    READY = "READY"
+    IN_PROGRESS = "IN_PROGRESS"
+    AWAITING_REVIEW = "AWAITING_REVIEW"
+    FAILED = "FAILED"
+    SKIPPED_FILTER = "SKIPPED_FILTER"
+    SKIPPED_BY_USER = "SKIPPED_BY_USER"
+    APPLIED = "APPLIED"
+
+
+class JobPosting(BaseModel):
+    """A job as seen on one site. Blank text means the site did not say."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    portal: str
+    url: str
+    external_id: str | None = None
+    company: str = ""
+    title: str = ""
+    location: str = ""
+    work_mode: str | None = None
+    posted_at: date | None = None
+    deadline_at: date | None = None
+    is_priority: bool = False
+
+
+@dataclass(frozen=True)
+class RecordResult:
+    job_id: int
+    is_new: bool
+
+
+def _normalise(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).casefold()
+    # Keep + and # so that C, C++ and C# stay different.
+    return " ".join(re.sub(r"[^\w+#]+", " ", text).split())
+
+
+def normalise_company(name: str) -> str:
+    words = _normalise(name).split()
+    while len(words) > 1 and words[-1] in _COMPANY_SUFFIXES:
+        words.pop()
+    return " ".join(words)
+
+
+def normalise_location(location: str) -> str:
+    """City only: sites disagree on how much of "Pune, Maharashtra, India" they show."""
+    city = _normalise(re.sub(r"\(.*?\)", " ", location).split(",")[0])
+    return _CITY_ALIASES.get(city, city)
+
+
+def _scoped_external_id(posting: JobPosting) -> str | None:
+    external_id = posting.external_id or external_id_from_url(posting.url)
+    if external_id and posting.portal not in PORTAL_DOMAINS:
+        # Two employers on one ATS can both have a job "JR1".
+        return f"{employer_host(posting.url)}:{external_id}"
+    return external_id
+
+
+class JobStore:
+    def __init__(self, conn: sqlite3.Connection, repost_window_days: int = 45) -> None:
+        self._conn = conn
+        self._repost_window = timedelta(days=repost_window_days)
+
+    def record(
+        self,
+        posting: JobPosting,
+        status: JobStatus = JobStatus.DISCOVERED,
+        seen_at: datetime | None = None,
+    ) -> RecordResult:
+        """Save a posting, or link it to the job it duplicates."""
+        now = utc_text(seen_at)
+        canonical = canonical_url(posting.url)
+        external_id = _scoped_external_id(posting)
+        site = identify_site(posting.url)
+
+        with transaction(self._conn):
+            job_id = self._find_duplicate(posting, canonical, external_id)
+            is_new = job_id is None
+            if job_id is None:
+                job_id = self._insert(posting, status, now)
+            else:
+                self._fill_blanks(job_id, posting, now)
+            self._conn.execute(
+                """INSERT INTO job_sources
+                     (job_id, portal, ats_type, external_id,
+                      url, canonical_url, is_priority, seen_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT DO NOTHING""",
+                (
+                    job_id,
+                    posting.portal,
+                    site if site in ATS_DOMAINS else None,
+                    external_id,
+                    posting.url,
+                    canonical,
+                    posting.is_priority,
+                    now,
+                ),
+            )
+        return RecordResult(job_id, is_new)
+
+    def get(self, job_id: int) -> sqlite3.Row:
+        row: sqlite3.Row | None = self._conn.execute(
+            "SELECT * FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(job_id)
+        return row
+
+    def should_process(self, job_id: int, current_filter_hash: str) -> bool:
+        """Whether automation may work on this job without the user asking again."""
+        job = self.get(job_id)
+        if job["status"] == JobStatus.SKIPPED_FILTER:
+            return bool(job["filter_hash"] != current_filter_hash)
+        return job["status"] in (JobStatus.DISCOVERED, JobStatus.READY)
+
+    def set_status(
+        self,
+        job_id: int,
+        status: JobStatus,
+        *,
+        reason_code: str | None = None,
+        detail: str | None = None,
+        filter_hash: str | None = None,
+    ) -> None:
+        now = utc_text()
+        with transaction(self._conn):
+            if self.get(job_id)["status"] == JobStatus.APPLIED and status != JobStatus.APPLIED:
+                raise ValueError(f"Job {job_id} is already applied.")
+            self._conn.execute(
+                """UPDATE jobs SET status = ?, reason_code = ?, reason_detail = ?,
+                     filter_hash = ?, updated_at = ? WHERE id = ?""",
+                (status, reason_code, detail, filter_hash, now, job_id),
+            )
+            self._add_event(job_id, status, reason_code or detail, now)
+
+    def count_by_status(self) -> dict[str, int]:
+        rows = self._conn.execute(
+            "SELECT status, COUNT(*) AS total FROM jobs GROUP BY status ORDER BY status"
+        )
+        return {row["status"]: row["total"] for row in rows}
+
+    def _find_duplicate(
+        self, posting: JobPosting, canonical: str, external_id: str | None
+    ) -> int | None:
+        row = self._conn.execute(
+            """SELECT job_id FROM job_sources
+               WHERE canonical_url = ? OR (portal = ? AND external_id = ?)""",
+            (canonical, posting.portal, external_id),
+        ).fetchone()
+        if row:
+            return int(row["job_id"])
+
+        identity = (
+            normalise_company(posting.company),
+            _normalise(posting.title),
+            normalise_location(posting.location),
+        )
+        if not all(identity):
+            return None
+        candidates = self._conn.execute(
+            """SELECT id, posted_at, deadline_at FROM jobs
+               WHERE company_norm = ? AND title_norm = ? AND location_norm = ?
+               ORDER BY id DESC""",
+            identity,
+        )
+        return next((int(c["id"]) for c in candidates if not self._is_repost(c, posting)), None)
+
+    def _is_repost(self, job: sqlite3.Row, posting: JobPosting) -> bool:
+        """Whether the dates show a separate opening. Missing dates prove nothing."""
+        deadline = posting.deadline_at
+        if job["deadline_at"] and deadline and job["deadline_at"] != deadline.isoformat():
+            return True
+        if job["posted_at"] and posting.posted_at:
+            gap = abs(date.fromisoformat(job["posted_at"]) - posting.posted_at)
+            return gap > self._repost_window
+        return False
+
+    def _insert(self, posting: JobPosting, status: JobStatus, now: str) -> int:
+        cursor = self._conn.execute(
+            """INSERT INTO jobs
+                 (company, title, location, company_norm, title_norm, location_norm,
+                  work_mode, posted_at, deadline_at, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (*self._details(posting), status, now, now),
+        )
+        job_id = cursor.lastrowid
+        if job_id is None:
+            raise RuntimeError("SQLite returned no row ID.")
+        self._add_event(job_id, status, None, now)
+        return job_id
+
+    def _fill_blanks(self, job_id: int, posting: JobPosting, now: str) -> None:
+        self._conn.execute(
+            """UPDATE jobs SET
+                 company = COALESCE(NULLIF(company, ''), ?),
+                 title = COALESCE(NULLIF(title, ''), ?),
+                 location = COALESCE(NULLIF(location, ''), ?),
+                 company_norm = COALESCE(NULLIF(company_norm, ''), ?),
+                 title_norm = COALESCE(NULLIF(title_norm, ''), ?),
+                 location_norm = COALESCE(NULLIF(location_norm, ''), ?),
+                 work_mode = COALESCE(work_mode, ?),
+                 posted_at = COALESCE(posted_at, ?),
+                 deadline_at = COALESCE(deadline_at, ?),
+                 updated_at = ?
+               WHERE id = ?""",
+            (*self._details(posting), now, job_id),
+        )
+
+    @staticmethod
+    def _details(posting: JobPosting) -> tuple[str | None, ...]:
+        return (
+            posting.company,
+            posting.title,
+            posting.location,
+            normalise_company(posting.company),
+            _normalise(posting.title),
+            normalise_location(posting.location),
+            posting.work_mode,
+            posting.posted_at.isoformat() if posting.posted_at else None,
+            posting.deadline_at.isoformat() if posting.deadline_at else None,
+        )
+
+    def _add_event(self, job_id: int, status: JobStatus, detail: str | None, now: str) -> None:
+        self._conn.execute(
+            "INSERT INTO job_events (job_id, status, detail, created_at) VALUES (?, ?, ?, ?)",
+            (job_id, status, detail, now),
+        )

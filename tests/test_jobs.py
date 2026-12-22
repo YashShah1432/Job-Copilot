@@ -1,0 +1,143 @@
+import sqlite3
+from datetime import date
+from typing import Any
+
+import pytest
+
+from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
+
+
+def posting(**changes: Any) -> JobPosting:
+    values: dict[str, Any] = {
+        "portal": "linkedin",
+        "url": "https://www.linkedin.com/jobs/view/1",
+        "company": "Acme Technologies Pvt. Ltd.",
+        "title": "Software Engineer",
+        "location": "Bengaluru, Karnataka, India",
+    }
+    return JobPosting(**(values | changes))
+
+
+def elsewhere(**changes: Any) -> JobPosting:
+    """The same job, seen on Naukri."""
+    values = {"portal": "naukri", "url": "https://www.naukri.com/job-9", "external_id": "9"}
+    return posting(**(values | changes))
+
+
+def test_same_url_or_id_is_one_job(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    first = store.record(posting())
+    again = store.record(posting(url="https://in.linkedin.com/jobs/view/se-at-acme-1?trk=a"))
+    assert first.is_new
+    assert not again.is_new
+    assert again.job_id == first.job_id
+
+
+def test_same_job_on_another_portal_is_a_duplicate(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    first = store.record(posting())
+    other = store.record(elsewhere(company="ACME Technologies", location="Bangalore"))
+    assert (other.job_id, other.is_new) == (first.job_id, False)
+    portals = [r["portal"] for r in db.execute("SELECT portal FROM job_sources ORDER BY id")]
+    assert portals == ["linkedin", "naukri"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"company": "Other"},
+        {"title": "Software Engineer II"},
+        {"location": "Pune"},
+        {"location": ""},
+    ],
+)
+def test_any_different_or_missing_field_is_a_new_job(
+    db: sqlite3.Connection, changes: dict[str, str]
+) -> None:
+    store = JobStore(db)
+    store.record(posting())
+    assert store.record(elsewhere(**changes)).is_new
+
+
+def test_blank_details_never_match_each_other(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    blank = {"company": "", "title": "", "location": ""}
+    store.record(posting(**blank))
+    assert store.record(elsewhere(**blank)).is_new
+
+
+def test_symbols_in_titles_matter(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    store.record(posting(title="C++ Developer"))
+    assert store.record(elsewhere(title="C# Developer")).is_new
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "is_new"),
+    [
+        ({"posted_at": date(2026, 12, 1)}, {"posted_at": date(2026, 12, 6)}, False),
+        ({"posted_at": date(2026, 9, 1)}, {"posted_at": date(2026, 12, 1)}, True),
+        ({"posted_at": date(2026, 9, 1)}, {}, False),
+        ({"deadline_at": date(2026, 9, 1)}, {"deadline_at": date(2026, 12, 1)}, True),
+    ],
+)
+def test_dates_only_separate_reposts(
+    db: sqlite3.Connection, first: dict[str, date], second: dict[str, date], is_new: bool
+) -> None:
+    store = JobStore(db)
+    store.record(posting(**first))
+    assert store.record(elsewhere(**second)).is_new is is_new
+
+
+def test_ats_ids_are_scoped_to_the_employer(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    for company in ("one", "two"):
+        result = store.record(
+            posting(
+                portal="workday",
+                url=f"https://{company}.wd3.myworkdayjobs.com/job/JR1",
+                external_id="JR1",
+                company=company,
+            )
+        )
+        assert result.is_new
+
+
+def test_seeing_a_job_again_fills_blanks_only(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    job_id = store.record(posting(company="", title="Kept")).job_id
+    store.record(posting(company="Acme", title="Ignored"))
+    job = store.get(job_id)
+    assert (job["company"], job["company_norm"], job["title"]) == ("Acme", "acme", "Kept")
+
+
+def test_which_jobs_are_processed(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    job_id = store.record(posting()).job_id
+    assert store.should_process(job_id, "v1")
+
+    store.set_status(
+        job_id, JobStatus.SKIPPED_FILTER, reason_code="TITLE_MISMATCH", filter_hash="v1"
+    )
+    assert not store.should_process(job_id, "v1")
+    assert store.should_process(job_id, "v2")
+
+    for status in (JobStatus.FAILED, JobStatus.SKIPPED_BY_USER, JobStatus.APPLIED):
+        store.set_status(job_id, status)
+        assert not store.should_process(job_id, "v3")
+
+
+def test_applied_is_final_and_history_is_kept(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    job_id = store.record(posting()).job_id
+    store.set_status(job_id, JobStatus.APPLIED)
+    with pytest.raises(ValueError, match="already applied"):
+        store.set_status(job_id, JobStatus.READY)
+    events = [r["status"] for r in db.execute("SELECT status FROM job_events ORDER BY id")]
+    assert events == ["DISCOVERED", "APPLIED"]
+    assert store.count_by_status() == {"APPLIED": 1}
+
+
+def test_unknown_job(db: sqlite3.Connection) -> None:
+    with pytest.raises(KeyError):
+        JobStore(db).set_status(999, JobStatus.READY)

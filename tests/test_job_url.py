@@ -1,0 +1,45 @@
+import pytest
+
+from job_copilot.core.job_url import canonical_url, external_id_from_url, identify_site
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://in.linkedin.com/jobs/view/sde-at-acme-42?trk=x",
+            "https://linkedin.com/jobs/view/42",
+        ),
+        ("https://www.linkedin.com/jobs/view/42/", "https://linkedin.com/jobs/view/42"),
+        (
+            "https://www.linkedin.com/jobs/search/?currentJobId=42&refId=z",
+            "https://linkedin.com/jobs/view/42",
+        ),
+        (
+            " HTTP://WWW.Example.com/Jobs/1/?utm_source=a&b=2&a=1#top ",
+            "https://example.com/Jobs/1?a=1&b=2",
+        ),
+        ("https://acme.com/careers?gh_jid=7&gh_src=q", "https://acme.com/careers?gh_jid=7"),
+        ("https://acme.com/#/job/7", "https://acme.com/#/job/7"),
+    ],
+)
+def test_canonical_url(url: str, expected: str) -> None:
+    assert canonical_url(url) == expected
+
+
+@pytest.mark.parametrize("url", ["", "not a url", "javascript:alert(1)", "file:///C:/x"])
+def test_rejects_non_web_urls(url: str) -> None:
+    with pytest.raises(ValueError, match="web address"):
+        canonical_url(url)
+
+
+def test_identify_site() -> None:
+    assert identify_site("https://in.linkedin.com/jobs/view/1") == "linkedin"
+    assert identify_site("https://www.glassdoor.co.in/job/1") == "glassdoor"
+    assert identify_site("https://acme.wd3.myworkdayjobs.com/x") == "workday"
+    assert identify_site("https://notlinkedin.com/jobs/view/1") == "other"
+
+
+def test_external_id_only_for_known_formats() -> None:
+    assert external_id_from_url("https://www.linkedin.com/jobs/view/sde-ii-at-acme-42") == "42"
+    assert external_id_from_url("https://example.com/jobs/42") is None

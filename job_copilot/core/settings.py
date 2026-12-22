@@ -1,0 +1,114 @@
+"""The user's filters (`config.json`) and profile (`profile.json`)."""
+
+import hashlib
+import json
+import os
+import shutil
+from decimal import Decimal
+from pathlib import Path
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from job_copilot.core.job_url import PORTAL_DOMAINS
+
+SENIORITY_TAGS = [
+    "senior",
+    "sr",
+    "lead",
+    "manager",
+    "director",
+    "principal",
+    "staff",
+    "head",
+    "architect",
+    "vp",
+    "vice president",
+    "chief",
+    "ii",
+    "iii",
+    "iv",
+]
+
+
+class _Settings(BaseModel):
+    # Reject unknown names, so a typo is reported instead of silently ignored.
+    model_config = ConfigDict(extra="forbid")
+
+
+class Config(_Settings):
+    """What the user wants. An empty list means no restriction."""
+
+    enabled_portals: list[str] = Field(default_factory=lambda: list(PORTAL_DOMAINS))
+    job_titles: list[str] = []
+    preferred_locations: list[str] = []
+    work_modes: list[Literal["Remote", "Hybrid", "Onsite"]] = ["Remote", "Hybrid", "Onsite"]
+    min_experience: float = Field(default=0, ge=0)
+    max_experience: float | None = Field(default=None, ge=0)
+    posted_within_days: int | None = Field(default=None, ge=0)
+    blacklisted_companies: list[str] = []
+    excluded_keywords: list[str] = []
+    fresher_mode: bool = False
+    seniority_tags: list[str] = Field(default_factory=lambda: list(SENIORITY_TAGS))
+    seniority_exceptions: list[str] = ["lead generation", "management trainee"]
+    repost_window_days: int = Field(default=45, ge=0)
+    daily_ai_budget_usd: Decimal = Field(default=Decimal(1), ge=0)
+    priority_urls: list[str] = []
+
+    @field_validator("enabled_portals")
+    @classmethod
+    def _known_portals(cls, portals: list[str]) -> list[str]:
+        if unknown := set(portals) - set(PORTAL_DOMAINS):
+            raise ValueError(f"unknown portals: {', '.join(sorted(unknown))}")
+        return portals
+
+    @model_validator(mode="after")
+    def _experience_range(self) -> Self:
+        if self.max_experience is not None and self.max_experience < self.min_experience:
+            raise ValueError("max_experience is below min_experience")
+        return self
+
+
+class Education(_Settings):
+    degree: str
+    field: str = ""
+    institution: str = ""
+    graduation_year: int | None = None
+
+
+class Profile(_Settings):
+    """Who the user is. None or an empty list means not filled in yet."""
+
+    years_experience: float | None = Field(default=None, ge=0)
+    skills: list[str] = []
+    education: list[Education] = []
+    current_location: str = ""
+    notice_period_days: int | None = Field(default=None, ge=0)
+    work_authorised_countries: list[str] = []
+
+
+def load_settings[T: _Settings](path: Path, model: type[T]) -> T:
+    """Read settings, or return defaults if the file does not exist."""
+    if not path.exists():
+        return model()
+    return model.model_validate_json(path.read_text(encoding="utf-8-sig"))
+
+
+def save_settings(path: Path, settings: _Settings) -> None:
+    """Replace the file in one step, keeping the previous version as `.bak`."""
+    if path.exists():
+        shutil.copy2(path, path.with_name(f"{path.name}.bak"))
+    temporary = path.with_name(f"{path.name}.tmp")
+    data = settings.model_dump(mode="json")
+    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def filter_hash(config: Config, profile: Profile) -> str:
+    """Changes when a job skipped earlier might now pass."""
+    filters = config.model_dump(
+        mode="json",
+        exclude={"enabled_portals", "priority_urls", "repost_window_days", "daily_ai_budget_usd"},
+    )
+    data = json.dumps([filters, profile.model_dump(mode="json")], sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
