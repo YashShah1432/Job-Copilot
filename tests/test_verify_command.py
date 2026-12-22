@@ -35,6 +35,8 @@ def test_verify_prints_the_decision_and_cost(
 
     assert main.launch_app(["--verify", str(jd_file), "--title", "Software Engineer"]) == 0
     output = capsys.readouterr().out
+    assert "  experience: 3+ years of experience" in output
+    assert "  required skills: not stated" in output
     assert "SKIP: EXPERIENCE_MISMATCH" in output
     assert "you have 1" in output
     assert "AI cost: $0.00035" in output

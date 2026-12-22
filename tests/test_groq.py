@@ -105,6 +105,13 @@ def test_waits_and_retries_without_double_charging(db: sqlite3.Connection) -> No
     assert groq.budget.spent_today() == Decimal("0.00035")
 
 
+def test_retries_a_malformed_answer_and_counts_both_requests(db: sqlite3.Connection) -> None:
+    error = {"error": {"message": "Failed to generate JSON", "code": "json_validate_failed"}}
+    groq = Groq(db, httpx2.Response(400, json=error), success())
+    assert groq.read(JD).experience.max_years == 2
+    assert groq.budget.spent_today() > Decimal("0.00035")
+
+
 def test_does_not_wait_for_a_long_rate_limit(db: sqlite3.Connection) -> None:
     groq = Groq(db, httpx2.Response(429, headers={"retry-after": "3600"}))
     with pytest.raises(AiError, match="rate limit"):
@@ -117,6 +124,12 @@ def test_a_timeout_may_have_been_charged_so_it_still_counts(db: sqlite3.Connecti
     groq = Groq(db, httpx2.ReadTimeout("slow"), httpx2.DecodingError("bad"), success())
     groq.read(JD)
     assert groq.budget.spent_today() > Decimal("0.00035")
+
+
+def test_refusals_show_groqs_reason(db: sqlite3.Connection) -> None:
+    groq = Groq(db, httpx2.Response(400, json={"error": {"message": "Unknown field"}}))
+    with pytest.raises(AiError, match=r"\(400\): Unknown field"):
+        groq.read(JD)
 
 
 @pytest.mark.parametrize(

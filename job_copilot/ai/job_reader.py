@@ -34,7 +34,9 @@ Fields
   in, a country.
 - notice.max_days: the longest accepted notice period. "Immediate joiners only" is 0.
 - required_skills: concrete technologies, languages and tools only, not soft skills. Write each one
-  exactly as in the text. Put alternatives together: "Java or Python" is one entry with both.
+  exactly as in the text. Look through the whole text, including the role summary and duties.
+  "Working knowledge of" counts as required. Anything "a plus" or "preferred" does not.
+  Put alternatives together: "Java or Python" and "Java / Python" are one entry with both.
   Separate skills are separate entries.
 """
 

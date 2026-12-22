@@ -19,6 +19,7 @@ from job_copilot.core.health import run_health_checks
 from job_copilot.core.jobs import JobStore
 from job_copilot.core.legacy_import import import_ledger
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.requirements import Requirements
 from job_copilot.core.settings import Config, Profile, load_settings, save_settings
 from job_copilot.core.verifier import assess
 from job_copilot.ui.server import create_app
@@ -75,6 +76,15 @@ def print_status() -> int:
     return 0
 
 
+def print_requirements(needs: Requirements) -> None:
+    print("Read from the job description:")
+    skills = ", ".join(" or ".join(group.any_of) for group in needs.required_skills)
+    print(f"  required skills: {skills or 'not stated'}")
+    for name in ("experience", "education", "workplace", "authorisation", "notice"):
+        quote = getattr(needs, name).quote
+        print(f"  {name}: {quote or 'not stated'}")
+
+
 def verify_text(source: str, listing: Listing) -> int:
     """Check one job description against the filters and profile, without saving it."""
     data_dir = get_user_data_dir()
@@ -92,21 +102,25 @@ def verify_text(source: str, listing: Listing) -> int:
         httpx2.Client(timeout=60) as http,
     ):
         budget = AiBudget(conn, config.daily_ai_budget_usd)
-        before = budget.spent_today()
         try:
             raw = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
             reader = JobReader(GroqClient(load_ai_settings(data_dir), budget, http))
             text = raw.decode("utf-8-sig", errors="replace")
-            verdict = assess(listing, text, config, profile, reader)
+
+            def read_and_print(jd_text: str) -> Requirements:
+                needs = reader(jd_text)
+                print_requirements(needs)
+                return needs
+
+            verdict = assess(listing, text, config, profile, read_and_print)
         except (AiError, DailyBudgetReachedError, OSError, ValueError) as error:
             print(error)
             return 1
-        cost = budget.spent_today() - before
 
     print("PROCEED" if verdict.passed else f"SKIP: {verdict.reason}\n{verdict.detail}")
     for note in verdict.notes:
         print(f"  note: {note}")
-    print(f"AI cost: ${cost:.5f}")
+    print(f"AI cost: ${budget.spent_here():.5f}")
     return 0
 
 

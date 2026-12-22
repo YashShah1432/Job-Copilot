@@ -144,7 +144,11 @@ class GroqClient:
                 elif response.status_code == 401:
                     raise AiError("Groq rejected the API key. Check GROQ_API_KEY.")
                 else:
-                    raise AiError(f"Groq refused the request (error {response.status_code}).")
+                    code, message = _error_details(response)
+                    if code != "json_validate_failed":
+                        raise AiError(f"Groq refused the request ({code}): {message}")
+                    # The model wrote a malformed answer; another try usually works.
+                    problem = "Groq could not produce a valid answer."
             if attempt < ATTEMPTS - 1:
                 self._sleep(wait)
         raise AiError(f"{problem} Gave up after {ATTEMPTS} attempts.")
@@ -159,6 +163,15 @@ class GroqClient:
             return str(data["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise AiError("Groq sent a reply that could not be read.") from error
+
+
+def _error_details(response: httpx2.Response) -> tuple[str, str]:
+    """Groq's error code and message, or the HTTP status if there is none."""
+    try:
+        error = response.json()["error"]
+        return str(error.get("code") or response.status_code), str(error["message"])[:300]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return str(response.status_code), "no details given"
 
 
 def _retry_after(response: httpx2.Response) -> float | None:

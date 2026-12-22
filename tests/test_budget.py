@@ -35,6 +35,15 @@ def test_blocks_before_the_limit_is_passed(db: sqlite3.Connection) -> None:
     assert ai.spent_today() < 1
 
 
+def test_own_cost_excludes_other_runs(db: sqlite3.Connection) -> None:
+    mine, other = budget(db), budget(db)
+    other.settle(other.reserve(SMALL, "x", 10), 1_000_000, 0)
+    mine.settle(mine.reserve(SMALL, "x", 10), 100_000, 0)
+    mine.release(mine.reserve(SMALL, "x", 10))
+    assert mine.spent_here() == Decimal("0.017")
+    assert mine.spent_today() == Decimal("0.187")
+
+
 def test_unfinished_calls_still_count(db: sqlite3.Connection) -> None:
     ai = budget(db, limit="0.001")
     ai.reserve(SMALL, "x", 1500)

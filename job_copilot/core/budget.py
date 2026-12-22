@@ -58,6 +58,7 @@ class AiBudget:
         self._conn = conn
         self.daily_limit_usd = daily_limit_usd
         self._now = now
+        self._own_costs: dict[int, int] = {}
 
     def spent_today(self) -> Decimal:
         """Dollars spent today (local time), including requests still running."""
@@ -65,6 +66,10 @@ class AiBudget:
             "SELECT COALESCE(SUM(cost_micro_usd), 0) FROM ai_usage WHERE day = ?", (self._today(),)
         ).fetchone()
         return Decimal(row[0]) / MICRO
+
+    def spent_here(self) -> Decimal:
+        """Dollars spent through this object only, not by other runs at the same time."""
+        return Decimal(sum(self._own_costs.values())) / MICRO
 
     def reserve(self, model: str, prompt: str, max_output_tokens: int) -> int:
         """Set aside the most this request can cost, or raise DailyBudgetReachedError."""
@@ -85,6 +90,7 @@ class AiBudget:
             )
         if cursor.lastrowid is None:
             raise RuntimeError("SQLite returned no row ID.")
+        self._own_costs[cursor.lastrowid] = cost
         return cursor.lastrowid
 
     def settle(self, reservation: int, input_tokens: int, output_tokens: int) -> None:
@@ -95,22 +101,20 @@ class AiBudget:
             ).fetchone()
             if row is None:
                 raise KeyError(reservation)
+            cost = _cost_micro_usd(row["model"], input_tokens, output_tokens)
             self._conn.execute(
                 """UPDATE ai_usage SET input_tokens = ?, output_tokens = ?, cost_micro_usd = ?
                    WHERE id = ?""",
-                (
-                    input_tokens,
-                    output_tokens,
-                    _cost_micro_usd(row["model"], input_tokens, output_tokens),
-                    reservation,
-                ),
+                (input_tokens, output_tokens, cost, reservation),
             )
+        self._own_costs[reservation] = cost
 
     def release(self, reservation: int) -> None:
         """Cancel a reservation. Only for requests the provider rejected without charging."""
         self._conn.execute(
             "DELETE FROM ai_usage WHERE id = ? AND input_tokens IS NULL", (reservation,)
         )
+        self._own_costs.pop(reservation, None)
 
     def _today(self) -> str:
         return self._now().date().isoformat()

@@ -5,7 +5,7 @@ Read at the start of every task. Update `Latest Changes` at the end.
 ## Current Focus
 
 Build step 3 (JD reading and verification) is complete. Next: step 4 in [SPEC.md](SPEC.md) (resume
-tailoring and LaTeX). First confirm step 3 against the real Groq API with `--verify`.
+tailoring and LaTeX). It is waiting for the user's experience details.
 
 ## Architecture Decisions
 
@@ -30,8 +30,7 @@ tailoring and LaTeX). First confirm step 3 against the real Groq API with `--ver
 - Resume template: only its main file is shown on Overleaf; section files must be recreated to match
   the sample PDF. Overleaf lists CC BY 4.0, the source header says MIT. Credit the author.
 - The only known base resume is a PDF; it needs a one-time import to JSON.
-- The Groq client is tested only against a fake server. Not yet confirmed with the real API: that it
-  accepts our schema, and that reasoning tokens fall within `max_completion_tokens`. If they do not, one
+- Not confirmed: that Groq counts reasoning tokens within `max_completion_tokens`. If it does not, one
   request could pass the daily limit by a fraction of a cent.
 - Groq's docs conflict on limits for paid accounts (one table: 100 requests/day, 8K tokens/minute).
 - The $1 limit cannot see spending by other apps on the same Groq key.
@@ -48,6 +47,8 @@ tailoring and LaTeX). First confirm step 3 against the real Groq API with `--ver
 
 ## Latest Changes
 
+- 2026-12-22: Confirmed JD checking with the real Groq API on two job descriptions (about $0.0003 and
+  7 seconds each). `--verify` now shows what the AI read; skills in the role summary are now included.
 - 2026-12-22: Decided the resume location rule; simplified the instructions for trying `--verify`.
 - 2026-12-22: Added the Groq client, JD reader, filters (including fresher mode) and verifier, plus
   `--verify` to check one JD from a file or the clipboard.
