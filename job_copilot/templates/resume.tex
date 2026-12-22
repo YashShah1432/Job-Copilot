@@ -1,0 +1,121 @@
+%-------------------------
+% Based on "SWE Resume Template"
+% Author : Audric Serador
+% https://www.overleaf.com/latex/templates/swe-resume-template/bznbzdprjfyy
+% Inspired by: https://github.com/sb2nov/resume
+% License : MIT
+%------------------------
+\documentclass[letterpaper,<< size >>pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{fontawesome5}
+\usepackage[empty]{fullpage}
+\usepackage{titlesec}
+\usepackage[usenames,dvipsnames]{xcolor}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage[english]{babel}
+\usepackage{tabularx}
+\input{glyphtounicode}
+\usepackage[default]{lato}
+
+\pagestyle{empty}
+\addtolength{\oddsidemargin}{-0.5in}
+\addtolength{\evensidemargin}{-0.5in}
+\addtolength{\textwidth}{1in}
+\addtolength{\topmargin}{-.5in}
+\addtolength{\textheight}{1.0in}
+\urlstyle{same}
+\raggedbottom
+\raggedright
+\setlength{\tabcolsep}{0in}
+\setlength{\parindent}{0in}
+
+\titleformat{\section}{\raggedright\large}{}{0em}{}[\color{black}\titlerule]
+\titlespacing*{\section}{0pt}{6pt}{4pt}
+\pdfgentounicode=1
+
+\newcommand{\entry}[4]{%
+  \begin{tabular*}{\linewidth}[t]{l@{\extracolsep{\fill}}r}
+    \textbf{#1} & #2 \\
+    \textit{\small #3} & \textit{\small #4}
+  \end{tabular*}\par}
+\newlist{entries}{itemize}{1}
+\setlist[entries]{label={},leftmargin=0.12in,rightmargin=0.06in,topsep=0pt,itemsep=3pt,parsep=0pt,partopsep=0pt}
+\newlist{points}{itemize}{1}
+\setlist[points]{label=\textbullet,leftmargin=0.27in,topsep=1pt,itemsep=0pt,parsep=0pt,partopsep=0pt,before=\small}
+
+\begin{document}
+
+\begin{center}
+  {\Huge\bfseries << r.contact.name >>}\\[3pt]
+  \small
+  \faPhone*\ << r.contact.phone >> \quad
+  \faEnvelope\ \href{<< ("mailto:" ~ r.contact.email) | url >>}{<< r.contact.email >>}
+<% for link in r.contact.links %>
+  \quad << link.text | icon >>\ \href{<< link.url | url >>}{<< link.text >>}
+<% endfor %>
+<% if show_city %>
+  \quad \faMapMarker*\ << r.contact.city >>
+<% endif %>
+\end{center}
+\vspace{-6pt}
+
+\section{Summary}
+{\small << r.summary >>\par}
+
+\section{Experience}
+\begin{entries}
+<% for job in r.experience %>
+  \item \entry{<< job.company >>}{<< job.dates >>}{<< job.role >>}{<< job.location >>}
+  \begin{points}
+<% for bullet in job.bullets %>
+    \item << bullet >>
+<% endfor %>
+  \end{points}
+<% endfor %>
+\end{entries}
+
+\section{Projects}
+\begin{entries}
+<% for project in r.projects %>
+  \item {\small\textbf{<< project.name >>}
+<% if project.link %>
+  \,\textbar\, \textbf{\href{<< project.link.url | url >>}{[<< project.link.text >>]}}
+<% endif %>
+  \,\textbar\, \textit{<< project.technologies | join(", ") >>}\par}
+  \begin{points}
+<% for bullet in project.bullets %>
+    \item << bullet >>
+<% endfor %>
+  \end{points}
+<% endfor %>
+\end{entries}
+
+\section{Technical Skills}
+\begin{entries}
+  \item \small
+<% for group in r.skills %>
+  \textbf{<< group.name >>}: << group.skills | join(", ") >>\par
+<% endfor %>
+\end{entries}
+
+\section{Education}
+\begin{entries}
+<% for school in r.education %>
+  \item \entry{<< school.institution >>}{<< school.dates >>}{<< school.degree >>}{<< school.location >>}
+<% endfor %>
+\end{entries}
+
+<% if r.achievements %>
+\section{Certifications \& Achievements}
+\begin{entries}
+  \item \begin{points}
+<% for item in r.achievements %>
+    \item \textbf{<< item.title >>} -- << item.detail >>
+<% endfor %>
+  \end{points}
+\end{entries}
+<% endif %>
+
+\end{document}

@@ -37,7 +37,7 @@ def run_health_checks() -> HealthReport:
     writable = _can_write(data_dir)
     templates = (get_bundle_dir() / "templates").is_dir()
     env_file = (data_dir / ".env").is_file()
-    compiler = next((c for c in ("pdflatex", "tectonic") if shutil.which(c)), None)
+    latex = shutil.which("pdflatex") is not None
     playwright = find_spec("playwright") is not None
 
     checks = [
@@ -61,9 +61,9 @@ def run_health_checks() -> HealthReport:
         ),
         Check(
             name="latex",
-            ok=compiler is not None,
+            ok=latex,
             required=False,
-            detail=compiler or "install pdflatex or tectonic",
+            detail="pdflatex" if latex else "install MiKTeX or TeX Live",
         ),
         Check(
             name="playwright",

@@ -126,19 +126,25 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
 - Only JobCopilot's own usage is counted, not other apps using the same Groq key.
 
 ### Tailored resume, one per application
-1. Pick the closest base resume for the JD. Inputs: JSON, `.tex` or PDF. PDFs are converted to JSON
-   once and confirmed by the user.
-2. Reorder and rephrase skills, projects and bullets using the JD's terms.
-3. **Grounding check in code:** employers, titles, dates, degrees, certifications, skills and numbers
-   must exist in the base resume, or the draft is rejected.
-4. Render the [SWE Resume Template](https://www.overleaf.com/latex/templates/swe-resume-template/bznbzdprjfyy)
-   by Audric Serador, with credit, using `<< >>` delimiters and single-pass LaTeX escaping.
-   The header shows the user's city only if the job is in that city or remote; otherwise it shows no
+1. The base resume is `base_resumes/main.json`. It may hold more projects than fit; each tailored
+   resume uses the 2 that suit the job best.
+2. `GROQ_TAILOR_MODEL` proposes a summary, rewritten points and an order for points, projects and
+   skills. Name, phone, email and links are never sent.
+3. **Grounding check in code.** The original text is kept wherever a proposal has a number, tool,
+   name or level of responsibility that its own source entry lacks, or claims the job's title.
+   Employers, roles, dates, degrees and the list of skills can never change. The check works on words,
+   so subtle changes of meaning can pass; the user reviews every resume.
+4. Points drafted for the user are marked `confirmed: false`. Until the user confirms them, the file
+   name starts with `DRAFT_`, and the application step must refuse to attach it.
+5. Render the [SWE Resume Template](https://www.overleaf.com/latex/templates/swe-resume-template/bznbzdprjfyy)
+   by Audric Serador (MIT), with credit, using `<< >>` delimiters. Every value is escaped by default.
+6. The header shows the user's city only if the job is in that city or remote; otherwise it shows no
    city. It never shows a city the user does not live in. Application forms that ask for the current
    city always get the true one.
-5. Compile with `pdflatex` (no shell escape, non-interactive, timeout) or `tectonic`.
-6. If over one page, tighten spacing, then drop the lowest-priority bullets; at most 3 attempts.
-7. Save the PDF and link it to the job.
+7. Compile with `pdflatex` (no shell escape, non-interactive, timeout). `tectonic` is not supported yet.
+8. **Always one page.** If it overflows, use 10pt text, then drop the last point of the longest lists,
+   keeping at least one per entry. If it still does not fit, stop with an error.
+9. Save as `tailored_resumes/Resume_<Company>_<Title>_<time>.pdf`; never overwrite a file.
 
 ### Answer memory
 - Exact match first, then semantic match; fill only at confidence >= 0.85 and a valid option.
@@ -258,7 +264,7 @@ returned. Errors use `{"detail": "..."}`.
 1. Walking skeleton (done)
 2. Database, config, profile, deduplication, daily AI budget, import of existing data (done)
 3. Verification engine and JD extraction (done)
-4. Resume tailoring and LaTeX
+4. Resume tailoring and LaTeX (done)
 5. Session vault, form filler, click guard
 6. Priority links on Greenhouse, Lever, Ashby
 7. Dashboard

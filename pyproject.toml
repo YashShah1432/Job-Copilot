@@ -7,6 +7,8 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "httpx2>=2.0",
+    "jinja2>=3.1",
+    "pypdf>=5.0",
     "python-dotenv>=1.0",
     "uvicorn>=0.32",
 ]
@@ -40,7 +42,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "S", "T20"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]
 ".claude/hooks/*" = ["S603", "T20"]
-"job_copilot/main.py" = ["T20"]
+"job_copilot/commands.py" = ["T20"]
 
 [tool.mypy]
 files = ["job_copilot", "tests"]

@@ -16,6 +16,8 @@ uv run job-copilot --check            # check the environment
 uv run job-copilot --init             # create the data folder files and database
 uv run job-copilot --status           # job counts and today's AI spend
 uv run job-copilot --verify jd.txt --title "Software Engineer"   # check one JD; costs money
+uv run job-copilot --resume           # one-page PDF of the base resume
+uv run job-copilot --tailor jd.txt --title "Data Analyst"        # check, then tailor; costs money
 uv run job-copilot                    # run the local server on 127.0.0.1:8765
 uv run pytest                         # all tests
 uv run pytest tests/test_smoke.py -v  # one file
@@ -28,7 +30,7 @@ uv run mypy                           # type check
 ```text
 docs/                     SPEC.md (design), STATUS.md (current state)
 .claude/                  settings, lint/type-check hook, skills
-job_copilot/main.py       command-line entry point
+job_copilot/main.py       command-line options; commands.py does the work
 job_copilot/core/         paths, health, database, jobs, settings, AI budget, filters, verifier, import
 job_copilot/ai/           Groq client, JD extraction, tailoring
 job_copilot/compiler/     LaTeX to one-page PDF
@@ -51,6 +53,7 @@ tests/                    pytest suite
 - Python 3.12+, typed, `pathlib` for paths. Never rely on the working directory.
 - Tests never touch the network or the real data folder; set `JOB_COPILOT_DATA_DIR` to `tmp_path`.
 - Never overwrite existing user data.
+- Never invent resume content. AI wording must pass the check in `ai/resume_tailor.py`.
 - Add a portal adapter only when building it; no empty stubs.
 
 ## Git

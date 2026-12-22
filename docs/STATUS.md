@@ -4,8 +4,8 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 3 (JD reading and verification) is complete. Next: step 4 in [SPEC.md](SPEC.md) (resume
-tailoring and LaTeX). It is waiting for the user's experience details.
+Build step 4 (resume tailoring and LaTeX) is complete. Next: step 5 in [SPEC.md](SPEC.md) (saved logins,
+form filler, click guard), where the visible browser first appears.
 
 ## Architecture Decisions
 
@@ -23,20 +23,22 @@ tailoring and LaTeX). It is waiting for the user's experience details.
 | 2026-12-22 | AI must quote the JD; code drops unsupported claims and makes the decision | An AI mistake must not skip a good job |
 | 2026-12-22 | Full-time years are stored apart from total years | Internships meet minimums but still count as fresher |
 | 2026-12-22 | Resume header omits the city when the job is in another city | User decision; truthful, and avoids a location mismatch |
+| 2026-12-22 | AI proposes resume wording; code keeps the original where a claim is unsupported | No invented facts |
+| 2026-12-22 | Rewrites are matched to originals by wording, not by the AI's numbering | The AI mixed up numbers, which repeated one point and lost another |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
 
-- Resume template: only its main file is shown on Overleaf; section files must be recreated to match
-  the sample PDF. Overleaf lists CC BY 4.0, the source header says MIT. Credit the author.
-- The only known base resume is a PDF; it needs a one-time import to JSON.
+- Some base resume points are drafts waiting for the user to confirm them (`confirmed: false`).
+- The grounding check compares words, not meaning. Users must read each resume before sending it.
+- `tailored_resumes` rows are not written yet; the orchestrator will do it once jobs flow through.
+- Only `pdflatex` is supported, not `tectonic`.
 - Not confirmed: that Groq counts reasoning tokens within `max_completion_tokens`. If it does not, one
   request could pass the daily limit by a fraction of a cent.
 - Groq's docs conflict on limits for paid accounts (one table: 100 requests/day, 8K tokens/minute).
 - The $1 limit cannot see spending by other apps on the same Groq key.
 - Title matching is by words only; there is no AI check for equivalent titles.
 - There is no minimum-pay filter yet.
-- Experience entries missing from the base resume need the user's own bullet points before step 4.
 - Existing data in `~/.job-copilot` predates this repo. Import only reads it.
   The 40 imported entries are failed LinkedIn links with no company or title.
 - Its saved cookies are unencrypted until the session vault exists.
@@ -47,6 +49,9 @@ tailoring and LaTeX). It is waiting for the user's experience details.
 
 ## Latest Changes
 
+- 2026-12-22: Added the base resume format, LaTeX template, strict one-page PDF, and AI tailoring with a
+  grounding check (`--resume`, `--tailor`). Tested on a real job: about $0.002 each. Moved commands to
+  `commands.py`.
 - 2026-12-22: Confirmed JD checking with the real Groq API on two job descriptions (about $0.0003 and
   7 seconds each). `--verify` now shows what the AI read; skills in the role summary are now included,
   and a location the AI gives without a quote is kept if the JD names it.

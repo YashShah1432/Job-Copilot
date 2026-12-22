@@ -248,7 +248,7 @@ def _check_education(needs: EducationNeeds, profile: Profile, notes: list[str]) 
             )
 
 
-def _work_mode(text: str | None) -> str | None:
+def work_mode(text: str | None) -> str | None:
     words = normalise(text or "")
     if "hybrid" in words:
         return "Hybrid"
@@ -260,13 +260,13 @@ def _work_mode(text: str | None) -> str | None:
 
 
 def _check_workplace(needs: Workplace, listing: Listing, config: Config, notes: list[str]) -> None:
-    mode = needs.work_mode or _work_mode(listing.work_mode)
+    mode = needs.work_mode or work_mode(listing.work_mode)
     if mode and mode not in config.work_modes:
         raise _Mismatch(Reason.WORK_MODE_MISMATCH, f"The job is {mode}.", needs.quote)
 
     places = needs.locations or ([listing.location] if listing.location else [])
     shown = ", ".join(places)
-    if mode == "Remote" or (not mode and any(_work_mode(place) == "Remote" for place in places)):
+    if mode == "Remote" or (not mode and any(work_mode(place) == "Remote" for place in places)):
         if places:
             notes.append(f"Remote; check any location limits ({shown}).")
         return
@@ -277,7 +277,7 @@ def _check_workplace(needs: Workplace, listing: Listing, config: Config, notes: 
         return
 
     wanted = [normalise_location(place) for place in config.preferred_locations]
-    found = [_place_words(place) for place in places]
+    found = [place_words(place) for place in places]
     if any(contains_phrase(place, city) for place in found for city in wanted):
         return
     if any(set(place.split()) <= _ANYWHERE_WORDS | {"india"} for place in found):
@@ -286,7 +286,7 @@ def _check_workplace(needs: Workplace, listing: Listing, config: Config, notes: 
     raise _Mismatch(Reason.LOCATION_MISMATCH, f"The job is in {shown}.", needs.quote)
 
 
-def _place_words(place: str) -> str:
+def place_words(place: str) -> str:
     return " ".join(CITY_ALIASES.get(word, word) for word in normalise(place).split())
 
 
