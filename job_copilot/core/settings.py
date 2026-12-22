@@ -51,6 +51,8 @@ class Config(_Settings):
     fresher_mode: bool = False
     seniority_tags: list[str] = Field(default_factory=lambda: list(SENIORITY_TAGS))
     seniority_exceptions: list[str] = ["lead generation", "management trainee"]
+    # Share of a job's required skills the user must have.
+    min_skill_match: float = Field(default=0.5, ge=0, le=1)
     repost_window_days: int = Field(default=45, ge=0)
     daily_ai_budget_usd: Decimal = Field(default=Decimal(1), ge=0)
     priority_urls: list[str] = []
@@ -79,7 +81,10 @@ class Education(_Settings):
 class Profile(_Settings):
     """Who the user is. None or an empty list means not filled in yet."""
 
+    # Total, including internships.
     years_experience: float | None = Field(default=None, ge=0)
+    # Without internships. None means all of the total is full-time.
+    full_time_years: float | None = Field(default=None, ge=0)
     skills: list[str] = []
     education: list[Education] = []
     current_location: str = ""

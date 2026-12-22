@@ -3,7 +3,16 @@
 A desktop assistant that finds jobs, checks each job description against your profile, tailors your
 resume to it, and fills in the application. **You always review and submit it yourself.**
 
-Early development: storage, deduplication and the daily AI budget work. Job search does not yet.
+Early development: it can check a job description against your filters and profile, within a daily AI
+budget. Job search, resume tailoring and form filling do not exist yet.
+
+## Check a job description
+
+Copy the description, then in PowerShell:
+
+```powershell
+Get-Clipboard | uv run job-copilot --verify - --title "Software Engineer"
+```
 
 ## Setup
 

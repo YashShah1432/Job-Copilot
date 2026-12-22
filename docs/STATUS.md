@@ -4,7 +4,8 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 2 (database) is complete. Next: step 3 in [SPEC.md](SPEC.md) (JD extraction and verification).
+Build step 3 (JD reading and verification) is complete. Next: step 4 in [SPEC.md](SPEC.md) (resume
+tailoring and LaTeX). First confirm step 3 against the real Groq API with `--verify`.
 
 ## Architecture Decisions
 
@@ -19,6 +20,8 @@ Build step 2 (database) is complete. Next: step 3 in [SPEC.md](SPEC.md) (JD extr
 | 2026-12-22 | `openai/gpt-oss-20b` for matching, `gpt-oss-120b` for tailoring | Cheap, strict JSON output |
 | 2026-12-22 | 12 portals; Hirect dropped | User decision |
 | 2026-12-22 | AI spend capped at $1/day by reserving worst-case cost first | User requirement; safe with parallel calls and crashes |
+| 2026-12-22 | AI must quote the JD; code drops unsupported claims and makes the decision | An AI mistake must not skip a good job |
+| 2026-12-22 | Full-time years are stored apart from total years | Internships meet minimums but still count as fresher |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -26,8 +29,14 @@ Build step 2 (database) is complete. Next: step 3 in [SPEC.md](SPEC.md) (JD extr
 - Resume template: only its main file is shown on Overleaf; section files must be recreated to match
   the sample PDF. Overleaf lists CC BY 4.0, the source header says MIT. Credit the author.
 - The only known base resume is a PDF; it needs a one-time import to JSON.
-- The user still has to fill in `~/.job-copilot/profile.json` before profile checks can work.
-- Filters are stored but not applied until step 3. `AiBudget` is ready for the Groq client to use.
+- The Groq client is tested only against a fake server. Not yet confirmed with the real API: that it
+  accepts our schema, and that reasoning tokens fall within `max_completion_tokens`. If they do not, one
+  request could pass the daily limit by a fraction of a cent.
+- Groq's docs conflict on limits for paid accounts (one table: 100 requests/day, 8K tokens/minute).
+- The $1 limit cannot see spending by other apps on the same Groq key.
+- Title matching is by words only; there is no AI check for equivalent titles.
+- There is no minimum-pay filter yet.
+- Undecided for step 4: how the resume header should present location for jobs in other cities.
 - Existing data in `~/.job-copilot` predates this repo. Import only reads it.
   The 40 imported entries are failed LinkedIn links with no company or title.
 - Its saved cookies are unencrypted until the session vault exists.
@@ -38,6 +47,8 @@ Build step 2 (database) is complete. Next: step 3 in [SPEC.md](SPEC.md) (JD extr
 
 ## Latest Changes
 
+- 2026-12-22: Added the Groq client, JD reader, filters (including fresher mode) and verifier, plus
+  `--verify` to check one JD from a file or the clipboard.
 - 2026-12-22: Added the SQLite database, deduplication, config and profile, the daily AI budget, and
   `--init` / `--status`, including import of earlier applications.
 - 2026-12-22: Added the walking skeleton: `--check`, `GET /api/health`, smoke test.

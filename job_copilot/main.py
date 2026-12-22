@@ -1,18 +1,26 @@
 """Command-line entry point."""
 
 import argparse
+import io
+import sys
 from collections.abc import Sequence
 from contextlib import closing
+from pathlib import Path
 
+import httpx2
 import uvicorn
 
-from job_copilot.core.budget import AiBudget
+from job_copilot.ai.groq_client import AiError, GroqClient, load_ai_settings
+from job_copilot.ai.job_reader import JobReader
+from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
+from job_copilot.core.filters import Listing
 from job_copilot.core.health import run_health_checks
 from job_copilot.core.jobs import JobStore
 from job_copilot.core.legacy_import import import_ledger
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.settings import Config, Profile, load_settings, save_settings
+from job_copilot.core.verifier import assess
 from job_copilot.ui.server import create_app
 
 HOST = "127.0.0.1"
@@ -67,12 +75,53 @@ def print_status() -> int:
     return 0
 
 
+def verify_text(source: str, listing: Listing) -> int:
+    """Check one job description against the filters and profile, without saving it."""
+    data_dir = get_user_data_dir()
+    if not (data_dir / DATABASE_NAME).exists():
+        print("No database yet. Run: job-copilot --init")
+        return 1
+    # Older Windows consoles cannot show every character a JD may contain.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
+
+    config = load_settings(data_dir / "config.json", Config)
+    profile = load_settings(data_dir / "profile.json", Profile)
+    with (
+        closing(open_database(data_dir / DATABASE_NAME)) as conn,
+        httpx2.Client(timeout=60) as http,
+    ):
+        budget = AiBudget(conn, config.daily_ai_budget_usd)
+        before = budget.spent_today()
+        try:
+            raw = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
+            reader = JobReader(GroqClient(load_ai_settings(data_dir), budget, http))
+            text = raw.decode("utf-8-sig", errors="replace")
+            verdict = assess(listing, text, config, profile, reader)
+        except (AiError, DailyBudgetReachedError, OSError, ValueError) as error:
+            print(error)
+            return 1
+        cost = budget.spent_today() - before
+
+    print("PROCEED" if verdict.passed else f"SKIP: {verdict.reason}\n{verdict.detail}")
+    for note in verdict.notes:
+        print(f"  note: {note}")
+    print(f"AI cost: ${cost:.5f}")
+    return 0
+
+
 def launch_app(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="job-copilot")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="check the environment and exit")
     mode.add_argument("--init", action="store_true", help="set up the data folder and exit")
     mode.add_argument("--status", action="store_true", help="show jobs and AI spend, then exit")
+    mode.add_argument(
+        "--verify", metavar="FILE", help='check a job description; use "-" for piped text'
+    )
+    parser.add_argument("--title", default="", help="job title, for --verify")
+    parser.add_argument("--company", default="", help="company name, for --verify")
+    parser.add_argument("--location", default="", help="location on the listing, for --verify")
     args = parser.parse_args(argv)
 
     if args.check:
@@ -81,6 +130,9 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         return initialise()
     if args.status:
         return print_status()
+    if args.verify:
+        listing = Listing(company=args.company, title=args.title, location=args.location)
+        return verify_text(args.verify, listing)
 
     uvicorn.run(create_app(), host=HOST, port=PORT)
     return 0

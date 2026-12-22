@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
+    "httpx2>=2.0",
+    "python-dotenv>=1.0",
     "uvicorn>=0.32",
 ]
 
@@ -14,7 +16,6 @@ job-copilot = "job_copilot.main:launch_app"
 
 [dependency-groups]
 dev = [
-    "httpx2",
     "mypy>=1.13",
     "pytest>=8.3",
     "ruff>=0.8",

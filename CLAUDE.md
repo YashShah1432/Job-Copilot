@@ -15,6 +15,7 @@ uv sync                               # install dependencies
 uv run job-copilot --check            # check the environment
 uv run job-copilot --init             # create the data folder files and database
 uv run job-copilot --status           # job counts and today's AI spend
+uv run job-copilot --verify jd.txt --title "Software Engineer"   # check one JD; costs money
 uv run job-copilot                    # run the local server on 127.0.0.1:8765
 uv run pytest                         # all tests
 uv run pytest tests/test_smoke.py -v  # one file
@@ -28,7 +29,7 @@ uv run mypy                           # type check
 docs/                     SPEC.md (design), STATUS.md (current state)
 .claude/                  settings, lint/type-check hook, skills
 job_copilot/main.py       command-line entry point
-job_copilot/core/         paths, health, database, jobs, settings, AI budget, import
+job_copilot/core/         paths, health, database, jobs, settings, AI budget, filters, verifier, import
 job_copilot/ai/           Groq client, JD extraction, tailoring
 job_copilot/compiler/     LaTeX to one-page PDF
 job_copilot/automation/   orchestrator, form filler, click guard, ATS and portal adapters

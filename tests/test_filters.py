@@ -1,0 +1,186 @@
+from datetime import date
+from typing import Any
+
+import pytest
+
+from job_copilot.core.filters import Listing, Reason, check_listing, check_requirements
+from job_copilot.core.requirements import (
+    AnyOfSkills,
+    Authorisation,
+    EducationNeeds,
+    Experience,
+    Notice,
+    Requirements,
+    Workplace,
+)
+from job_copilot.core.settings import Config, Education, Profile
+
+TODAY = date(2026, 12, 22)
+CONFIG = Config(job_titles=["Software Engineer"], preferred_locations=["Pune"], max_experience=3)
+# One year of internships and no full-time work.
+INTERN = Profile(
+    years_experience=1,
+    full_time_years=0,
+    skills=["Python", "SQL", "REST APIs", "React.js", "LLMs"],
+    education=[Education(degree="B.Tech", graduation_year=2026)],
+    notice_period_days=30,
+    work_authorised_countries=["India"],
+)
+
+
+def listing(**changes: Any) -> Listing:
+    values: dict[str, Any] = {"company": "Acme", "title": "Software Engineer"}
+    return Listing(**(values | changes))
+
+
+def listing_reason(config: Config = CONFIG, jd: str = "", **changes: Any) -> Reason | None:
+    return check_listing(listing(**changes), jd, config, TODAY).reason
+
+
+def jd_reason(
+    config: Config = CONFIG, profile: Profile = INTERN, card: Listing | None = None, **needs: Any
+) -> Reason | None:
+    return check_requirements(
+        card or listing(location="Pune"), Requirements(**needs), config, profile
+    ).reason
+
+
+@pytest.mark.parametrize(
+    ("title", "matches"),
+    [
+        ("Software Engineer", True),
+        ("SDE - Backend", True),
+        ("Python Software Developer (Remote)", True),
+        ("Software Development Engineer", True),
+        ("Sales Engineer", False),
+        ("", True),
+    ],
+)
+def test_title(title: str, matches: bool) -> None:
+    assert listing_reason(title=title) == (None if matches else Reason.TITLE_MISMATCH)
+
+
+@pytest.mark.parametrize(
+    ("title", "skipped"),
+    [
+        ("Senior Software Engineer", True),
+        ("Sr. Software Engineer", True),
+        ("Software Engineer - Team Lead", True),
+        ("Software Engineer II", True),
+        ("SDE-2", True),
+        ("Software Engineer, Lead Generation", False),
+        ("Software Engineer I", False),
+        ("Software Engineer - 2 openings", False),
+        ("Leadership Tools Software Engineer", False),
+    ],
+)
+def test_fresher_mode(title: str, skipped: bool) -> None:
+    fresher = CONFIG.model_copy(update={"fresher_mode": True})
+    assert listing_reason(fresher, title=title) == (Reason.SENIORITY_TAG if skipped else None)
+    assert listing_reason(title=title) is None
+
+
+def test_blacklist_keywords_and_age() -> None:
+    config = CONFIG.model_copy(
+        update={
+            "blacklisted_companies": ["Acme Ltd"],
+            "excluded_keywords": ["unpaid"],
+            "posted_within_days": 7,
+        }
+    )
+    assert listing_reason(config, company="ACME Pvt. Ltd.") == Reason.BLACKLISTED_COMPANY
+    assert listing_reason(config, company="Acmetric") is None
+    assert listing_reason(config, "This is an UNPAID role.", company="B") == Reason.EXCLUDED_KEYWORD
+    assert listing_reason(config, company="B", posted_at=date(2026, 12, 10)) == Reason.TOO_OLD
+    assert listing_reason(config, company="B", posted_at=date(2026, 12, 20)) is None
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "no_internships", "passes"),
+    [
+        (3, None, False, False),
+        (0, 2, False, True),
+        (1, None, False, True),
+        (0, 0, False, True),
+        (1, 3, True, False),
+        (0, 1, True, True),
+        (None, None, False, True),
+    ],
+)
+def test_experience(
+    low: float | None, high: float | None, no_internships: bool, passes: bool
+) -> None:
+    needs = Experience(
+        min_years=low, max_years=high, excludes_internships=no_internships, quote="q"
+    )
+    assert jd_reason(experience=needs) == (None if passes else Reason.EXPERIENCE_MISMATCH)
+
+
+def test_experience_is_limited_by_the_users_own_range() -> None:
+    veteran = INTERN.model_copy(update={"years_experience": 6, "full_time_years": 6})
+    needs = Experience(min_years=5, quote="5+ years")
+    assert jd_reason(profile=veteran, experience=needs) == Reason.EXPERIENCE_MISMATCH
+
+
+def test_education() -> None:
+    assert jd_reason(education=EducationNeeds(minimum_degree="bachelor", quote="q")) is None
+    masters = EducationNeeds(minimum_degree="master", quote="q")
+    assert jd_reason(education=masters) == Reason.EDUCATION_MISMATCH
+    batch = EducationNeeds(graduation_years=[2027], quote="q")
+    assert jd_reason(education=batch) == Reason.EDUCATION_MISMATCH
+    assert jd_reason(education=EducationNeeds(graduation_years=[2025, 2026], quote="q")) is None
+
+
+def test_skills_use_alternatives_and_spelling_variants() -> None:
+    def skills(*groups: list[str]) -> list[AnyOfSkills]:
+        return [AnyOfSkills(any_of=group) for group in groups]
+
+    assert jd_reason(required_skills=skills(["Java", "Python"], ["ReactJS"], ["REST API"])) is None
+    assert jd_reason(required_skills=skills(["Python"], ["Go"])) is None
+    lacking = skills(["Python"], ["Go"], ["Kubernetes"])
+    assert jd_reason(required_skills=lacking) == Reason.SKILLS_MISMATCH
+    assert jd_reason(required_skills=skills(["Java"])) == Reason.SKILLS_MISMATCH
+
+
+def test_location_and_work_mode() -> None:
+    def place(mode: Any = None, *locations: str) -> Workplace:
+        return Workplace(work_mode=mode, locations=list(locations), quote="q")
+
+    assert jd_reason(workplace=place("Onsite", "Mumbai", "Pune, India")) is None
+    # The JD wins over the card, which says Pune.
+    assert jd_reason(workplace=place("Onsite", "Delhi")) == Reason.LOCATION_MISMATCH
+    assert jd_reason(workplace=place("Remote", "Delhi")) is None
+    assert jd_reason(workplace=place(None, "Pan India")) is None
+    office_only = CONFIG.model_copy(update={"work_modes": ["Onsite"]})
+    assert jd_reason(office_only, workplace=place("Remote")) == Reason.WORK_MODE_MISMATCH
+    # Without a JD location, the card decides.
+    assert jd_reason(card=listing(location="Chennai")) == Reason.LOCATION_MISMATCH
+    assert jd_reason(card=listing(location="Chennai", work_mode="Work from home")) is None
+
+
+def test_authorisation_and_notice() -> None:
+    usa = Authorisation(countries=["United States"], quote="q")
+    assert jd_reason(authorisation=usa) == Reason.AUTHORISATION_MISMATCH
+    assert jd_reason(authorisation=Authorisation(countries=["India"], quote="q")) is None
+    assert jd_reason(notice=Notice(max_days=15, quote="q")) == Reason.NOTICE_MISMATCH
+    assert jd_reason(notice=Notice(max_days=30, quote="q")) is None
+
+
+def test_unknowns_never_cause_a_skip_but_are_noted() -> None:
+    needs = Requirements(
+        experience=Experience(min_years=5, quote="q"),
+        education=EducationNeeds(minimum_degree="master", graduation_years=[2020], quote="q"),
+        required_skills=[AnyOfSkills(any_of=["Go"])],
+        authorisation=Authorisation(countries=["Germany"], quote="q"),
+        notice=Notice(max_days=0, quote="q"),
+    )
+    verdict = check_requirements(listing(), needs, Config(), Profile())
+    assert verdict.reason is None
+    assert len(verdict.notes) >= 5
+
+
+def test_skip_explains_itself_with_the_jd_text() -> None:
+    needs = Requirements(experience=Experience(min_years=3, quote="3+ years of experience"))
+    verdict = check_requirements(listing(location="Pune"), needs, CONFIG, INTERN)
+    assert "3+ years of experience" in verdict.detail
+    assert "you have 1" in verdict.detail

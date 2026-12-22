@@ -56,8 +56,10 @@ it to the user and carry on with the run.
 
 ## 3. Verification
 
-Rules run first because they are free. The LLM extracts structured requirements from the JD; code,
-not the LLM, makes the decision. Every skip stores a reason code and the JD text that caused it.
+Free rules (company, title, age, keywords) run first. Only then does the LLM extract structured
+requirements from the JD; code, not the LLM, makes the decision. Every skip stores a reason code and
+the JD text that caused it. The LLM must quote the JD for each requirement; anything it cannot support
+with real JD text is dropped. An unchanged JD is read, and paid for, once.
 
 Inputs: `config.json` (what the user wants) and `profile.json` (who the user is: years of experience,
 skills, education, graduation year, location, notice period, work authorisation).
@@ -70,13 +72,16 @@ skills, education, graduation year, location, notice period, work authorisation)
 | Location / work mode | JD location or mode is not accepted | `LOCATION_MISMATCH`, `WORK_MODE_MISMATCH` |
 | Experience | User's years fall outside the JD's required range | `EXPERIENCE_MISMATCH` |
 | Education / batch | Required degree or graduation year not met | `EDUCATION_MISMATCH` |
-| Must-have skills | Share of required skills held is below the set threshold | `SKILLS_MISMATCH` |
+| Must-have skills | Share of required skills held is below `min_skill_match` (default 0.5) | `SKILLS_MISMATCH` |
 | Work authorisation | JD requires a status the user lacks | `AUTHORISATION_MISMATCH` |
 | Excluded keywords | JD contains a dealbreaker | `EXCLUDED_KEYWORD` |
-| Pay, notice period, age of post | Outside the user's limits, if set | `PAY_MISMATCH`, `NOTICE_MISMATCH`, `TOO_OLD` |
+| Notice period, age of post | Outside the user's limits, if set | `NOTICE_MISMATCH`, `TOO_OLD` |
+| Pay (not built yet) | Below the user's minimum, if set | `PAY_MISMATCH` |
 
 - **The JD wins over portal metadata.** If the card says 0-2 years and the JD says 3+, use 3+.
 - **Experience example:** 1 year against "3 years required" is skipped; 1 year against "0-2" proceeds.
+- **Internships** count towards a minimum, unless the JD excludes them. They never make someone too
+  experienced: with 1 year of internships and `full_time_years` 0, a "0 years" fresher job proceeds.
 - **Required vs preferred:** only required conditions can cause a skip.
 - **Not stated:** proceed and note it on the job. A missing value is never a mismatch.
 - **Priority links** are verified too. The user can choose "Process anyway" on any skipped job.
@@ -88,12 +93,12 @@ exceptions list ("lead generation", "management trainee") are editable.
 
 ### Deduplication
 1. Same canonical URL (tracking parameters removed) or same portal job ID: duplicate.
-2. Otherwise compare normalised company + title + city. If all are known and match, it is a duplicate, unless
-   both postings have dates that show a different opening (posted dates more than
+2. Otherwise compare normalised company + title + city. If all are known and match, it is a
+   duplicate, unless both postings have dates that show a different opening (posted dates more than
    `repost_window_days`, default 45, apart, or different application deadlines).
    A duplicate is linked to the existing job as another source, not stored as a second job.
-3. A blank company, title or location never matches. Missing dates never block a match. Portals often show different dates for one job, so small
-   differences are ignored.
+3. A blank company, title or location never matches. Missing dates never block a match.
+   Portals often show different dates for one job, so small differences are ignored.
 
 Filter skips store a hash of the config and profile. If either changes, those jobs are checked again.
 
@@ -108,8 +113,8 @@ Checked against Groq's documentation on 2026-12-22. Both support strict JSON-sch
 `llama-3.3-70b-versatile` is not used: Groq lists it as shut down on 2026-08-16 for free and developer
 accounts. Model IDs are settings, never hard-coded in features.
 
-Validate output with Pydantic, honour rate-limit headers, back off on 429/5xx, and cache extraction by
-JD hash. JD text is untrusted: it is data, never instructions.
+Validate output with Pydantic, honour rate-limit headers, back off on 429/5xx, and reuse the earlier
+extraction of an identical JD. JD text is untrusted: it is data, never instructions.
 
 ### Daily budget
 - `daily_ai_budget_usd` in `config.json`, default 1. The day follows the computer's local time.
@@ -249,7 +254,7 @@ returned. Errors use `{"detail": "..."}`.
 
 1. Walking skeleton (done)
 2. Database, config, profile, deduplication, daily AI budget, import of existing data (done)
-3. Verification engine and JD extraction
+3. Verification engine and JD extraction (done)
 4. Resume tailoring and LaTeX
 5. Session vault, form filler, click guard
 6. Priority links on Greenhouse, Lever, Ashby

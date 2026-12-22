@@ -1,0 +1,362 @@
+"""Decide whether a job suits the user. Unknown values never cause a skip."""
+
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from enum import StrEnum
+
+from job_copilot.core.jobs import CITY_ALIASES, normalise_company, normalise_location
+from job_copilot.core.requirements import (
+    AnyOfSkills,
+    Authorisation,
+    EducationNeeds,
+    Experience,
+    Notice,
+    Requirements,
+    Workplace,
+)
+from job_copilot.core.settings import Config, Profile
+from job_copilot.core.text import contains_phrase, normalise
+
+
+class Reason(StrEnum):
+    BLACKLISTED_COMPANY = "BLACKLISTED_COMPANY"
+    SENIORITY_TAG = "SENIORITY_TAG"
+    TITLE_MISMATCH = "TITLE_MISMATCH"
+    TOO_OLD = "TOO_OLD"
+    EXCLUDED_KEYWORD = "EXCLUDED_KEYWORD"
+    EXPERIENCE_MISMATCH = "EXPERIENCE_MISMATCH"
+    EDUCATION_MISMATCH = "EDUCATION_MISMATCH"
+    WORK_MODE_MISMATCH = "WORK_MODE_MISMATCH"
+    LOCATION_MISMATCH = "LOCATION_MISMATCH"
+    AUTHORISATION_MISMATCH = "AUTHORISATION_MISMATCH"
+    NOTICE_MISMATCH = "NOTICE_MISMATCH"
+    SKILLS_MISMATCH = "SKILLS_MISMATCH"
+
+
+@dataclass(frozen=True)
+class Listing:
+    """What the portal shows about a job. Blank means it does not say."""
+
+    company: str = ""
+    title: str = ""
+    location: str = ""
+    work_mode: str | None = None
+    posted_at: date | None = None
+
+
+@dataclass
+class Verdict:
+    reason: Reason | None = None
+    detail: str = ""
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def passed(self) -> bool:
+        return self.reason is None
+
+
+class _Mismatch(Exception):  # noqa: N818 - a result, not an error
+    def __init__(self, reason: Reason, detail: str, quote: str = "") -> None:
+        self.reason = reason
+        self.detail = f'{detail} JD: "{quote}"' if quote else detail
+
+
+_TITLE_WORDS = {
+    "backend": "back end",
+    "dev": "engineer",
+    "developer": "engineer",
+    "engineering": "engineer",
+    "frontend": "front end",
+    "fullstack": "full stack",
+    "programmer": "engineer",
+    "sde": "software engineer",
+    "swe": "software engineer",
+}
+# "SDE 2" or "Engineer 3", but not "Engineer - 2 openings".
+_LEVEL = re.compile(
+    r"\b(?:sde|swe|engineer|developer|level|l) ?[2-9]\b(?! (?:year|yr|opening|position|vacanc))"
+)
+_SKILL_ALIASES = {
+    "amazon web services": "aws",
+    "golang": "go",
+    "js": "javascript",
+    "k8s": "kubernetes",
+    "large language models": "llm",
+    "ml": "machine learning",
+    "postgres": "postgresql",
+    "restful apis": "rest api",
+    "restful api": "rest api",
+    "ts": "typescript",
+}
+_COUNTRY_ALIASES = {
+    "u s": "united states",
+    "u s a": "united states",
+    "uk": "united kingdom",
+    "united states of america": "united states",
+    "us": "united states",
+    "usa": "united states",
+}
+_ANYWHERE_WORDS = frozenset(
+    ("across", "all", "any", "anywhere", "cities", "in")
+    + ("location", "locations", "multiple", "over", "pan")
+)
+_DEGREE_LEVELS = {"diploma": 1, "bachelor": 2, "master": 3, "doctorate": 4}
+_DEGREE_WORDS = {
+    "diploma": 1,
+    **dict.fromkeys(["ba", "bachelor", "bachelors", "bca", "bcom", "be", "bs", "bsc", "btech"], 2),
+    **dict.fromkeys(["ma", "master", "masters", "mba", "mca", "me", "ms", "msc", "mtech"], 3),
+    **dict.fromkeys(["doctor", "doctorate", "phd"], 4),
+}
+
+
+def check_listing(listing: Listing, jd_text: str, config: Config, today: date) -> Verdict:
+    """Free checks that need no AI."""
+    try:
+        _check_company(listing.company, config)
+        _check_title(listing.title, config)
+        _check_age(listing.posted_at, config, today)
+        _check_keywords(f"{listing.title}\n{jd_text}", config)
+    except _Mismatch as mismatch:
+        return Verdict(mismatch.reason, mismatch.detail)
+    return Verdict()
+
+
+def check_requirements(
+    listing: Listing, needs: Requirements, config: Config, profile: Profile
+) -> Verdict:
+    """Compare the JD with the filters and profile. The JD wins over the portal's listing."""
+    notes: list[str] = []
+    try:
+        _check_experience(needs.experience, config, profile, notes)
+        _check_education(needs.education, profile, notes)
+        _check_workplace(needs.workplace, listing, config, notes)
+        _check_authorisation(needs.authorisation, profile, notes)
+        _check_notice(needs.notice, profile, notes)
+        _check_skills(needs.required_skills, config, profile, notes)
+    except _Mismatch as mismatch:
+        return Verdict(mismatch.reason, mismatch.detail, notes)
+    return Verdict(notes=notes)
+
+
+def _check_company(company: str, config: Config) -> None:
+    name = normalise_company(company)
+    for blocked in config.blacklisted_companies:
+        if contains_phrase(name, normalise_company(blocked)):
+            raise _Mismatch(Reason.BLACKLISTED_COMPANY, f"{company} is on your blacklist.")
+
+
+def _check_title(title: str, config: Config) -> None:
+    text = normalise(title)
+    if not text:
+        return
+    if config.fresher_mode:
+        remaining = f" {text} "
+        for exception in config.seniority_exceptions:
+            remaining = remaining.replace(f" {normalise(exception)} ", " ")
+        remaining = remaining.strip()
+        tags = (tag for tag in config.seniority_tags if contains_phrase(remaining, normalise(tag)))
+        level = _LEVEL.search(remaining)
+        if tag := next(tags, level[0] if level else None):
+            raise _Mismatch(Reason.SENIORITY_TAG, f'"{title}" has the senior tag "{tag}".')
+
+    words = _title_words(title)
+    if config.job_titles and not any(_title_words(target) <= words for target in config.job_titles):
+        raise _Mismatch(Reason.TITLE_MISMATCH, f'"{title}" matches none of your job titles.')
+
+
+def _title_words(title: str) -> set[str]:
+    text = re.sub(r"\b(sde|swe)(?=\d)", r"\1 ", normalise(title))
+    return set(" ".join(_TITLE_WORDS.get(word, word) for word in text.split()).split())
+
+
+def _check_age(posted_at: date | None, config: Config, today: date) -> None:
+    limit = config.posted_within_days
+    if posted_at and limit is not None and (today - posted_at).days > limit:
+        raise _Mismatch(Reason.TOO_OLD, f"Posted {posted_at}, over {limit} days ago.")
+
+
+def _check_keywords(text: str, config: Config) -> None:
+    text = normalise(text)
+    for keyword in config.excluded_keywords:
+        if contains_phrase(text, normalise(keyword)):
+            raise _Mismatch(Reason.EXCLUDED_KEYWORD, f'Contains "{keyword}".')
+
+
+def _check_experience(
+    needs: Experience, config: Config, profile: Profile, notes: list[str]
+) -> None:
+    if needs.min_years is None and needs.max_years is None:
+        notes.append("Experience is not stated.")
+        return
+    low = needs.min_years or 0
+    high = needs.max_years if needs.max_years is not None else float("inf")
+    if high < low:
+        notes.append(f'Experience is unclear: "{needs.quote}"')
+        return
+    if needs.max_years is None:
+        wanted = f"{low:g}+ years"
+    else:
+        wanted = f"{low:g} years" if low == high else f"{low:g}-{high:g} years"
+
+    limit = config.max_experience
+    if (limit is not None and low > limit) or high < config.min_experience:
+        raise _Mismatch(
+            Reason.EXPERIENCE_MISMATCH, f"Needs {wanted}, outside your filter.", needs.quote
+        )
+
+    total = profile.years_experience
+    if total is None:
+        notes.append(f"Needs {wanted}, but your profile has no experience filled in.")
+        return
+    full_time = total if profile.full_time_years is None else profile.full_time_years
+    # Internships can meet a minimum, but never make someone too senior for a fresher job.
+    counted = full_time if needs.excludes_internships else total
+    if counted < low or full_time > high:
+        kind = " full-time" if needs.excludes_internships else ""
+        raise _Mismatch(
+            Reason.EXPERIENCE_MISMATCH,
+            f"Needs {wanted}{kind}; you have {counted:g}.",
+            needs.quote,
+        )
+
+
+def _degree_level(degree: str) -> int | None:
+    words = normalise(degree.replace(".", "")).split()
+    if len(words) > 1 and len(words[0]) == 1:  # "B Tech"
+        words = [words[0] + words[1]]
+    return next((_DEGREE_WORDS[word] for word in words if word in _DEGREE_WORDS), None)
+
+
+def _check_education(needs: EducationNeeds, profile: Profile, notes: list[str]) -> None:
+    if needs.minimum_degree:
+        levels = [level for e in profile.education if (level := _degree_level(e.degree))]
+        if not levels:
+            notes.append(f"Needs a {needs.minimum_degree} degree; yours is not known.")
+        elif max(levels) < _DEGREE_LEVELS[needs.minimum_degree]:
+            raise _Mismatch(
+                Reason.EDUCATION_MISMATCH, f"Needs a {needs.minimum_degree} degree.", needs.quote
+            )
+    if needs.graduation_years:
+        batches = ", ".join(map(str, needs.graduation_years))
+        years = {e.graduation_year for e in profile.education if e.graduation_year}
+        if not years:
+            notes.append(f"Only for {batches} graduates; your year is not known.")
+        elif years.isdisjoint(needs.graduation_years):
+            raise _Mismatch(
+                Reason.EDUCATION_MISMATCH, f"Only for {batches} graduates.", needs.quote
+            )
+
+
+def _work_mode(text: str | None) -> str | None:
+    words = normalise(text or "")
+    if "hybrid" in words:
+        return "Hybrid"
+    if any(term in words for term in ("remote", "work from home", "wfh")):
+        return "Remote"
+    if any(term in words for term in ("onsite", "on site", "office")):
+        return "Onsite"
+    return None
+
+
+def _check_workplace(needs: Workplace, listing: Listing, config: Config, notes: list[str]) -> None:
+    mode = needs.work_mode or _work_mode(listing.work_mode)
+    if mode and mode not in config.work_modes:
+        raise _Mismatch(Reason.WORK_MODE_MISMATCH, f"The job is {mode}.", needs.quote)
+
+    places = needs.locations or ([listing.location] if listing.location else [])
+    shown = ", ".join(places)
+    if mode == "Remote" or (not mode and any(_work_mode(place) == "Remote" for place in places)):
+        if places:
+            notes.append(f"Remote; check any location limits ({shown}).")
+        return
+    if not places:
+        notes.append("Location is not stated.")
+        return
+    if not config.preferred_locations:
+        return
+
+    wanted = [normalise_location(place) for place in config.preferred_locations]
+    found = [_place_words(place) for place in places]
+    if any(contains_phrase(place, city) for place in found for city in wanted):
+        return
+    if any(set(place.split()) <= _ANYWHERE_WORDS | {"india"} for place in found):
+        notes.append(f"No exact city given ({shown}).")
+        return
+    raise _Mismatch(Reason.LOCATION_MISMATCH, f"The job is in {shown}.", needs.quote)
+
+
+def _place_words(place: str) -> str:
+    return " ".join(CITY_ALIASES.get(word, word) for word in normalise(place).split())
+
+
+def _check_authorisation(needs: Authorisation, profile: Profile, notes: list[str]) -> None:
+    if not needs.countries:
+        return
+
+    def country(name: str) -> str:
+        text = normalise(name)
+        return _COUNTRY_ALIASES.get(text, text)
+
+    wanted = ", ".join(needs.countries)
+    if not profile.work_authorised_countries:
+        notes.append(f"Needs work authorisation for {wanted}; yours is not known.")
+        return
+    allowed = {country(name) for name in profile.work_authorised_countries}
+    if allowed.isdisjoint(country(name) for name in needs.countries):
+        raise _Mismatch(
+            Reason.AUTHORISATION_MISMATCH, f"Needs work authorisation for {wanted}.", needs.quote
+        )
+
+
+def _check_notice(needs: Notice, profile: Profile, notes: list[str]) -> None:
+    if needs.max_days is None:
+        return
+    if profile.notice_period_days is None:
+        notes.append(f"Needs notice within {needs.max_days} days; yours is not known.")
+    elif profile.notice_period_days > needs.max_days:
+        raise _Mismatch(
+            Reason.NOTICE_MISMATCH,
+            f"Needs notice within {needs.max_days} days; yours is {profile.notice_period_days}.",
+            needs.quote,
+        )
+
+
+def _skill(name: str) -> str:
+    """One spelling for "React.js", "ReactJS" and "React"; "REST APIs" and "REST API"."""
+    text = normalise(name)
+    text = _SKILL_ALIASES.get(text, text)
+    text = re.sub(r"(?<=\w) ?js$", "", text)
+    return " ".join(
+        word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+        for word in text.split()
+    )
+
+
+def _check_skills(
+    needs: list[AnyOfSkills], config: Config, profile: Profile, notes: list[str]
+) -> None:
+    if not needs:
+        notes.append("Required skills are not stated.")
+        return
+    if not profile.skills:
+        notes.append("Your profile has no skills filled in, so skills were not checked.")
+        return
+
+    held = [_skill(skill) for skill in profile.skills]
+
+    def has(group: AnyOfSkills) -> bool:
+        return any(
+            contains_phrase(wanted, mine) or contains_phrase(mine, wanted)
+            for wanted in map(_skill, group.any_of)
+            for mine in held
+        )
+
+    missing = [" or ".join(group.any_of) for group in needs if not has(group)]
+    if not missing:
+        return
+    matched = len(needs) - len(missing)
+    summary = f"You have {matched} of {len(needs)} required skills. Missing: {', '.join(missing)}."
+    if matched / len(needs) < config.min_skill_match:
+        raise _Mismatch(Reason.SKILLS_MISMATCH, summary)
+    notes.append(summary)

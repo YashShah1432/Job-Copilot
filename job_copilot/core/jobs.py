@@ -2,7 +2,6 @@
 
 import re
 import sqlite3
-import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -18,6 +17,7 @@ from job_copilot.core.job_url import (
     external_id_from_url,
     identify_site,
 )
+from job_copilot.core.text import normalise
 
 _COMPANY_SUFFIXES = {
     "co",
@@ -33,7 +33,7 @@ _COMPANY_SUFFIXES = {
     "private",
     "pvt",
 }
-_CITY_ALIASES = {
+CITY_ALIASES = {
     "bangalore": "bengaluru",
     "bombay": "mumbai",
     "gurgaon": "gurugram",
@@ -75,14 +75,8 @@ class RecordResult:
     is_new: bool
 
 
-def _normalise(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text).casefold()
-    # Keep + and # so that C, C++ and C# stay different.
-    return " ".join(re.sub(r"[^\w+#]+", " ", text).split())
-
-
 def normalise_company(name: str) -> str:
-    words = _normalise(name).split()
+    words = normalise(name).split()
     while len(words) > 1 and words[-1] in _COMPANY_SUFFIXES:
         words.pop()
     return " ".join(words)
@@ -90,8 +84,8 @@ def normalise_company(name: str) -> str:
 
 def normalise_location(location: str) -> str:
     """City only: sites disagree on how much of "Pune, Maharashtra, India" they show."""
-    city = _normalise(re.sub(r"\(.*?\)", " ", location).split(",")[0])
-    return _CITY_ALIASES.get(city, city)
+    city = normalise(re.sub(r"\(.*?\)", " ", location).split(",")[0])
+    return CITY_ALIASES.get(city, city)
 
 
 def _scoped_external_id(posting: JobPosting) -> str | None:
@@ -199,7 +193,7 @@ class JobStore:
 
         identity = (
             normalise_company(posting.company),
-            _normalise(posting.title),
+            normalise(posting.title),
             normalise_location(posting.location),
         )
         if not all(identity):
@@ -260,7 +254,7 @@ class JobStore:
             posting.title,
             posting.location,
             normalise_company(posting.company),
-            _normalise(posting.title),
+            normalise(posting.title),
             normalise_location(posting.location),
             posting.work_mode,
             posting.posted_at.isoformat() if posting.posted_at else None,
