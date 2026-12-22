@@ -8,10 +8,16 @@ budget. Job search, resume tailoring and form filling do not exist yet.
 
 ## Check a job description
 
-Copy the description, then in PowerShell:
+In PowerShell, open a text file, paste the description into it, save and close:
 
 ```powershell
-Get-Clipboard | uv run job-copilot --verify - --title "Software Engineer"
+notepad jd.txt
+```
+
+Then check it, using the job's real title:
+
+```powershell
+uv run job-copilot --verify jd.txt --title "Software Engineer"
 ```
 
 ## Setup

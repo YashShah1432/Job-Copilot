@@ -8,6 +8,7 @@ base_resumes/
 tailored_resumes/
 *.db
 *.db-*
+/jd.txt
 
 # Python
 __pycache__/

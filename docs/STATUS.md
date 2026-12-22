@@ -22,6 +22,7 @@ tailoring and LaTeX). First confirm step 3 against the real Groq API with `--ver
 | 2026-12-22 | AI spend capped at $1/day by reserving worst-case cost first | User requirement; safe with parallel calls and crashes |
 | 2026-12-22 | AI must quote the JD; code drops unsupported claims and makes the decision | An AI mistake must not skip a good job |
 | 2026-12-22 | Full-time years are stored apart from total years | Internships meet minimums but still count as fresher |
+| 2026-12-22 | Resume header omits the city when the job is in another city | User decision; truthful, and avoids a location mismatch |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -36,7 +37,7 @@ tailoring and LaTeX). First confirm step 3 against the real Groq API with `--ver
 - The $1 limit cannot see spending by other apps on the same Groq key.
 - Title matching is by words only; there is no AI check for equivalent titles.
 - There is no minimum-pay filter yet.
-- Undecided for step 4: how the resume header should present location for jobs in other cities.
+- Experience entries missing from the base resume need the user's own bullet points before step 4.
 - Existing data in `~/.job-copilot` predates this repo. Import only reads it.
   The 40 imported entries are failed LinkedIn links with no company or title.
 - Its saved cookies are unencrypted until the session vault exists.
@@ -47,6 +48,7 @@ tailoring and LaTeX). First confirm step 3 against the real Groq API with `--ver
 
 ## Latest Changes
 
+- 2026-12-22: Decided the resume location rule; simplified the instructions for trying `--verify`.
 - 2026-12-22: Added the Groq client, JD reader, filters (including fresher mode) and verifier, plus
   `--verify` to check one JD from a file or the clipboard.
 - 2026-12-22: Added the SQLite database, deduplication, config and profile, the daily AI budget, and
