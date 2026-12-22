@@ -1,0 +1,32 @@
+# Secrets and personal data: never commit
+.env
+.env.*
+!.env.example
+cookies/
+browser_profiles/
+base_resumes/
+tailored_resumes/
+*.db
+*.db-*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Builds and logs
+build/
+dist/
+logs/
+*.log
+
+# Editor, OS and local Claude settings
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.claude/settings.local.json

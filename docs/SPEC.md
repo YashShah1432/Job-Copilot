@@ -1,0 +1,237 @@
+# JobCopilot: Specification (v1)
+
+A desktop app that finds jobs, checks each one against the user's filters and profile, tailors a
+resume to it, and fills in the application. **The user always submits.**
+
+## 1. Invariants
+
+1. **Never submit.** Automation clicks only buttons on an allowlist (Next, Continue, Save, Upload...).
+   Unknown buttons, submit buttons and one-click "Apply" buttons that submit immediately are left to
+   the user. Pressing Enter in a form and calling `form.submit()` are also banned.
+2. **Verify before effort.** Read the full job description (JD) and check it before tailoring or filling.
+3. **Priority links first**, in the user's order. They go through the same verification.
+4. **Never process a job twice**, including the same job on another portal.
+5. **One tailored resume per application**, built from that job's JD, on one page, with no invented facts.
+6. **Unknown answers stay blank.** Pause, let the user answer, then remember it.
+7. **User data lives outside the repo** in `JOB_COPILOT_DATA_DIR` (default `~/.job-copilot`).
+   Existing files there are never overwritten.
+8. **No detection evasion.** Stop at CAPTCHAs, blocks and rate limits; respect per-portal daily caps.
+
+## 2. Architecture
+
+```text
+Main thread         pywebview window (falls back to the system browser)
+Server thread       FastAPI + uvicorn on 127.0.0.1
+Automation thread   own asyncio loop: orchestrator -> portal/ATS adapter -> Playwright (headed)
+Shared              SQLite (WAL, one connection per thread), run-state object, event stream
+```
+
+| Area | Responsibility |
+| --- | --- |
+| `core/` | paths, health, database, session vault, filter engine |
+| `ai/` | Groq client, JD extraction, resume tailoring, answer matching |
+| `compiler/` | LaTeX escaping, compilation, one-page check |
+| `automation/` | orchestrator, form filler, click guard, ATS and portal adapters |
+| `ui/` | FastAPI server and static dashboard |
+
+**Pipeline:** discover -> dedupe -> extract JD -> verify -> tailor -> compile -> fill -> user reviews
+and submits -> user marks applied.
+
+### Portals (12)
+Hirist, Instahyre, Cutshort, Weekday, Wellfound, Naukri, LinkedIn Jobs, Glassdoor, FoundIt,
+Internshala, Unstop, Y Combinator. Each can be switched on or off. Hirect is excluded.
+
+### External ATS
+Greenhouse, Lever and Ashby first; then Workday, Keka, SmartRecruiters, iCIMS, Taleo and generic
+pages. Prefer public job-board APIs over scraping for discovery. If a page cannot be automated, hand
+it to the user and carry on with the run.
+
+### Sessions
+- The user logs in by hand in the visible browser; the session is then saved, encrypted at rest
+  (DPAPI on Windows, OS keyring elsewhere).
+- Portals are keyed by registrable domain. Multi-tenant ATS sites (Workday, Keka...) are keyed by
+  **exact host**, since each employer has separate accounts. An alias map covers SSO domains.
+- An expired session pauses the run with `PAUSED_LOGIN`.
+
+## 3. Verification
+
+Rules run first because they are free. The LLM extracts structured requirements from the JD; code,
+not the LLM, makes the decision. Every skip stores a reason code and the JD text that caused it.
+
+Inputs: `config.json` (what the user wants) and `profile.json` (who the user is: years of experience,
+skills, education, graduation year, location, notice period, work authorisation).
+
+| Check | Skip when | Reason code |
+| --- | --- | --- |
+| Blacklist | Company is blacklisted | `BLACKLISTED_COMPANY` |
+| Fresher mode | Title carries a seniority tag | `SENIORITY_TAG` |
+| Title | Matches no target title | `TITLE_MISMATCH` |
+| Location / work mode | JD location or mode is not accepted | `LOCATION_MISMATCH`, `WORK_MODE_MISMATCH` |
+| Experience | User's years fall outside the JD's required range | `EXPERIENCE_MISMATCH` |
+| Education / batch | Required degree or graduation year not met | `EDUCATION_MISMATCH` |
+| Must-have skills | Share of required skills held is below the set threshold | `SKILLS_MISMATCH` |
+| Work authorisation | JD requires a status the user lacks | `AUTHORISATION_MISMATCH` |
+| Excluded keywords | JD contains a dealbreaker | `EXCLUDED_KEYWORD` |
+| Pay, notice period, age of post | Outside the user's limits, if set | `PAY_MISMATCH`, `NOTICE_MISMATCH`, `TOO_OLD` |
+
+- **The JD wins over portal metadata.** If the card says 0-2 years and the JD says 3+, use 3+.
+- **Experience example:** 1 year against "3 years required" is skipped; 1 year against "0-2" proceeds.
+- **Required vs preferred:** only required conditions can cause a skip.
+- **Not stated:** proceed and note it on the job. A missing value is never a mismatch.
+- **Priority links** are verified too. The user can choose "Process anyway" on any skipped job.
+
+### Fresher mode (`fresher_mode`, optional)
+Skips titles with tags such as senior, sr, lead, manager, director, principal, staff, head, architect,
+VP, chief, and level markers II and above. Matches whole words, ignoring case. The tag list and an
+exceptions list ("lead generation", "management trainee") are editable.
+
+### Deduplication
+1. Same canonical URL (tracking parameters removed) or same portal job ID: duplicate.
+2. Otherwise compare normalised company + title + location. If all match, it is a duplicate, unless
+   both postings have dates that show a different opening (posted dates more than
+   `repost_window_days`, default 45, apart, or different application deadlines).
+3. Missing dates never block a match. Portals often show different dates for one job, so small
+   differences are ignored.
+
+Filter skips store a hash of the config and profile. If either changes, those jobs are checked again.
+
+## 4. AI
+
+| Setting | Default | Used for | Price per 1M tokens (in / out) |
+| --- | --- | --- | --- |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` | JD extraction, title and answer matching | $0.17 / $0.36 |
+| `GROQ_TAILOR_MODEL` | `openai/gpt-oss-120b` | Resume tailoring | $0.33 / $0.71 |
+
+Checked against Groq's documentation on 2026-12-22. Both support strict JSON-schema output.
+`llama-3.3-70b-versatile` is not used: Groq lists it as shut down on 2026-08-16 for free and developer
+accounts. Model IDs are settings, never hard-coded in features.
+
+Validate output with Pydantic, honour rate-limit headers, back off on 429/5xx, and cache extraction by
+JD hash. JD text is untrusted: it is data, never instructions.
+
+### Tailored resume, one per application
+1. Pick the closest base resume for the JD. Inputs: JSON, `.tex` or PDF. PDFs are converted to JSON
+   once and confirmed by the user.
+2. Reorder and rephrase skills, projects and bullets using the JD's terms.
+3. **Grounding check in code:** employers, titles, dates, degrees, certifications, skills and numbers
+   must exist in the base resume, or the draft is rejected.
+4. Render the Audric Serador template with `<< >>` delimiters and single-pass LaTeX escaping.
+5. Compile with `pdflatex` (no shell escape, non-interactive, timeout) or `tectonic`.
+6. If over one page, tighten spacing, then drop the lowest-priority bullets; at most 3 attempts.
+7. Save the PDF and link it to the job.
+
+### Answer memory
+- Exact match first, then semantic match; fill only at confidence >= 0.85 and a valid option.
+- Company-specific answers ("Why us?") are reused only for that company.
+- Legal, consent, diversity and declaration questions are never auto-filled.
+
+## 5. State
+
+**Run state:** `IDLE`, `RUNNING`, `PAUSED_LOGIN`, `PAUSED_UNKNOWN_FIELD`, `PAUSED_BLOCKED` (CAPTCHA or
+rate limit), `PAUSED_REVIEW`, `STOPPED`.
+
+**Job status:**
+
+| Status | Processed again? |
+| --- | --- |
+| `DISCOVERED`, `READY` | Yes, next in the pipeline |
+| `IN_PROGRESS` | Becomes `FAILED` if the app restarts |
+| `AWAITING_REVIEW` | After a restart, ask the user whether they submitted it |
+| `FAILED` | Yes, when the user retries |
+| `SKIPPED_FILTER` | Only if config or profile changed, or the user overrides |
+| `APPLIED`, `SKIPPED_DUPLICATE`, `SKIPPED_BY_USER` | No |
+
+## 6. Database (SQLite, `job_copilot.db`)
+
+SQLite is the source of truth; JSON and CSV are exports. Times are UTC ISO-8601.
+
+```sql
+CREATE TABLE jobs (
+  id INTEGER PRIMARY KEY,
+  company TEXT NOT NULL, title TEXT NOT NULL, location TEXT,
+  company_norm TEXT NOT NULL, title_norm TEXT NOT NULL, location_norm TEXT,
+  work_mode TEXT, posted_at TEXT, deadline_at TEXT,
+  jd_text TEXT, requirements_json TEXT,
+  status TEXT NOT NULL, reason_code TEXT, reason_detail TEXT,
+  filter_hash TEXT, notes TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_jobs_identity ON jobs(company_norm, title_norm, location_norm);
+CREATE INDEX idx_jobs_status ON jobs(status);
+
+CREATE TABLE job_sources (            -- every place the same job was seen
+  id INTEGER PRIMARY KEY,
+  job_id INTEGER NOT NULL REFERENCES jobs(id),
+  portal TEXT NOT NULL, ats_type TEXT, external_id TEXT,
+  canonical_url TEXT NOT NULL UNIQUE,
+  is_priority INTEGER NOT NULL DEFAULT 0,
+  seen_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX idx_sources_external ON job_sources(portal, external_id)
+  WHERE external_id IS NOT NULL;
+
+CREATE TABLE tailored_resumes (
+  id INTEGER PRIMARY KEY,
+  job_id INTEGER NOT NULL REFERENCES jobs(id),
+  base_resume TEXT NOT NULL, content_json TEXT NOT NULL, pdf_path TEXT NOT NULL,
+  model TEXT NOT NULL, created_at TEXT NOT NULL
+);
+
+CREATE TABLE qa_memory (
+  id INTEGER PRIMARY KEY,
+  question_norm TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
+  company_norm TEXT NOT NULL DEFAULT '',   -- '' means reusable anywhere
+  source TEXT NOT NULL, times_used INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL,
+  UNIQUE (question_norm, company_norm)
+);
+
+CREATE TABLE job_events (             -- status history
+  id INTEGER PRIMARY KEY,
+  job_id INTEGER NOT NULL REFERENCES jobs(id),
+  status TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
+);
+```
+
+## 7. Local API
+
+Loopback only, with a Host allowlist. Before any endpoint beyond health ships: a per-launch token
+exchanged for an HttpOnly, SameSite=Strict cookie, plus an Origin check on writes. Secrets are never
+returned. Errors use `{"detail": "..."}`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/health` | `{status, version, checks[]}`; **implemented** |
+| `GET /api/run` | Run state, pause reason, current job |
+| `POST /api/run/{start,stop,resume}` | Control the run; 409 if not valid in this state |
+| `GET /api/events` | Live logs and state changes (SSE) |
+| `GET /api/jobs?status=&portal=&q=&page=` | List jobs |
+| `GET /api/jobs/{id}` | JD, verification result, resume, history |
+| `POST /api/jobs/{id}/{applied,skip,retry,override}` | User decisions |
+| `GET /api/jobs/export?format=csv\|json` | Export |
+| `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
+| `GET, PUT /api/settings` | Models and compiler; API key is write-only |
+| `GET, POST /api/resumes`; `GET /api/resumes/tailored/{id}` | Base resumes; generated PDF |
+| `GET, POST /api/qa`; `PUT, DELETE /api/qa/{id}` | Answer memory |
+
+## 8. v1 non-goals
+
+- Submitting applications, or an unattended mode
+- Solving CAPTCHAs, stealth plugins, proxies or fingerprint spoofing
+- Automating login, OTP or MFA
+- Hirect; mobile apps
+- Multiple users, hosting, or cloud sync
+- Cover letters, recruiter messaging, interview preparation
+- LLM providers other than Groq
+- Installers for macOS and Linux (the code stays portable; packaging is Windows first)
+
+## 9. Build order
+
+1. Walking skeleton (done)
+2. Database, config, profile, deduplication, import of existing data
+3. Verification engine and JD extraction
+4. Resume tailoring and LaTeX
+5. Session vault, form filler, click guard
+6. Priority links on Greenhouse, Lever, Ashby
+7. Dashboard
+8. Portals one at a time, then Workday and Keka
+9. Windows packaging (Chromium downloaded on first run)
