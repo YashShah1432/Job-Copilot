@@ -8,6 +8,8 @@ resume to it, and fills in the application. **The user always submits.**
 1. **Never submit.** Automation clicks only buttons on an allowlist (Next, Continue, Save, Upload...).
    Unknown buttons, submit buttons and one-click "Apply" buttons that submit immediately are left to
    the user. Pressing Enter in a form and calling `form.submit()` are also banned.
+   Only `automation/click_guard.py` may click. It also refuses any button that submits a form,
+   whatever its wording, and blocks submit events while the automation is working.
 2. **Verify before effort.** Read the full job description (JD) and check it before tailoring or filling.
 3. **Priority links first**, in the user's order. They go through the same verification.
 4. **Never process a job twice**, including the same job on another portal.
@@ -23,7 +25,7 @@ resume to it, and fills in the application. **The user always submits.**
 ```text
 Main thread         pywebview window (falls back to the system browser)
 Server thread       FastAPI + uvicorn on 127.0.0.1
-Automation thread   own asyncio loop: orchestrator -> portal/ATS adapter -> Playwright (headed)
+Automation thread   orchestrator -> portal/ATS adapter -> Playwright sync API (headed)
 Shared              SQLite (WAL, one connection per thread), run-state object, event stream
 ```
 
@@ -48,10 +50,11 @@ pages. Prefer public job-board APIs over scraping for discovery. If a page canno
 it to the user and carry on with the run.
 
 ### Sessions
-- The user logs in by hand in the visible browser; the session is then saved, encrypted at rest
-  (DPAPI on Windows, OS keyring elsewhere).
+- The user logs in by hand in the visible browser (`--login`); the session is then saved in
+  `cookies/<site>.session`, encrypted with Windows DPAPI. Other systems are not supported yet.
+- Only the site's own cookies are kept, never those of a Google account used to sign in.
 - Portals are keyed by registrable domain. Multi-tenant ATS sites (Workday, Keka...) are keyed by
-  **exact host**, since each employer has separate accounts. An alias map covers SSO domains.
+  **exact host**, since each employer has separate accounts.
 - An expired session pauses the run with `PAUSED_LOGIN`.
 
 ## 3. Verification
@@ -132,6 +135,8 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
    skills. Name, phone, email and links are never sent.
 3. **Grounding check in code.** The original text is kept wherever a proposal has a number, tool,
    name or level of responsibility that its own source entry lacks, or claims the job's title.
+   A rewritten point must keep its opening verb ("Contributed to" cannot become "Built") and about
+   the same length. The summary is at most three lines.
    Employers, roles, dates, degrees and the list of skills can never change. The check works on words,
    so subtle changes of meaning can pass; the user reviews every resume.
 4. Points drafted for the user are marked `confirmed: false`. Until the user confirms them, the file
@@ -146,10 +151,23 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
    keeping at least one per entry. If it still does not fit, stop with an error.
 9. Save as `tailored_resumes/Resume_<Company>_<Title>_<time>.pdf`; never overwrite a file.
 
+### Form filling
+- Fill only what is known for certain: facts from the resume and profile, matched on the whole
+  question ("Manager's name" is not "Name"), and answers the user gave before.
+- Never overwrite a filled field, and never fill hidden fields, which are traps for bots.
+- Never tick checkboxes. Lists are filled only when exactly one option fits.
+- Details go only into the page itself and frames of known ATS sites, over https.
+- Pause with `PAUSED_UNKNOWN_FIELD` when a required answer is missing, and always end with
+  `PAUSED_REVIEW`. If the site still blocks or asks for a login after one try, stop.
+- **Some sites (such as Ashby) save answers and the resume while the form is being filled**, before
+  the user submits. So a form is only opened after the job has been verified.
+
 ### Answer memory
-- Exact match first, then semantic match; fill only at confidence >= 0.85 and a valid option.
-- Company-specific answers ("Why us?") are reused only for that company.
-- Legal, consent, diversity and declaration questions are never auto-filled.
+- Exact match of the question, ignoring case and punctuation. Matching by meaning with AI, at
+  confidence >= 0.85, is not built yet.
+- What the user types into a field that was left blank is remembered.
+- Company-specific answers ("Why us?") and long texts are reused only for that company.
+- Legal, consent, diversity and declaration questions are never auto-filled or stored.
 
 ## 5. State
 
@@ -265,7 +283,7 @@ returned. Errors use `{"detail": "..."}`.
 2. Database, config, profile, deduplication, daily AI budget, import of existing data (done)
 3. Verification engine and JD extraction (done)
 4. Resume tailoring and LaTeX (done)
-5. Session vault, form filler, click guard
+5. Session vault, form filler, click guard (done)
 6. Priority links on Greenhouse, Lever, Ashby
 7. Dashboard
 8. Portals one at a time, then Workday and Keka

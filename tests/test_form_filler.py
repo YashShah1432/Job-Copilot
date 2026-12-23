@@ -1,0 +1,205 @@
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import Page
+
+from job_copilot.automation.assistant import Report, RunState, assist
+from job_copilot.automation.form_filler import fill_form
+from job_copilot.automation.form_reader import read_form
+from job_copilot.core.answers import AnswerBook
+from tests.test_answers import CONTACT, PROFILE
+
+URL = "https://jobs.example.com/apply"
+FORM = (Path(__file__).parent / "pages" / "application_form.html").read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def book(db: sqlite3.Connection) -> AnswerBook:
+    return AnswerBook(db, CONTACT, PROFILE)
+
+
+@pytest.fixture
+def resume(tmp_path: Path) -> Path:
+    path = tmp_path / "Resume_Acme.pdf"
+    path.write_bytes(b"%PDF-1.4 test")
+    return path
+
+
+def test_questions_are_read_from_every_layout(site: Callable[..., Page]) -> None:
+    fields = {field.question: field for field in read_form(site({URL: FORM}))}
+    assert list(fields) == [
+        "Full name",
+        "First Name",
+        "Last Name",
+        "Email",
+        "Phone number",
+        "LinkedIn Url",
+        "GitHub URL",
+        "Resume/CV",
+        "Autofill from resume",
+        "Location (City)",
+        "Notice Period (In days)",
+        "Total Years of experience",
+        "Are you open to relocating?",
+        "Gender",
+        "How did you hear about us?",
+        "Will you require visa sponsorship?",
+        "Why do you want to work here?",
+        "I agree to the privacy policy",
+        "Current location",
+    ]
+    assert fields["Are you open to relocating?"].options == ["Yes", "No"]
+    assert fields["How did you hear about us?"].options == ["LinkedIn", "Naukri"]
+    assert fields["Location (City)"].kind == "combobox"
+    assert fields["Resume/CV"].required
+    assert fields["Notice Period (In days)"].required
+    assert not fields["LinkedIn Url"].required
+
+
+def test_known_answers_are_filled_and_the_rest_is_left(
+    site: Callable[..., Page], book: AnswerBook, resume: Path
+) -> None:
+    page = site({URL: FORM})
+    result = fill_form(page, book, company="Acme", resume=resume)
+
+    def value(selector: str) -> str:
+        return page.locator(selector).input_value()
+
+    assert value("[name=name]") == "Asha Rao"
+    assert value("#first") == "Asha"
+    assert value("#email") == "asha@example.com"
+    assert value("#linkedin") == "https://linkedin.com/in/example"
+    assert value("#city") == "Pune, Maharashtra, India"
+    assert value("[name=notice]") == "0"
+    assert value("[name=years]") == "1"
+    assert page.evaluate("document.getElementById('resume').files[0].name") == resume.name
+
+    # The site cleared this one again, so it must not be reported as filled.
+    assert "Current location" in [f.question for f in result.left]
+    assert "Current location" not in [f.question for f in result.filled]
+
+    # Never overwritten, never guessed, never seen.
+    assert value("#github") == "https://github.com/typed-by-user"
+    assert page.evaluate("document.getElementById('autofill').files.length") == 0
+    assert value("#visa") == value("#why") == value("#trap") == value("#mirror") == ""
+    assert not page.locator("#terms").is_checked()
+    assert page.locator("input[type=radio]:checked").count() == 0
+
+    assert [f.question for f in result.left if f.required] == [
+        "Are you open to relocating?",
+        "How did you hear about us?",
+        "Will you require visa sponsorship?",
+        "I agree to the privacy policy",
+    ]
+    assert page.evaluate("window.submitted") == 0
+
+
+def test_remembered_choices_are_selected(site: Callable[..., Page], book: AnswerBook) -> None:
+    book.remember("Are you open to relocating?", "Yes")
+    book.remember("How did you hear about us?", "naukri")
+    page = site({URL: FORM})
+    fill_form(page, book, company="", resume=None)
+    assert page.locator("[name=relocate]:checked").input_value() == "Yes"
+    assert page.locator("#source").input_value() == "Naukri"
+
+
+def test_a_choice_shown_beside_its_text_box_is_read(site: Callable[..., Page]) -> None:
+    # Greenhouse empties and hides the text box once something is picked.
+    html = """<label id=l>Country*</label><div class=select__control>
+      <div class=select__single-value>India +91</div>
+      <input role=combobox aria-labelledby=l style="opacity: 0"></div>"""
+    (field,) = read_form(site({URL: html}))
+    assert (field.question, field.value, field.required) == ("Country", "India +91", True)
+
+
+def test_an_unclear_list_choice_is_left_blank(site: Callable[..., Page], book: AnswerBook) -> None:
+    html = FORM.replace("Punta Arenas, Chile", "Pune, Other State, India")
+    page = site({URL: html})
+    result = fill_form(page, book, company="", resume=None)
+    assert page.locator("#city").input_value() == ""
+    assert "Location (City)" in [f.question for f in result.left]
+
+
+def test_details_are_not_typed_into_frames_from_other_sites(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    field = "<label>Email <input></label>"
+    ats = "https://boards.greenhouse.io/embed/job_app"
+    page = site(
+        {
+            URL: f"<iframe src='https://ads.example.net/'></iframe><iframe src='{ats}'></iframe>",
+            "https://ads.example.net/": field,
+            ats: field,
+        }
+    )
+    fill_form(page, book, company="", resume=None)
+    values = {f.url: f.locator("input").input_value() for f in page.frames if f != page.main_frame}
+    assert values == {"https://ads.example.net/": "", ats: "asha@example.com"}
+
+
+STEP = """
+<div id=steps><label>Email <input id=email></label>
+<button type=button
+ onclick="document.getElementById('steps').innerHTML =
+ '<label>Expected salary <input id=salary required></label>' +
+ '<button type=button onclick=&quot;window.submitted=1&quot;>Submit application</button>'"
+>Next</button></div>
+"""
+
+
+def test_it_moves_through_the_steps_asks_and_remembers(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    page = site({URL: STEP})
+    seen: list[RunState] = []
+
+    def user(page: Page, report: Report) -> None:
+        seen.append(report.state)
+        if report.state is RunState.PAUSED_UNKNOWN_FIELD:
+            assert [f.question for f in report.left] == ["Expected salary"]
+            page.locator("#salary").fill("6 LPA")
+
+    assist(page.context, URL, book, user, company="Acme")
+    assert seen == [RunState.PAUSED_UNKNOWN_FIELD, RunState.PAUSED_REVIEW]
+    assert book.find("Expected salary") == ["6 LPA"]
+    assert page.evaluate("window.submitted") is None
+
+
+def test_it_stops_at_a_login_page_and_saves_the_login(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    page = site({URL: "<label>Email <input id=e></label><input type=password id=p>"})
+    seen: list[RunState] = []
+    saved: list[str] = []
+
+    def user(page: Page, report: Report) -> None:
+        seen.append(report.state)
+        if report.state is RunState.PAUSED_LOGIN:
+            assert page.locator("#e").input_value() == ""
+            body = "<label>Name <input id=n></label>"
+            page.context.route(URL, lambda r: r.fulfill(body=body, content_type="text/html"))
+
+    assist(page.context, URL, book, user, on_login=lambda: saved.append("yes"))
+    assert seen == [RunState.PAUSED_LOGIN, RunState.PAUSED_REVIEW]
+    assert saved == ["yes"]
+    assert page.context.pages[-1].locator("#n").input_value() == "Asha Rao"
+
+
+def test_it_stops_when_the_site_blocks_it(site: Callable[..., Page], book: AnswerBook) -> None:
+    page = site({URL: "<title>Just a moment...</title><label>Email <input id=e></label>"})
+    seen: list[RunState] = []
+    assist(page.context, URL, book, lambda _, report: seen.append(report.state))
+    # Still blocked after the user looked at it: give up instead of trying again.
+    assert seen == [RunState.PAUSED_BLOCKED]
+    assert page.locator("#e").input_value() == ""
+
+
+@pytest.mark.parametrize("url", ["http://jobs.example.com/apply", "file:///C:/x.html", "apply"])
+def test_details_are_only_sent_over_a_secure_connection(
+    site: Callable[..., Page], book: AnswerBook, url: str
+) -> None:
+    page = site({URL: "<p>Hi</p>"})
+    with pytest.raises(ValueError, match="https"):
+        assist(page.context, url, book, lambda *_: None)

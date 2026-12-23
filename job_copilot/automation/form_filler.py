@@ -1,0 +1,152 @@
+"""Fill in the answers that are known for certain and leave everything else blank."""
+
+import contextlib
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from playwright.sync_api import ElementHandle, Error, Page
+
+from job_copilot.automation.click_guard import choose_option, open_list, submissions_blocked
+from job_copilot.automation.form_reader import Field, read_form
+from job_copilot.core.answers import AnswerBook, is_personal
+from job_copilot.core.text import contains_phrase, normalise
+
+ACTION_TIMEOUT_MS = 3000
+LIST_WAIT_SECONDS = 3
+# Some sites read the uploaded resume and fill in fields themselves.
+UPLOAD_WAIT_MS = 2000
+SETTLE_MS = 300
+
+
+@dataclass
+class FillResult:
+    filled: list[Field]
+    left: list[Field]
+
+
+def fill_form(page: Page, book: AnswerBook, company: str, resume: Path | None) -> FillResult:
+    filled = []
+    with submissions_blocked(page):
+        # Upload first: a site that reads the resume may replace what was typed before.
+        if resume:
+            uploads = [f for f in read_form(page) if _is_resume_upload(f) and not f.value]
+            filled = [f for f in uploads if _upload(f, resume)]
+            if filled:
+                page.wait_for_timeout(UPLOAD_WAIT_MS)
+
+        left = []
+        done = {field.question for field in filled}
+        for field in read_form(page):
+            if field.value or (field.kind == "file" and field.question in done):
+                continue
+            answers = [] if is_personal(field.question) else book.find(field.question, company)
+            if answers and _answer(field, answers):
+                filled.append(field)
+            else:
+                left.append(field)
+
+        # Some sites clear what was not picked from their own list, so look again. An upload can
+        # look empty although the site has taken the file.
+        page.wait_for_timeout(SETTLE_MS)
+        blank = {f.question for f in read_form(page) if not f.value and f.kind != "file"}
+    left += [f for f in filled if f.question in blank]
+    return FillResult([f for f in filled if f.question not in blank], left)
+
+
+def _is_resume_upload(field: Field) -> bool:
+    words = normalise(field.question)
+    wanted = any(contains_phrase(words, name) for name in ("resume", "cv", "curriculum vitae"))
+    return field.kind == "file" and wanted and not contains_phrase(words, "autofill")
+
+
+def _upload(field: Field, resume: Path) -> bool:
+    with contextlib.suppress(Error):
+        field.element.set_input_files(resume, timeout=ACTION_TIMEOUT_MS)
+        return True
+    return False
+
+
+def _answer(field: Field, answers: list[str]) -> bool:
+    # A field that is covered or redrawn meanwhile is left to the user.
+    with contextlib.suppress(Error):
+        return _enter(field, answers)
+    return False
+
+
+def _enter(field: Field, answers: list[str]) -> bool:
+    element = field.element
+    if field.kind in ("text", "long_text"):
+        element.fill(answers[0], timeout=ACTION_TIMEOUT_MS)
+        # Leave the field, as a user would, because that is when a site checks it.
+        element.evaluate("el => el.blur()")
+        return bool(element.input_value())
+    if field.kind == "select":
+        choice = _match(answers, field.options)
+        if choice is None:
+            return False
+        element.select_option(label=field.options[choice], timeout=ACTION_TIMEOUT_MS)
+        return True
+    if field.kind == "radio":
+        choice = _match(answers, field.options)
+        if choice is None:
+            return False
+        _radio(element, choice).check(timeout=ACTION_TIMEOUT_MS)
+        return True
+    if field.kind == "combobox":
+        return any(_pick_from_list(field, answer) for answer in answers)
+    # Checkboxes are nearly always consent, and other uploads need the user's choice.
+    return False
+
+
+def _match(answers: list[str], options: list[str]) -> int | None:
+    names = [normalise(option) for option in options]
+    for answer in answers:
+        if names.count(normalise(answer)) == 1:
+            return names.index(normalise(answer))
+    return None
+
+
+def _radio(first: ElementHandle, index: int) -> ElementHandle:
+    handle = first.evaluate_handle(
+        """(el, index) => [...el.getRootNode().querySelectorAll('input[type=radio]')]
+          .filter(other => other.name === el.name && other.form === el.form)[index]""",
+        index,
+    ).as_element()
+    if handle is None:
+        raise Error("The choice disappeared")
+    return handle
+
+
+def _pick_from_list(field: Field, answer: str) -> bool:
+    """Type into a searchable list and choose the one entry that fits."""
+    element, wanted = field.element, normalise(answer)
+    open_list(element)
+    element.fill(answer, timeout=ACTION_TIMEOUT_MS)
+    deadline = time.monotonic() + LIST_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        options = {
+            normalise(option.inner_text()): option
+            for option in _open_options(field)
+            if option.is_visible()
+        }
+        close = [name for name in options if f"{name} ".startswith(f"{wanted} ")]
+        if wanted.startswith("+"):  # a country remembered by its phone code
+            close = [name for name in options if name.endswith(f" {wanted}")]
+        if name := wanted if wanted in options else close[0] if len(close) == 1 else None:
+            choose_option(options[name])
+            return True
+        if len(close) > 1:
+            break
+        field.frame.wait_for_timeout(100)
+    element.fill("", timeout=ACTION_TIMEOUT_MS)
+    element.evaluate("el => el.blur()")
+    return False
+
+
+def _open_options(field: Field) -> list[ElementHandle]:
+    list_id = field.element.evaluate(
+        "el => el.getAttribute('aria-controls') || el.getAttribute('aria-owns')"
+    )
+    scope = f'[id="{list_id}"] ' if list_id and '"' not in list_id else ""
+    return field.frame.locator(f"{scope}[role=option]").element_handles()

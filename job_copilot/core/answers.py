@@ -1,0 +1,121 @@
+"""Answers to application questions: facts about the user, and answers they gave earlier."""
+
+import re
+import sqlite3
+
+from job_copilot.core.database import transaction, utc_text
+from job_copilot.core.jobs import normalise_company
+from job_copilot.core.resume import Contact
+from job_copilot.core.settings import Profile
+from job_copilot.core.text import contains_phrase, normalise
+
+# Legal, consent and diversity questions. The user always answers these.
+_PERSONAL = re.compile(
+    r"\b(?:gender|sex|sexual|orientation|transgender|pronouns?|race|racial|ethnic\w*|hispanic|latin[oax]"
+    r"|disab\w+|veterans?|military|religio\w+|castes?|marital|nationality|citizen\w*"
+    r"|visas?|sponsor\w*|authori[sz]\w+|legally|work permit|criminal|convict\w+|felony"
+    r"|consent\w*|agree|agreements?|divers\w+|acknowledge\w*|certify|declar\w+|privacy|terms"
+    r"|date of birth|dob|age|aadha+r|pan|passport|ssn|social security|bank|password|otp)\b"
+)
+_ABOUT_COMPANY = re.compile(r"\b(?:why|us|our|this (?:role|position|job|company|team))\b")
+# Mentions the company, but the answer is the same everywhere.
+_REFERRAL = re.compile(
+    r"(?:how|where) did you (?:first )?(?:hear|find|learn|(?:get|come) to know)\b"
+)
+
+_LINK = r"(?: profile| account| id)?(?: url| link)*"
+_YOU = r"(?:your |candidate |applicant )?"
+# The whole question must match, so that "Manager's name" is not taken for "Name".
+_FACTS = {
+    "name": _YOU + r"(?:full |full legal |legal )?name",
+    "first_name": _YOU + r"(?:legal )?(?:first|given) name",
+    "last_name": _YOU + r"(?:legal )?(?:last|family) name|surname",
+    "email": _YOU + r"(?:e ?mail)(?: address| id)?",
+    "phone": _YOU + r"(?:(?:mobile|phone|contact|telephone)(?: phone)?(?: number| no)?|mobile)",
+    "linkedin": _YOU + "linked ?in" + _LINK,
+    "github": _YOU + "github" + _LINK,
+    "leetcode": _YOU + "leetcode" + _LINK,
+    "city": _YOU + r"(?:current )?(?:city|location|location city|city of residence)",
+    "notice": _YOU + r"(?:current )?notice period(?: in days| days)?",
+    "years": r"(?:total )?(?:years of (?:work )?experience|work experience in years)"
+    r"|total (?:work )?experience(?: in years)?",
+    "degree": r"(?:highest )?(?:degree|qualification|education|education level|level of education)",
+    "college": r"(?:college|university|institution|school)(?: name)?",
+    "graduation": r"(?:graduation year|(?:year of )(?:graduation|passing)|passing year)",
+}
+
+
+def is_personal(question: str) -> bool:
+    """Whether only the user may answer this."""
+    return bool(_PERSONAL.search(normalise(question)))
+
+
+class AnswerBook:
+    def __init__(self, conn: sqlite3.Connection, contact: Contact, profile: Profile) -> None:
+        self._conn = conn
+        self._facts = _facts(contact, profile)
+
+    def find(self, question: str, company: str = "") -> list[str]:
+        """Possible wordings of the answer, best first. Empty if it is not known for certain."""
+        text = normalise(question)
+        if not text or is_personal(question):
+            return []
+        row = self._conn.execute(
+            "SELECT answer FROM qa_memory WHERE question_norm = ? AND company_norm IN ('', ?)"
+            " ORDER BY company_norm DESC LIMIT 1",
+            (text, normalise_company(company)),
+        ).fetchone()
+        if row:
+            return [row["answer"]]
+        for fact, pattern in _FACTS.items():
+            if re.fullmatch(pattern, text):
+                return self._facts.get(fact, [])
+        return []
+
+    def remember(
+        self, question: str, answer: str, company: str = "", *, long_text: bool = False
+    ) -> bool:
+        """Store the user's answer. Returns whether it was stored."""
+        text, employer = normalise(question), normalise_company(company)
+        if not text or not answer.strip() or is_personal(question):
+            return False
+        specific = not _REFERRAL.match(text) and (
+            long_text or bool(_ABOUT_COMPANY.search(text)) or contains_phrase(text, employer)
+        )
+        if specific and not employer:
+            return False
+        with transaction(self._conn):
+            self._conn.execute(
+                "INSERT INTO qa_memory (question_norm, question, answer, company_norm, source,"
+                " updated_at) VALUES (?, ?, ?, ?, 'user', ?)"
+                " ON CONFLICT (question_norm, company_norm) DO UPDATE SET"
+                " answer = excluded.answer, updated_at = excluded.updated_at",
+                (text, question, answer.strip(), employer if specific else "", utc_text()),
+            )
+        return True
+
+
+def _facts(contact: Contact, profile: Profile) -> dict[str, list[str]]:
+    first, _, last = contact.name.partition(" ")
+    links = {link.text.casefold(): link.url for link in contact.links}
+    facts: dict[str, list[str | None]] = {
+        "name": [contact.name],
+        "first_name": [first],
+        "last_name": [last.rpartition(" ")[2]],
+        "email": [contact.email],
+        "phone": [contact.phone],
+        "city": [profile.current_location or contact.city],
+    }
+    facts |= {site: [links.get(site)] for site in ("linkedin", "github", "leetcode")}
+    if (days := profile.notice_period_days) is not None:
+        facts["notice"] = [str(days), f"{days} days"]
+        if days == 0:
+            facts["notice"] += ["Immediate", "Immediately", "Immediate joiner", "No notice period"]
+    if (years := profile.years_experience) is not None:
+        facts["years"] = [f"{years:g}", f"{years:g} year" + ("" if years == 1 else "s")]
+    if profile.education:
+        latest = profile.education[0]
+        facts["degree"] = [latest.degree]
+        facts["college"] = [latest.institution]
+        facts["graduation"] = [str(latest.graduation_year or "")]
+    return {fact: [v for v in values if v] for fact, values in facts.items()}

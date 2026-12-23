@@ -1,5 +1,7 @@
 """The user's base resume, stored as `base_resumes/main.json` in the data folder."""
 
+import os
+import shutil
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -78,3 +80,12 @@ def load_resume(data_dir: Path) -> Resume:
     if not path.exists():
         raise ValueError(f"No base resume found at {path}")
     return Resume.model_validate_json(path.read_text(encoding="utf-8-sig"))
+
+
+def save_resume(data_dir: Path, resume: Resume) -> None:
+    """Replace the base resume in one step, keeping the previous version as `.bak`."""
+    path = data_dir / BASE_RESUME
+    shutil.copy2(path, path.with_name(f"{path.name}.bak"))
+    temporary = path.with_name(f"{path.name}.tmp")
+    temporary.write_text(resume.model_dump_json(indent=2), encoding="utf-8")
+    os.replace(temporary, path)

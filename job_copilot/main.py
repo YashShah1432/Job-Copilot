@@ -5,7 +5,7 @@ from collections.abc import Sequence
 
 import uvicorn
 
-from job_copilot import commands
+from job_copilot import browser_commands, commands
 from job_copilot.core.filters import Listing
 from job_copilot.ui.server import create_app
 
@@ -26,8 +26,16 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
     mode.add_argument(
         "--tailor", metavar="FILE", help="check a job description and tailor a resume to it"
     )
+    mode.add_argument(
+        "--confirm-points", action="store_true", help="confirm the resume points drafted for you"
+    )
+    mode.add_argument(
+        "--login", metavar="SITE", help="log in by hand and save it; a portal name or a link"
+    )
+    mode.add_argument("--fill", metavar="URL", help="fill in an application; you submit it")
+    parser.add_argument("--resume-file", metavar="PDF", help="resume to attach, for --fill")
     parser.add_argument("--title", default="", help="job title, for --verify and --tailor")
-    parser.add_argument("--company", default="", help="company, for --verify and --tailor")
+    parser.add_argument("--company", default="", help="company, for --verify, --tailor and --fill")
     parser.add_argument("--location", default="", help="location, for --verify and --tailor")
     args = parser.parse_args(argv)
 
@@ -39,6 +47,12 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         return commands.print_status()
     if args.resume:
         return commands.make_general_resume()
+    if args.confirm_points:
+        return browser_commands.confirm_points()
+    if args.login:
+        return browser_commands.log_in(args.login)
+    if args.fill:
+        return browser_commands.fill_application(args.fill, args.resume_file, args.company)
     if source := args.verify or args.tailor:
         listing = Listing(company=args.company, title=args.title, location=args.location)
         return commands.check_job(source, listing, make_resume=bool(args.tailor))

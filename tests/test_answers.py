@@ -1,0 +1,134 @@
+import sqlite3
+
+import pytest
+
+from job_copilot.core.answers import AnswerBook, is_personal
+from job_copilot.core.resume import Link
+from job_copilot.core.settings import Education, Profile
+from tests.resume_data import RESUME
+
+PROFILE = Profile(
+    years_experience=1,
+    notice_period_days=0,
+    current_location="Pune",
+    education=[Education(degree="B.Tech", institution="City College", graduation_year=2026)],
+)
+CONTACT = RESUME.contact.model_copy(
+    update={
+        "links": [
+            Link(text="GitHub", url="https://github.com/example"),
+            Link(text="LinkedIn", url="https://linkedin.com/in/example"),
+        ]
+    }
+)
+
+
+@pytest.fixture
+def book(db: sqlite3.Connection) -> AnswerBook:
+    return AnswerBook(db, CONTACT, PROFILE)
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("Full name", "Asha Rao"),
+        ("Name", "Asha Rao"),
+        ("First Name", "Asha"),
+        ("Last name", "Rao"),
+        ("E-mail address", "asha@example.com"),
+        ("Phone", "5550100"),
+        ("Mobile Number", "5550100"),
+        ("LinkedIn Profile", "https://linkedin.com/in/example"),
+        ("Github Url", "https://github.com/example"),
+        ("Location (City)", "Pune"),
+        ("Current location", "Pune"),
+        ("Notice Period (In days)", "0"),
+        ("Total Years of experience", "1"),
+        ("College name", "City College"),
+        ("Year of graduation", "2026"),
+    ],
+)
+def test_basic_facts_come_from_the_resume_and_profile(
+    book: AnswerBook, question: str, answer: str
+) -> None:
+    assert book.find(question)[0] == answer
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Manager's name",
+        "Emergency contact phone number",
+        "Reference email",
+        "Years of experience in React",
+        "Company name",
+        "What's the name you'd prefer us to use?",
+        "Preferred location",
+        "LinkedIn profile of a colleague",
+        "Portfolio URL",
+        "",
+    ],
+)
+def test_similar_questions_are_not_guessed(book: AnswerBook, question: str) -> None:
+    assert book.find(question) == []
+
+
+def test_an_answer_is_remembered_for_next_time(book: AnswerBook) -> None:
+    book.remember("Expected salary?", "6 LPA", company="Acme")
+    assert book.find("expected salary", company="Other") == ["6 LPA"]
+    book.remember("Expected salary", "7 LPA", company="Acme")
+    assert book.find("Expected salary") == ["7 LPA"]
+
+
+@pytest.mark.parametrize("question", ["Why us?", "Why do you want this role?", "Why Acme?"])
+def test_answers_about_one_company_stay_with_it(book: AnswerBook, question: str) -> None:
+    book.remember(question, "Because of the team.", company="Acme Pvt Ltd")
+    assert book.find(question, company="Acme") == ["Because of the team."]
+    assert book.find(question, company="Other") == []
+
+
+@pytest.mark.parametrize(
+    "question", ["How did you hear about us?", "How did you get to know about this role?"]
+)
+def test_where_the_job_was_found_is_remembered_everywhere(book: AnswerBook, question: str) -> None:
+    book.remember(question, "LinkedIn", company="Acme")
+    assert book.find(question, company="Other") == ["LinkedIn"]
+
+
+def test_long_answers_stay_with_the_company(book: AnswerBook) -> None:
+    book.remember("Tell us about yourself", "I like Acme.", company="Acme", long_text=True)
+    assert book.find("Tell us about yourself", company="Other") == []
+
+
+PERSONAL = [
+    "Gender",
+    "What is your race/ethnicity?",
+    "Do you have a disability?",
+    "Veteran Status",
+    "I agree to the privacy policy",
+    "I hereby declare that the details are correct",
+    "Will you now or in the future require visa sponsorship?",
+    "Are you legally authorized to work in India?",
+    "Have you ever been convicted of a crime?",
+    "Date of birth",
+    "Aadhaar number",
+    "PAN card number",
+    "Pronouns",
+    "Are you subject to any employment agreements?",
+    "To support a diverse workplace, we invite you to answer the following",
+]
+
+
+@pytest.mark.parametrize("question", PERSONAL)
+def test_personal_and_legal_questions_are_never_answered_or_stored(
+    book: AnswerBook, db: sqlite3.Connection, question: str
+) -> None:
+    assert is_personal(question)
+    book.remember(question, "Yes", company="Acme")
+    assert db.execute("SELECT count(*) FROM qa_memory").fetchone()[0] == 0
+    assert book.find(question, company="Acme") == []
+
+
+@pytest.mark.parametrize("question", ["Languages you know", "Company name", "Engagement model"])
+def test_ordinary_questions_are_not_mistaken_for_personal_ones(question: str) -> None:
+    assert not is_personal(question)

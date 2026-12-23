@@ -1,0 +1,137 @@
+"""Find the questions on a page. Reads only; changes nothing."""
+
+import contextlib
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+from playwright.sync_api import ElementHandle, Error, Frame, Page
+
+from job_copilot.core.job_url import ATS_DOMAINS, employer_host, identify_site
+from job_copilot.core.text import plain
+
+type Kind = Literal["text", "long_text", "select", "radio", "checkbox", "combobox", "file"]
+
+_FIELDS = "input, textarea, select"
+
+# Sites often leave a field without a proper label, so the text around it is used instead.
+_DESCRIBE = r"""el => {
+  const NOISE = new RegExp('^([*✱•:]+|\\(?(required|optional)\\)?|attach|browse|enter manually'
+    + '|(upload|choose|select)( a| your)? file|select\\.*|type (here|your response)\\.*'
+    + '|(or )?drag and drop.*|accepted file types.*)$', 'i');
+  const lines = text => (text || '').split('\n').map(line => line.trim())
+    .filter(line => line && !NOISE.test(line));
+  const root = el.getRootNode();
+  const byId = ids => (ids || '').split(/\s+/)
+    .map(id => id && root.getElementById(id)?.innerText || '').join('\n');
+  const type = (el.getAttribute('type') || 'text').toLowerCase();
+  const tag = el.tagName.toLowerCase();
+
+  const ignored = ['hidden', 'submit', 'button', 'reset', 'image', 'search', 'password'];
+  if (tag === 'input' && ignored.includes(type)) return null;
+  if (el.disabled || el.readOnly || el.closest('[aria-hidden=true], [inert]')) return null;
+  // Uploads are normally hidden behind a button. Other hidden fields are traps for bots.
+  if (type !== 'file') {
+    const box = el.getBoundingClientRect();
+    // Styled choices, and lists that show the picked entry, keep the real field transparent.
+    const choice = ['radio', 'checkbox'].includes(type) || el.getAttribute('role') === 'combobox';
+    if (box.width < 2 || box.height < 2 || box.right + scrollX <= 0 || box.bottom + scrollY <= 0
+        || !el.checkVisibility({visibilityProperty: true, opacityProperty: !choice})) return null;
+  }
+
+  const kind = tag === 'select' ? 'select' : tag === 'textarea' ? 'long_text'
+    : el.getAttribute('role') === 'combobox' ? 'combobox'
+    : ['radio', 'checkbox', 'file'].includes(type) ? type : 'text';
+  const group = kind === 'radio' && el.name
+    ? [...root.querySelectorAll('input[type=radio]')]
+        .filter(other => other.name === el.name && other.form === el.form)
+    : [el];
+  const labelledBy = e => byId(e?.getAttribute('aria-labelledby'));
+  const ownLabel = e => lines(e.labels?.[0]?.innerText)[0] || lines(labelledBy(e))[0]
+    || lines(e.getAttribute('aria-label'))[0] || '';
+  const options = kind === 'radio' ? group.map(e => ownLabel(e) || e.value)
+    : kind === 'select' ? [...el.options].filter(o => o.value).map(o => o.text.trim()) : [];
+
+  let question = kind === 'radio' ? '' : ownLabel(el);
+  for (let box = el.parentElement; !question && box; box = box.parentElement) {
+    if (box === document.body) break;
+    // Text beside another field belongs to that field.
+    if ([...box.querySelectorAll('input:not([type=hidden]), textarea, select')]
+        .some(e => !group.includes(e) && !e.closest('[aria-hidden=true]'))) break;
+    if (!group.every(e => box.contains(e))) continue;
+    question = lines(labelledBy(box))[0]
+      || lines(box.innerText).find(line => !options.includes(line)) || '';
+  }
+  question ||= el.placeholder || '';
+
+  const starred = /[*✱]/.test(question + (el.labels?.[0]?.innerText || '')
+    + labelledBy(el) + labelledBy(el.closest('[role=group]')));
+  const picked = el.closest('[class*=control]')
+    ?.querySelector('[class*=single-value], [class*=singleValue]');
+  const value = kind === 'select' ? (el.value && el.selectedOptions[0]?.text.trim() || '')
+    : kind === 'radio' ? options[group.findIndex(e => e.checked)] || ''
+    : kind === 'checkbox' ? (el.checked ? 'yes' : '')
+    : kind === 'file' ? el.files[0]?.name || ''
+    : kind === 'combobox' ? picked?.innerText.trim() || el.value : el.value;
+  return {
+    question, kind, options, value, number: type === 'number',
+    first: group[0] === el,
+    required: starred || group.some(e => e.required || e.getAttribute('aria-required') === 'true'),
+  };
+}"""
+
+
+@dataclass
+class Field:
+    question: str
+    kind: Kind
+    required: bool
+    options: list[str]
+    value: str
+    number: bool
+    frame: Frame
+    element: ElementHandle
+
+
+def read_form(page: Page) -> list[Field]:
+    """Every question the user can see, in page order. A group of radio buttons is one question."""
+    fields = []
+    for frame in page.frames:
+        if not _may_fill(frame, page):
+            continue
+        # The page can redraw while it is read. What disappears is picked up on the next read.
+        with contextlib.suppress(Error):
+            for element in frame.locator(_FIELDS).element_handles():
+                about = element.evaluate(_DESCRIBE)
+                if about is None or not about["first"]:
+                    continue
+                fields.append(
+                    Field(
+                        question=_clean(about["question"]),
+                        kind=about["kind"],
+                        required=about["required"],
+                        options=[_clean(option) for option in about["options"]],
+                        value=about["value"],
+                        number=about["number"],
+                        frame=frame,
+                        element=element,
+                    )
+                )
+    return fields
+
+
+def _may_fill(frame: Frame, page: Page) -> bool:
+    """Only the page itself and known application systems get the user's details, not adverts."""
+    if frame == page.main_frame:
+        return True
+    try:
+        same_site = employer_host(frame.url) == employer_host(page.url)
+        return same_site or identify_site(frame.url) in ATS_DOMAINS
+    except ValueError:
+        return False
+
+
+def _clean(text: str) -> str:
+    # Page text is untrusted: drop control characters before it reaches the terminal.
+    text = "".join(c for c in plain(text) if c.isprintable())
+    return re.sub(r"\s*(?:[*✱]|\((?:required|optional)\))+\s*$", "", text, flags=re.I).strip()[:200]
