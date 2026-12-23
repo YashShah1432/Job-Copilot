@@ -14,6 +14,8 @@ from job_copilot.core.text import contains_phrase, normalise, plain
 MAX_JD_CHARACTERS = 30_000
 MAX_OUTPUT_TOKENS = 6_000
 MAX_PROJECTS = 2
+# Three printed lines.
+MAX_SUMMARY_CHARACTERS = 395
 # Share of words a rewrite must have in common with its original.
 MIN_SIMILARITY = 0.3
 
@@ -37,13 +39,18 @@ Truth comes first
 - Do not move a tool or fact from one entry to another.
 
 What to do
-- summary: 2 to 3 sentences, at most 55 words, aimed at this job, in resume style without "I".
-  Open with a title or degree the resume really has, such as "Computer Science graduate with ...".
+- Write like a person: short, plain words. No buzzwords such as "leverage", "robust", "seamless" or
+  "cutting-edge". Do not repeat phrases.
+- summary: 2 to 3 sentences, 45 to 52 words, at most 380 characters, aimed at this job, without "I".
+  Start from the resume's own summary: keep its opening words and its present tense, and change only
+  what this job makes more relevant. Describe only work the resume shows: if just the job mentions
+  something, such as building or training models, leave it out.
   Never call the person by the job's title unless they have held it. Then lead with the experience
   this job needs most. Keep it factual: no "proven" or "expert".
 - experience: for every entry, list its points with the most relevant to the job first. Rewrite the
   points that matter to this job so that what it asks for comes first, in the job's own words where
-  they are true. Copy the other points unchanged. Keep the length similar.
+  they are true. Copy the other points unchanged. A rewritten point must start with the same word as
+  its source point and be just as long, with the same details.
 - projects: the most relevant projects first, with their points in the same way.
 - skills: the resume's skills, written exactly as given, most relevant to the job first.
 """
@@ -126,10 +133,13 @@ def apply_draft(
             if source is None or source in chosen:
                 continue
             original = entry.bullets[source]
-            fits = 0 < len(text) <= len(original) * 1.3 + 20
+            # A point must not shrink to a stub or outgrow its lines.
+            fits = len(original) * 0.8 <= len(text) <= len(original) * 1.1 + 10
+            # The opening verb says how much the user did: "Contributed to" must not become "Built".
+            same_start = normalise(text).split()[:1] == normalise(original).split()[:1]
             # Numbers must come from the same point, not just the same job.
             same_numbers = _numbers(text) <= _numbers(original)
-            truthful = fits and same_numbers and _is_supported(text, facts, terms)
+            truthful = fits and same_start and same_numbers and _is_supported(text, facts, terms)
             chosen[source] = text if truthful else original
         rest = [text for n, text in enumerate(entry.bullets) if n not in chosen]
         return [*chosen.values(), *rest]
@@ -146,7 +156,9 @@ def apply_draft(
     whole = resume_for_ai(resume)
     # The job's title counts as a claim, unless the user has held it.
     summary_terms = terms | {normalise(job_title)}
-    summary_ok = 0 < len(summary) <= 500 and _is_supported(summary, whole, summary_terms)
+    summary_ok = 0 < len(summary) <= MAX_SUMMARY_CHARACTERS and _is_supported(
+        summary, whole, summary_terms
+    )
     return resume.model_copy(
         update={
             "summary": summary if summary_ok else resume.summary,

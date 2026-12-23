@@ -21,7 +21,7 @@ def rewrite(text: str, entry: int = 0, source: int = 0) -> Draft:
 
 
 def test_a_truthful_rewrite_is_used_and_moved_first() -> None:
-    new = "Created 5 reporting dashboards in Power BI."
+    new = "Built 5 reporting dashboards in Power BI."
     result = apply_draft(RESUME, rewrite(new, source=1), NEEDS)
     assert result.experience[0].bullets == [new, FIRST, RESUME.experience[0].bullets[2]]
 
@@ -36,11 +36,25 @@ def test_a_truthful_rewrite_is_used_and_moved_first() -> None:
         "Cleaned 10,000+ records using Python for Google.",
         "Led a team that cleaned 10,000+ records using Python.",
         "",
+        "Cleaned 10,000+ records.",
         "Cleaned 10,000+ records using Python " + "very carefully " * 20,
     ],
 )
 def test_invented_content_falls_back_to_the_original(text: str) -> None:
     assert apply_draft(RESUME, rewrite(text), NEEDS).experience[0].bullets[0] == FIRST
+
+
+def test_a_rewrite_cannot_overstate_what_the_user_did() -> None:
+    original = "Contributed to risk checks that flag unfair clauses."
+    resume = RESUME.model_copy(deep=True)
+    resume.experience[0].bullets = [original]
+    for text in (
+        "Implemented risk checks that flag unfair clauses in leases.",
+        "Built risk checks that flag unfair clauses.",
+    ):
+        assert apply_draft(resume, rewrite(text), NEEDS).experience[0].bullets == [original]
+    fair = "Contributed to risk checks that flag clauses unfair to customers."
+    assert apply_draft(resume, rewrite(fair), NEEDS).experience[0].bullets == [fair]
 
 
 def test_wrong_references_are_ignored() -> None:
@@ -65,7 +79,8 @@ def test_special_hyphens_become_ordinary_ones() -> None:
 def test_summary_may_use_anything_in_the_resume_but_nothing_else() -> None:
     good = "Graduate with internship experience in SQL, Python and Power BI."
     assert apply_draft(RESUME, draft(summary=good), NEEDS).summary == good
-    for bad in ("Graduate skilled in Tableau.", "Graduate with 7 years of Python."):
+    too_long = "Graduate skilled in Python and SQL. " * 12
+    for bad in ("Graduate skilled in Tableau.", "Graduate with 7 years of Python.", too_long):
         assert apply_draft(RESUME, draft(summary=bad), NEEDS).summary == RESUME.summary
 
 
