@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Browser, Page, Route, sync_playwright
 
+from job_copilot.automation import assistant, form_filler, job_page
 from job_copilot.core.database import open_database
 
 
@@ -31,8 +32,13 @@ def browser() -> Iterator[Browser]:
 
 
 @pytest.fixture
-def site(browser: Browser) -> Iterator[Callable[..., Page]]:
+def site(browser: Browser, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Page]]:
     """Open made-up pages, given as {url: html}. Every other address is blocked."""
+    # Local pages are ready at once, so the waits meant for real sites can be short.
+    monkeypatch.setattr(assistant, "FORM_WAIT_MS", 300)
+    monkeypatch.setattr(assistant, "SETTLE_MS", 200)
+    monkeypatch.setattr(form_filler, "UPLOAD_WAIT_MS", 200)
+    monkeypatch.setattr(job_page, "JOB_WAIT_SECONDS", 1)
     context = browser.new_context()
     context.set_default_timeout(5000)
     pages: dict[str, str] = {}

@@ -31,6 +31,19 @@ def test_next_step_buttons_are_clicked(site: Callable[..., Page], label: str) ->
     assert clicks(page) == 1
 
 
+def test_linkedins_review_button_only_shows_the_summary(site: Callable[..., Page]) -> None:
+    label = "aria-label='Review your application'"
+    page = site({URL: f"<button type=button {label} {COUNT}>Review</button>"})
+    assert click_next(page)
+
+
+def test_buttons_behind_a_pop_up_are_ignored(site: Callable[..., Page]) -> None:
+    behind = f"<button type=button {COUNT}>Next</button>"
+    page = site({URL: f"{behind}<div role=dialog><button type=button>Next</button></div>"})
+    assert click_next(page, in_dialog=True)
+    assert clicks(page) == 0
+
+
 @pytest.mark.parametrize(
     "button",
     [

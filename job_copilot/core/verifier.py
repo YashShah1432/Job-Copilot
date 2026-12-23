@@ -74,6 +74,11 @@ class JobVerifier:
             )
         return verdict
 
+    def requirements(self, job_id: int) -> Requirements:
+        """What the job asks for. Reads the JD if a free check had already ruled the job out."""
+        jd_text: str = self._store.get(job_id)["jd_text"]
+        return self._saved_requirements(jd_text) or self._read_jd(jd_text)
+
     def _saved_requirements(self, jd_text: str) -> Requirements | None:
         """The earlier reading of the same JD, so it is paid for only once."""
         row = self._conn.execute(

@@ -46,8 +46,22 @@ Internshala, Unstop, Y Combinator. Each can be switched on or off. Hirect is exc
 
 ### External ATS
 Greenhouse, Lever and Ashby first; then Workday, Keka, SmartRecruiters, iCIMS, Taleo and generic
-pages. Prefer public job-board APIs over scraping for discovery. If a page cannot be automated, hand
-it to the user and carry on with the run.
+pages. Most need no user account. Prefer public job-board APIs over scraping for discovery. If a page
+cannot be automated, hand it to the user and carry on with the run.
+
+### One link from start to finish (`--apply`)
+Open the link with the saved login, read the job, check for an earlier application, verify, tailor,
+let the user press Apply, fill the form, and ask whether it was submitted.
+
+- **Reading:** use the schema.org `JobPosting` data that LinkedIn, Naukri, Lever and Ashby publish.
+  Otherwise use the text under "About the job". The portal's expiry date is ignored for deduplication.
+- **LinkedIn:** the user presses Easy Apply. Only the pop-up is filled, never the page behind it.
+  Apply on a company's site opens a new tab, which is filled like any other form.
+- **Naukri:** Apply can send the application at once, with the resume in the user's Naukri profile, so
+  JobCopilot warns first and leaves Naukri's own questions to the user.
+- The job is `AWAITING_REVIEW` from the moment the user may submit, and `APPLIED` only when they say so.
+- A skipped job can be continued with "Apply anyway".
+- Without confirmed resume points, it only reads and checks the job.
 
 ### Sessions
 - The user logs in by hand in the visible browser (`--login`); the session is then saved in
@@ -284,7 +298,8 @@ returned. Errors use `{"detail": "..."}`.
 3. Verification engine and JD extraction (done)
 4. Resume tailoring and LaTeX (done)
 5. Session vault, form filler, click guard (done)
-6. Priority links on Greenhouse, Lever, Ashby
-7. Dashboard
-8. Portals one at a time, then Workday and Keka
-9. Windows packaging (Chromium downloaded on first run)
+6. One link from start to finish: LinkedIn and Naukri (done)
+7. Job search on LinkedIn and Naukri
+8. Dashboard
+9. Other portals one at a time, then Greenhouse links, Workday and Keka
+10. Windows packaging (Chromium downloaded on first run)

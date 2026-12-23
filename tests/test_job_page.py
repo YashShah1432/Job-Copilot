@@ -1,0 +1,114 @@
+import json
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+from playwright.sync_api import Page
+
+from job_copilot.automation.job_page import JobPageError, page_address, read_job
+
+LINKEDIN = "https://www.linkedin.com/jobs/view/123/"
+NAUKRI = "https://www.naukri.com/job-listings-ai-engineer-acme-pune-0-to-3-years-171226930212"
+EASY_APPLY = (Path(__file__).parent / "pages" / "easy_apply.html").read_text(encoding="utf-8")
+
+
+def job_data(**changes: Any) -> str:
+    data = {
+        "@context": "http://schema.org",
+        "@type": "JobPosting",
+        "title": "AI Engineer",
+        "description": "<p>Build agents.</p><ul><li>Python</li><li>SQL &amp; Pandas</li></ul>",
+        "datePosted": "2026-12-17",
+        "validThrough": "2027-03-17",
+        "hiringOrganization": {"@type": "Organization", "name": "Acme"},
+        "jobLocation": {"address": {"addressLocality": ["Pune", "Bengaluru"]}},
+    }
+    return f"<script type='application/ld+json'>{json.dumps(data | changes)}</script>"
+
+
+def test_the_published_job_data_is_used(site: Callable[..., Page]) -> None:
+    job = read_job(site({NAUKRI: job_data()}), NAUKRI)
+    assert job.posting.portal == "naukri"
+    assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme")
+    assert job.posting.location == "Pune, Bengaluru"
+    assert job.posting.posted_at == date(2026, 12, 17)
+    assert job.description.splitlines() == ["Build agents.", "Python", "SQL & Pandas"]
+    # Each portal makes up its own expiry date, which would hide duplicates.
+    assert job.posting.deadline_at is None
+
+
+def test_linkedin_descriptions_are_encoded_twice(site: Callable[..., Page]) -> None:
+    text = "&lt;p&gt;R&amp;amp;D role&lt;br&gt;in Python&lt;/p&gt;"
+    page = site({LINKEDIN: job_data(description=text, title="R&amp;D Engineer")})
+    job = read_job(page, LINKEDIN)
+    assert job.description == "R&D role\nin Python"
+    assert job.posting.title == "R&D Engineer"
+
+
+def test_job_data_can_be_nested_or_broken(site: Callable[..., Page]) -> None:
+    inner = job_data(jobLocation=[], jobLocationType="TELECOMMUTE", datePosted="soon")
+    inner = inner.removeprefix("<script type='application/ld+json'>").removesuffix("</script>")
+    html = (
+        "<script type='application/ld+json'>{broken</script>"
+        f"<script type='application/ld+json'>{{\"@graph\": [{inner}]}}</script>"
+    )
+    job = read_job(site({NAUKRI: html}), NAUKRI)
+    assert job.posting.work_mode == "Remote"
+    assert job.posting.location == ""
+    assert job.posting.posted_at is None
+
+
+def test_naukri_shows_the_experience_only_beside_the_description(site: Callable[..., Page]) -> None:
+    title = "<title>AI Engineer - Pune - Acme - 0 to 3 years of experience</title>"
+    job = read_job(site({NAUKRI: title + job_data()}), NAUKRI)
+    assert job.description.endswith("Experience: 0 to 3 years")
+    # The description wins if it says something itself.
+    stated = job_data(description="<p>Needs 5+ years.</p>")
+    job = read_job(site({NAUKRI: title + stated}), NAUKRI)
+    assert job.description == "Needs 5+ years."
+
+
+def test_a_logged_in_linkedin_page_is_read_from_its_text(site: Callable[..., Page]) -> None:
+    job = read_job(site({LINKEDIN: EASY_APPLY}), LINKEDIN)
+    assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme")
+    assert job.posting.location == "Pune, Maharashtra, India"
+    assert "Python and SQL" in job.description
+    assert "0-2 years" in job.description
+    assert "anvils" not in job.description
+
+
+def test_a_description_that_loads_late_is_waited_for(site: Callable[..., Page]) -> None:
+    page = site({LINKEDIN: "<div id=app></div>"})
+    page.evaluate(
+        "html => setTimeout(() => document.getElementById('app').innerHTML = html, 300)",
+        job_data(),
+    )
+    assert read_job(page, LINKEDIN).posting.title == "AI Engineer"
+
+
+@pytest.mark.parametrize(
+    ("html", "message"),
+    [
+        ("<p>Hello</p>", "could not be read"),
+        (f"<p>No longer accepting applications</p>{job_data()}", "closed"),
+    ],
+)
+def test_pages_without_an_open_job_are_reported(
+    site: Callable[..., Page], html: str, message: str
+) -> None:
+    with pytest.raises(JobPageError, match=message):
+        read_job(site({LINKEDIN: html}), LINKEDIN)
+
+
+@pytest.mark.parametrize(
+    ("link", "opened"),
+    [
+        ("https://in.linkedin.com/jobs/view/ai-engineer-at-acme-123?trk=x", LINKEDIN),
+        ("https://www.linkedin.com/jobs/collections/recommended/?currentJobId=123", LINKEDIN),
+        (NAUKRI, NAUKRI),
+    ],
+)
+def test_linkedin_links_open_the_job_itself(link: str, opened: str) -> None:
+    assert page_address(link) == opened

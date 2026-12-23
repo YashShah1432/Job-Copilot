@@ -4,9 +4,9 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 5 (saved logins, form filler, click guard) is complete: `--login` and `--fill` work in a
-visible browser. Next: step 6 in [SPEC.md](SPEC.md), which joins the steps for priority links on
-Greenhouse, Lever and Ashby: read the JD, verify, tailor, then fill.
+Build step 6 is complete: `--apply LINK` takes one LinkedIn or Naukri job from reading to the point
+where the user submits. Still to do with the user: a first run while logged in. Next: step 7 in
+[SPEC.md](SPEC.md), finding jobs on LinkedIn and Naukri.
 
 ## Architecture Decisions
 
@@ -30,13 +30,15 @@ Greenhouse, Lever and Ashby: read the JD, verify, tailor, then fill.
 | 2026-12-23 | Playwright's sync API in its own thread, not asyncio | Simpler; one application at a time |
 | 2026-12-23 | Buttons are judged by wording and by whether they submit a form | Lever's submit is a plain button; Ashby's upload is a submit button |
 | 2026-12-23 | Playwright pinned to 1.64 | Matches the Chromium already installed |
+| 2026-12-23 | LinkedIn and Naukri before Greenhouse, Lever and Ashby | User decision; they have accounts there |
+| 2026-12-23 | Jobs are read from schema.org `JobPosting` data first | One reader for many sites; survives redesigns |
+| 2026-12-23 | JobCopilot never presses Apply on a portal | On Naukri it can submit at once |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
 
 - Some base resume points are drafts waiting for the user to confirm them (`confirmed: false`).
 - The grounding check compares words, not meaning. Users must read each resume before sending it.
-- `tailored_resumes` rows are not written yet; the orchestrator will do it once jobs flow through.
 - Only `pdflatex` is supported, not `tectonic`.
 - Not confirmed: that Groq counts reasoning tokens within `max_completion_tokens`. If it does not, one
   request could pass the daily limit by a fraction of a cent.
@@ -49,7 +51,11 @@ Greenhouse, Lever and Ashby: read the JD, verify, tailor, then fill.
 - Cookies saved there by the earlier tool are not encrypted, and this app does not use them.
   The user can delete them after logging in again with `--login`.
 - Filling can send data before the user submits: Ashby saves each answer and the resume at once.
-- `--fill` does not check the job first; step 6 will.
+- `--fill` does not check the job first; `--apply` does.
+- **Not tested: LinkedIn and Naukri while logged in.** Reading LinkedIn's logged-in pages and filling
+  Easy Apply follow its known layout and are tested only on a copy.
+- `--apply` cannot read Greenhouse pages, which publish no job data.
+- Naukri sends the resume from the user's profile, so a tailored one must be uploaded there first.
 - Custom widgets are left to the user: yes/no buttons (Ashby), and Lever's location search.
 - A "Continue" button that sends the application by script, without a form, would pass the click
   guard. None is known.
@@ -64,6 +70,9 @@ Greenhouse, Lever and Ashby: read the JD, verify, tailor, then fill.
 
 ## Latest Changes
 
+- 2026-12-23: Added `--apply` for LinkedIn and Naukri links: reads and checks the job, skips earlier
+  applications, tailors the resume, fills pop-up forms and tracks the result. Reading and checking
+  tried on live public pages.
 - 2026-12-23: Added `--login`, `--fill` and `--confirm-points`: visible browser, encrypted logins, form
   reader and filler, answer memory and click guard. Tried on real Greenhouse, Lever and Ashby forms
   with a made-up person and all sending blocked.

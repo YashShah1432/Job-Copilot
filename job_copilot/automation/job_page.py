@@ -1,0 +1,199 @@
+"""Read the job shown on a page: from the data sites publish for search engines, or its text."""
+
+import html
+import json
+import re
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date
+from html.parser import HTMLParser
+from typing import Any
+
+from playwright.sync_api import Page
+
+from job_copilot.core.job_url import external_id_from_url, identify_site
+from job_copilot.core.jobs import JobPosting
+
+# Only shown to visitors who are not logged in.
+_INVITATIONS = {"linkedin": "Join now", "naukri": "Register"}
+# Pages often load the description after everything else.
+JOB_WAIT_SECONDS = 10
+
+_CLOSED = re.compile(
+    r"no longer accepting applications|this job (?:has expired|is no longer available)", re.I
+)
+_YEARS = re.compile(r"\d\s*\+?\s*(?:-|–|to)?\s*\d*\s*\+?\s*(?:years?|yrs?)\b", re.I)
+_NAUKRI_YEARS = re.compile(r"(\d+ to \d+ years) of experience\s*$", re.I)
+# Headings around the description on pages that publish no job data.
+_START = re.compile(r"^(?:about the job|job description|about the role)$", re.I)
+_END = re.compile(
+    r"^(?:about the company|set alert for similar jobs|similar jobs|more jobs|people also viewed"
+    r"|job search faster with premium.*|apply for this job|create a job alert)$",
+    re.I,
+)
+
+
+class JobPageError(Exception):
+    """The job could not be read. The message is safe to show."""
+
+
+@dataclass(frozen=True)
+class JobPage:
+    posting: JobPosting
+    description: str
+
+
+def page_address(link: str) -> str:
+    """The address to open. LinkedIn search links lead to the job they have selected."""
+    if identify_site(link) == "linkedin" and (job_id := external_id_from_url(link)):
+        return f"https://www.linkedin.com/jobs/view/{job_id}/"
+    return link
+
+
+def is_logged_out(page: Page, link: str) -> bool:
+    """Whether a portal shows the page as it does to visitors without an account."""
+    invitation = _INVITATIONS.get(identify_site(link))
+    if invitation is None:
+        return False
+    links = page.locator("a, button").filter(has_text=re.compile(rf"^\s*{invitation}\s*$"))
+    return any(element.is_visible() for element in links.element_handles())
+
+
+def read_job(page: Page, link: str) -> JobPage:
+    deadline = time.monotonic() + JOB_WAIT_SECONDS
+    while True:
+        text = page.locator("body").inner_text()
+        if _CLOSED.search(text):
+            raise JobPageError("This job is closed.")
+        if job := _from_job_data(page, link) or _from_text(page.title(), text, link):
+            return job
+        if time.monotonic() > deadline:
+            raise JobPageError(
+                "The job description could not be read from this page. "
+                "Copy it into a text file and use --tailor instead."
+            )
+        page.wait_for_timeout(500)
+
+
+def _from_job_data(page: Page, link: str) -> JobPage | None:
+    scripts = page.locator("script[type='application/ld+json']").all_text_contents()
+    data = next((job for script in scripts for job in _job_postings(script)), None)
+    if data is None:
+        return None
+    description = _to_text(str(data.get("description") or ""))
+    title = _to_text(str(data.get("title") or ""))
+    if not description or not title:
+        return None
+    # Naukri shows the experience beside the description, not in it.
+    shown = _NAUKRI_YEARS.search(page.title()) if identify_site(link) == "naukri" else None
+    if shown and not _YEARS.search(description):
+        description += f"\n\nExperience: {shown[1]}"
+    employer = data.get("hiringOrganization")
+    name = employer.get("name") if isinstance(employer, dict) else employer
+    return JobPage(
+        # The expiry date is left out: every portal makes up its own, which would hide duplicates.
+        JobPosting(
+            portal=identify_site(link),
+            url=link,
+            title=title,
+            company=_to_text(str(name or "")),
+            location=", ".join(_cities(data.get("jobLocation"))),
+            work_mode="Remote" if data.get("jobLocationType") == "TELECOMMUTE" else None,
+            posted_at=_day(data.get("datePosted")),
+            is_priority=True,
+        ),
+        description,
+    )
+
+
+def _job_postings(script: str) -> Iterator[dict[str, Any]]:
+    try:
+        # Some sites put raw line breaks inside the text.
+        waiting = [json.loads(script, strict=False)]
+    except ValueError:
+        return
+    while waiting:
+        item = waiting.pop(0)
+        if isinstance(item, list):
+            waiting += item
+        elif isinstance(item, dict):
+            if item.get("@type") in ("JobPosting", ["JobPosting"]):
+                yield item
+            waiting += [item["@graph"]] if "@graph" in item else []
+
+
+def _cities(places: object) -> list[str]:
+    found = []
+    for place in places if isinstance(places, list) else [places]:
+        address = place.get("address") if isinstance(place, dict) else None
+        city = address.get("addressLocality") if isinstance(address, dict) else address
+        found += [str(c).strip() for c in (city if isinstance(city, list) else [city]) if c]
+    return list(dict.fromkeys(found))
+
+
+def _day(value: object) -> date | None:
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _from_text(page_title: str, text: str, link: str) -> JobPage | None:
+    """LinkedIn publishes no job data to people who are logged in."""
+    lines = [line.strip() for line in text.splitlines()]
+    start = next((n for n, line in enumerate(lines) if _START.match(line)), None)
+    if start is None:
+        return None
+    end = next((n for n in range(start + 1, len(lines)) if _END.match(lines[n])), len(lines))
+    description = "\n".join(line for line in lines[start + 1 : end] if line)
+
+    title = company = ""
+    if identify_site(link) == "linkedin":
+        # "(3) AI Engineer | Acme | LinkedIn", where (3) counts notifications.
+        parts = re.sub(r"^\(\d+\+?\)\s*", "", page_title).split(" | ")
+        if len(parts) >= 3:
+            title, company = " | ".join(parts[:-2]), parts[-2]
+    if not description or not title:
+        return None
+    # "Pune, Maharashtra, India · 2 weeks ago · Over 100 applicants"
+    summary = next((line for line in lines[:start] if re.search(r"·.*\bago\b", line)), "")
+    return JobPage(
+        JobPosting(
+            portal=identify_site(link),
+            url=link,
+            title=title,
+            company=company,
+            location=summary.split("·")[0],
+            is_priority=True,
+        ),
+        description,
+    )
+
+
+class _TextParser(HTMLParser):
+    _BREAKS = frozenset(("br", "p", "div", "li", "ul", "ol", "tr", "h1", "h2", "h3", "h4"))
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: object) -> None:
+        if tag in self._BREAKS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        self.handle_starttag(tag, None)
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def _to_text(markup: str) -> str:
+    if re.search(r"&lt;/?\w+", markup):  # LinkedIn encodes its text twice
+        markup = html.unescape(markup)
+    parser = _TextParser()
+    parser.feed(markup)
+    parser.close()
+    lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
+    return "\n".join(line for line in lines if line)

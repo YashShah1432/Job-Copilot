@@ -85,7 +85,7 @@ def print_requirements(needs: Requirements) -> None:
         print(f"  {name}: {found or 'not stated'}")
 
 
-def write_resume_pdf(resume: Resume, *labels: str, show_city: bool = True) -> None:
+def write_resume_pdf(resume: Resume, *labels: str, show_city: bool = True) -> Path:
     """Save a one-page PDF under a new name. It is marked DRAFT until every point is confirmed."""
     result = build_one_page_pdf(resume, show_city=show_city)
     parts = [re.sub(r"\W+", "-", label).strip("-")[:40] for label in labels]
@@ -101,6 +101,7 @@ def write_resume_pdf(resume: Resume, *labels: str, show_city: bool = True) -> No
         print(f"  left out to fit: {text}")
     for job in resume.unconfirmed:
         print(f"  DRAFT: confirm the points for {job.company} before sending this resume")
+    return folder / name
 
 
 def make_general_resume() -> int:

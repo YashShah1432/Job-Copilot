@@ -15,6 +15,7 @@ from job_copilot.automation.browser import (
     current_page,
     open_browser,
 )
+from job_copilot.automation.job_page import is_logged_out
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
@@ -35,19 +36,28 @@ _ADVICE = {
 
 
 def wait_for_enter(page: Page, message: str) -> None:
-    """Wait for Enter in the terminal while keeping the browser responsive."""
+    ask_user(page, f"{message}\n  Then press Enter here. ")
+
+
+def ask_user(page: Page | None, question: str) -> str:
+    """Ask in the terminal while keeping the browser responsive. `page` is None if it is closed."""
+    reply = ""
 
     def read() -> None:
+        nonlocal reply
         with contextlib.suppress(EOFError):
-            input()
+            reply = input().strip()
 
-    print(f"{message}\n  Then press Enter here. ", end="", flush=True)
+    print(question, end="", flush=True)
+    if page is None:
+        read()
+        return reply
     waiting = threading.Thread(target=read, daemon=True)
     waiting.start()
     while waiting.is_alive():
         # Ends the wait with an error if the user closes the window.
         current_page(page.context).wait_for_timeout(200)
-    print()
+    return reply
 
 
 def log_in(site: str) -> int:
@@ -59,12 +69,15 @@ def log_in(site: str) -> int:
             page = context.new_page()
             page.goto(url, wait_until="domcontentloaded")
             wait_for_enter(page, "Log in in the browser window, with your email and password.")
+            if is_logged_out(current_page(context), url):
+                print("You do not seem to be logged in yet, so nothing was saved. Try again.")
+                return 1
             SessionVault(get_user_data_dir()).save(key, dict(context.storage_state()))
     except (BrowserError, VaultError, OSError, ValueError) as error:
         print(error)
         return 1
     except Error as error:
-        print(_browser_problem(error))
+        print(browser_problem(error))
         return 1
     print(f"Login saved for {key}, encrypted for this Windows user.")
     return 0
@@ -97,7 +110,7 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
                 context,
                 url,
                 AnswerBook(conn, contact, profile),
-                _show_report,
+                show_report,
                 company=company or company_from_url(url),
                 resume=resume_pdf,
                 on_login=lambda: vault.save(key, dict(context.storage_state())),
@@ -116,7 +129,7 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
         print(error)
         return 1
     except Error as error:
-        print(_browser_problem(error))
+        print(browser_problem(error))
         return 1
     print("Done. JobCopilot did not submit anything itself.")
     return 0
@@ -159,7 +172,7 @@ def company_from_url(url: str) -> str:
     return first if shared and first else employer_host(url)
 
 
-def _show_report(page: Page, report: Report) -> None:
+def show_report(page: Page, report: Report) -> None:
     print(f"\n{report.state}")
     if report.filled:
         print("  filled in: " + ", ".join(f.question for f in report.filled))
@@ -171,7 +184,7 @@ def _show_report(page: Page, report: Report) -> None:
     wait_for_enter(page, _ADVICE[report.state])
 
 
-def _browser_problem(error: Error) -> str:
+def browser_problem(error: Error) -> str:
     if "closed" in error.message:
         return str(WindowClosedError())
     return f"The browser reported a problem: {error.message.splitlines()[0]}"

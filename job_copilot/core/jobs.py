@@ -174,6 +174,15 @@ class JobStore:
             )
             self._add_event(job_id, status, reason_code or detail, now)
 
+    def add_resume(self, job_id: int, base: str, content: str, pdf_path: str, model: str) -> None:
+        """Keep a record of the resume that was made for a job."""
+        self._conn.execute(
+            """INSERT INTO tailored_resumes
+                 (job_id, base_resume, content_json, pdf_path, model, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (job_id, base, content, pdf_path, model, utc_text()),
+        )
+
     def count_by_status(self) -> dict[str, int]:
         rows = self._conn.execute(
             "SELECT status, COUNT(*) AS total FROM jobs GROUP BY status ORDER BY status"

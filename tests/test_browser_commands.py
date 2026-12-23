@@ -74,6 +74,25 @@ def test_closing_the_window_ends_the_run_cleanly(
     assert "window was closed" in output
 
 
+def test_a_login_that_did_not_work_is_not_saved(
+    data_dir: Path,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    page = site({"https://www.naukri.com/": "<a href=x>Register</a>"})
+
+    @contextlib.contextmanager
+    def test_browser() -> Iterator[BrowserContext]:
+        yield page.context
+
+    monkeypatch.setattr(browser_commands, "open_browser", test_browser)
+    monkeypatch.setattr(browser_commands, "wait_for_enter", lambda *_: None)
+    assert launch_app(["--login", "naukri"]) == 1
+    assert "nothing was saved" in capsys.readouterr().out
+    assert not (data_dir / "cookies").exists()
+
+
 @pytest.mark.parametrize(("reply", "confirmed"), [("yes", True), ("y", False), ("", False)])
 def test_points_count_as_true_only_after_a_clear_yes(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, reply: str, confirmed: bool

@@ -24,7 +24,28 @@ uv run job-copilot --verify jd.txt --title "Software Engineer"
 Use `--tailor` instead of `--verify` to also make a resume for it. This needs MiKTeX or TeX Live, and
 your resume in `~/.job-copilot/base_resumes/main.json`.
 
-## Fill in an application
+## Apply to a LinkedIn or Naukri job
+
+Log in once. A browser window opens and you log in yourself, with your email and password. The login is
+saved in encrypted form.
+
+```powershell
+uv run job-copilot --login linkedin
+```
+
+Then copy the link of a job:
+
+```powershell
+uv run job-copilot --apply "https://www.linkedin.com/jobs/view/123456"
+```
+
+It reads the job, checks it against your filters, makes a tailored resume, and fills in the form after you
+press Apply. You check everything and submit. On Naukri, Apply can send your application at once with the
+resume in your Naukri profile, so read the message in the terminal first.
+
+These sites do not like automation and may restrict accounts that use it, so go slowly.
+
+## Fill in an application form directly
 
 First confirm the resume points that were drafted for you. Until then every resume is marked `DRAFT_`
 and cannot be attached.
@@ -33,14 +54,7 @@ and cannot be attached.
 uv run job-copilot --confirm-points
 ```
 
-If the site needs an account, log in once. A browser window opens, you log in yourself with your email
-and password, and the login is saved in encrypted form. Use a portal name such as `naukri`, or a link.
-
-```powershell
-uv run job-copilot --login naukri
-```
-
-Then open the application form:
+Then open the form:
 
 ```powershell
 uv run job-copilot --fill "https://jobs.lever.co/company/job/apply" --resume-file "C:\path\Resume.pdf"

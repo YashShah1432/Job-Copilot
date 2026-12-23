@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>(2) AI Engineer | Acme | LinkedIn</title></head>
+<body>
+<!-- Copies the layout of a job page where "Easy Apply" opens a form in a pop-up. -->
+<header><input placeholder="Search by title" aria-label="Search by title"><input aria-label="City"></header>
+<main>
+  <h1>AI Engineer</h1>
+  <p>Pune, Maharashtra, India · 2 weeks ago · Over 100 applicants</p>
+  <button type="button" id="easy" aria-label="Easy Apply to AI Engineer at Acme">Easy Apply</button>
+  <button type="button" onclick="window.stray = 1">Next</button>
+  <h2>About the job</h2>
+  <p>We need an AI Engineer with Python and SQL.</p>
+  <p>0-2 years of experience.</p>
+  <h2>About the company</h2>
+  <p>Acme sells anvils.</p>
+</main>
+<div id="popup"></div>
+<script>
+  window.submitted = 0;
+  window.uploads = 0;
+  const steps = [
+    `<label>Mobile phone number* <input id="phone"></label>
+     <button type="button" aria-label="Continue to next step">Next</button>`,
+    `<label class="up">Upload resume <input type="file" id="file"></label>
+     <button type="button" aria-label="Continue to next step">Next</button>`,
+    `<label>How many years of Rust do you have?* <input id="rust"></label>
+     <button type="button" aria-label="Review your application">Review</button>`,
+    `<p>Review your application</p><label><input type="checkbox" id="follow" checked> Follow Acme</label>
+     <button type="button" aria-label="Submit application">Submit application</button>`,
+  ];
+  function show(step) {
+    const popup = document.getElementById("popup");
+    popup.innerHTML = `<div role="dialog" aria-modal="true"><h2>Apply to Acme</h2>${steps[step]}</div>`;
+    popup.querySelector("button").onclick = () => {
+      if (step === steps.length - 1) window.submitted += 1;
+      else show(step + 1);
+    };
+    const file = popup.querySelector("input[type=file]");
+    if (file) file.onchange = () => { window.uploads += 1; file.value = ""; };
+  }
+  document.getElementById("easy").onclick = () => show(0);
+</script>
+</body>
+</html>

@@ -43,39 +43,63 @@ class Report:
     left: list[Field] = field(default_factory=list)
 
 
+type Ask = Callable[[Page, Report], None]
+
+
 def assist(
     context: BrowserContext,
     url: str,
     book: AnswerBook,
-    ask: Callable[[Page, Report], None],
+    ask: Ask,
     *,
     company: str = "",
     resume: Path | None = None,
     on_login: Callable[[], None] = lambda: None,
 ) -> RunState:
-    """Fill the application at `url` and return the state it ended in. It never submits.
-
-    `ask` shows a report to the user and returns once they have dealt with it.
-    """
-    parts = urlsplit(url)
-    if parts.scheme != "https" and parts.hostname not in ("localhost", "127.0.0.1"):
-        raise ValueError("Use a link that starts with https://, so your details stay private.")
-
-    if problem := _open(context, url):
+    """Open the application at `url`, fill it and return the state it ended in. Never submits."""
+    _require_https(url)
+    if problem := open_page(context, url):
         ask(current_page(context), Report(problem))
         if problem is RunState.PAUSED_LOGIN:
             on_login()
-            problem = _open(context, url)
+            problem = open_page(context, url)
         else:
             problem = _find_problem(current_page(context))
         if problem:
             # Trying again would only make a block worse.
             return problem
+    return fill_open_form(context, book, ask, company=company, resume=resume)
 
+
+def fill_open_form(
+    context: BrowserContext,
+    book: AnswerBook,
+    ask: Ask,
+    *,
+    company: str = "",
+    resume: Path | None = None,
+) -> RunState:
+    """Fill the form in the newest tab, step by step. Never submits.
+
+    `ask` shows a report to the user and returns once they have dealt with it.
+    """
+    moved_on = False
     for _ in range(MAX_STEPS):
         page = current_page(context)
+        _settle(page)
+        _require_https(page.url)
+        if problem := _find_problem(page):
+            ask(page, Report(problem))
+            if _find_problem(current_page(context)):
+                return problem
+            continue
+
         result = fill_form(page, book, company, resume)
+        if any(f.kind == "file" for f in result.filled):
+            resume = None  # once is enough, even if a step is shown again
         questions = _questions(page)
+        if not questions and moved_on:
+            break  # the last step only shows a summary
         needed = [f for f in result.left if f.required]
         if needed or not questions:
             ask(page, Report(RunState.PAUSED_UNKNOWN_FIELD, result.filled, needed))
@@ -83,7 +107,8 @@ def assist(
             page = current_page(context)
             if _questions(page) != questions:
                 continue  # an answer revealed more questions, or the user moved on
-        if not questions or not _go_to_next_step(page, questions):
+        moved_on = bool(questions) and _go_to_next_step(page, questions)
+        if not moved_on:
             break
 
     left = [f for f in read_form(page) if not f.value]
@@ -92,15 +117,27 @@ def assist(
     return RunState.PAUSED_REVIEW
 
 
-def _open(context: BrowserContext, url: str) -> RunState | None:
+def open_page(context: BrowserContext, url: str) -> RunState | None:
+    """Go to the page. Returns what stands in the way, if anything."""
     page = context.pages[-1] if context.pages else context.new_page()
     response = page.goto(url, wait_until="domcontentloaded")
-    with contextlib.suppress(Error):
-        page.wait_for_selector("input, textarea, select", state="attached", timeout=FORM_WAIT_MS)
-        page.wait_for_timeout(SETTLE_MS)
+    _settle(page)
     if response and response.status in _BLOCKED_STATUS:
         return RunState.PAUSED_BLOCKED
     return _find_problem(page)
+
+
+def _require_https(url: str) -> None:
+    parts = urlsplit(url)
+    if parts.scheme != "https" and parts.hostname not in ("localhost", "127.0.0.1"):
+        raise ValueError("Use a page that starts with https://, so your details stay private.")
+
+
+def _settle(page: Page) -> None:
+    with contextlib.suppress(Error):
+        page.wait_for_load_state("domcontentloaded")
+        page.wait_for_selector("input, textarea, select", state="attached", timeout=FORM_WAIT_MS)
+        page.wait_for_timeout(SETTLE_MS)
 
 
 def _find_problem(page: Page) -> RunState | None:
@@ -117,8 +154,9 @@ def _questions(page: Page) -> list[str]:
 
 
 def _go_to_next_step(page: Page, questions: list[str]) -> bool:
+    in_dialog = any(f.in_popup for f in read_form(page))
     with submissions_blocked(page):
-        if not click_next(page):
+        if not click_next(page, in_dialog=in_dialog):
             return False
         page.wait_for_timeout(SETTLE_MS)
     return _questions(page) != questions

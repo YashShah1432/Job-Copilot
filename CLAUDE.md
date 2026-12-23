@@ -20,6 +20,7 @@ uv run job-copilot --resume           # one-page PDF of the base resume
 uv run job-copilot --tailor jd.txt --title "Data Analyst"        # check, then tailor; costs money
 uv run job-copilot --confirm-points   # the user confirms drafted resume points
 uv run job-copilot --login naukri     # log in by hand in a visible browser and save it
+uv run job-copilot --apply URL        # one job: read, check, tailor, fill; costs money
 uv run job-copilot --fill URL --resume-file R.pdf   # fill an application; the user submits
 uv run job-copilot                    # run the local server on 127.0.0.1:8765
 uv run pytest                         # all tests
@@ -33,12 +34,13 @@ uv run mypy                           # type check
 ```text
 docs/                     SPEC.md (design), STATUS.md (current state)
 .claude/                  settings, lint/type-check hook, skills
-job_copilot/main.py       command-line options; commands.py, browser_commands.py do the work
+job_copilot/main.py       command-line options; *commands.py files do the work
 job_copilot/core/         paths, health, database, jobs, settings, AI budget, filters, verifier, import,
                           resume, answers, vault (encrypted logins)
 job_copilot/ai/           Groq client, JD extraction, tailoring
 job_copilot/compiler/     LaTeX to one-page PDF
-job_copilot/automation/   browser, assistant (one application), form reader and filler, click guard
+job_copilot/automation/   browser, job page reader, assistant (one application), form reader and
+                          filler, click guard
 job_copilot/ui/           FastAPI server and dashboard
 job_copilot/templates/    bundled read-only templates
 tests/                    pytest suite

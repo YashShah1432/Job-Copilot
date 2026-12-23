@@ -13,7 +13,7 @@ _NEXT_STEP = frozenset(
     ("next", "next step", "continue", "save continue", "save and continue", "save next")
     + ("save and next", "review")
 )
-_FINAL = re.compile(r"\b(?:submit|apply|application|send|finish|complete|confirm|pay|post)\b")
+_FINAL = re.compile(r"\b(?:submit|apply|send|finish|complete|confirm|pay|post)\b")
 
 _DESCRIBE_BUTTON = """el => ({
   texts: [el.innerText || el.value || ''],
@@ -35,9 +35,10 @@ class UnsafeClickError(Exception):
     """The automation tried to click something that is not on the allowlist."""
 
 
-def click_next(page: Page) -> bool:
+def click_next(page: Page, *, in_dialog: bool = False) -> bool:
     """Go to the form's next step. Returns False if there is not exactly one safe button."""
-    buttons = page.locator("button, input[type=button], [role=button]:not(a)").element_handles()
+    scope = page.locator("[role=dialog], [aria-modal=true], dialog") if in_dialog else page
+    buttons = scope.locator("button, input[type=button], [role=button]:not(a)").element_handles()
     safe = [b for b in buttons if b.is_visible() and b.is_enabled() and _is_next_step(b)]
     if len(safe) != 1:
         return False

@@ -13,6 +13,8 @@ from job_copilot.core.text import plain
 type Kind = Literal["text", "long_text", "select", "radio", "checkbox", "combobox", "file"]
 
 _FIELDS = "input, textarea, select"
+# On these sites everything outside a pop-up is a search box.
+_POPUP_ONLY = ("linkedin", "naukri")
 
 # Sites often leave a field without a proper label, so the text around it is used instead.
 _DESCRIBE = r"""el => {
@@ -76,6 +78,7 @@ _DESCRIBE = r"""el => {
   return {
     question, kind, options, value, number: type === 'number',
     first: group[0] === el,
+    popup: Boolean(el.closest('[role=dialog], [aria-modal=true], dialog')),
     required: starred || group.some(e => e.required || e.getAttribute('aria-required') === 'true'),
   };
 }"""
@@ -89,12 +92,16 @@ class Field:
     options: list[str]
     value: str
     number: bool
+    in_popup: bool
     frame: Frame
     element: ElementHandle
 
 
 def read_form(page: Page) -> list[Field]:
-    """Every question the user can see, in page order. A group of radio buttons is one question."""
+    """Every question the user can see, in page order. A group of radio buttons is one question.
+
+    If a pop-up asks questions, only those count, not the page behind it.
+    """
     fields = []
     for frame in page.frames:
         if not _may_fill(frame, page):
@@ -113,10 +120,16 @@ def read_form(page: Page) -> list[Field]:
                         options=[_clean(option) for option in about["options"]],
                         value=about["value"],
                         number=about["number"],
+                        in_popup=about["popup"],
                         frame=frame,
                         element=element,
                     )
                 )
+    if identify_site(page.url) in _POPUP_ONLY:
+        return [f for f in fields if f.in_popup]
+    # Checkboxes alone are most likely a cookie notice.
+    if any(f.in_popup and f.kind != "checkbox" for f in fields):
+        return [f for f in fields if f.in_popup]
     return fields
 
 
