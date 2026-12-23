@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Practice application form</title>
+<style>
+  :root {
+    --page: #dfe8dc; --card: #f7faf4; --field: #fff; --ink: #14251d; --soft: #55685d; --line: #c5d2c4;
+    --deep: #123528; --deep-soft: #a9c4b5; --go: #1c7a4f; --lime: #c9f158; --wrong: #b3362b;
+    font: 16px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    color: var(--ink); background: var(--page); accent-color: var(--go);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; overflow-x: hidden;
+    background: radial-gradient(60rem 40rem at 100% 0, #f2f7d8, transparent 70%), var(--page); }
+  .layout { max-width: 1120px; margin: 0 auto; padding: 2rem 1.25rem 4rem; display: grid;
+    grid-template-columns: 320px minmax(0, 1fr); gap: 1.75rem; align-items: start; }
+
+  aside { position: sticky; top: 2rem; padding: 1.75rem; border-radius: 24px; color: #eef6ee;
+    background: linear-gradient(160deg, #1b4a38, var(--deep) 60%); }
+  h1, h2 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    letter-spacing: -.02em; line-height: 1.15; text-wrap: balance; margin: 0; }
+  h1 { font-size: 1.9rem; font-weight: 650; }
+  aside p { color: var(--deep-soft); margin: .75rem 0 1.5rem; }
+  .meter { height: 8px; border-radius: 8px; background: #ffffff24; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--lime);
+    transition: width .35s ease; }
+  .count { display: flex; justify-content: space-between; margin-bottom: .5rem;
+    font-variant-numeric: tabular-nums; }
+  nav { display: grid; gap: .25rem; margin: 1.5rem -.75rem 0; }
+  nav a { display: flex; align-items: center; gap: .75rem; padding: .55rem .75rem; border-radius: 12px;
+    color: inherit; text-decoration: none; }
+  nav a:hover { background: #ffffff14; }
+  nav a::before { content: ""; flex: none; width: 1.25rem; height: 1.25rem; border-radius: 50%;
+    border: 2px solid #ffffff4d; font-size: .75rem; line-height: 1rem; text-align: center; }
+  nav a.done::before { content: "✓"; font-weight: 700; color: var(--deep); background: var(--lime);
+    border-color: var(--lime); }
+
+  .part { background: var(--card); border-radius: 24px; padding: 1.75rem; margin-bottom: 1.25rem;
+    scroll-margin-top: 2rem; display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+  .part > * { min-width: 0; }
+  h2, .wide { grid-column: 1 / -1; }
+  h2 { font-size: 1.3rem; font-weight: 650; }
+  .field label:first-child, .title { display: block; font-weight: 600; }
+  .field span { color: var(--wrong); }
+  .hint { margin: .35rem 0 0; font-size: .875rem; color: var(--soft); }
+
+  input:not([type=radio], [type=checkbox], [type=file]), select, textarea {
+    display: block; width: 100%; min-height: 48px; margin-top: .4rem; padding: .65rem .9rem;
+    font: inherit; font-weight: 400; color: inherit; background: var(--field);
+    border: 1.5px solid var(--line); border-radius: 14px; transition: border-color .15s; }
+  textarea { min-height: 120px; resize: vertical; }
+  input:hover, select:hover, textarea:hover { border-color: #93a896; }
+  .answered input:not([type=radio], [type=checkbox], [type=file]), .answered select, .answered textarea {
+    border-color: var(--go); background: #f1faef; }
+  :is(input, select, textarea):user-invalid { border-color: var(--wrong); }
+  :is(input, select, textarea, button, a):focus-visible { outline: 3px solid #1c7a4f66; outline-offset: 2px; }
+
+  .choices { display: flex; flex-wrap: wrap; gap: .6rem; list-style: none; margin: .5rem 0 0; padding: 0; }
+  .choices label { position: relative; display: block; padding: .6rem 1.25rem; font-weight: 500;
+    background: var(--field); border: 1.5px solid var(--line); border-radius: 14px; }
+  .choices label:hover { border-color: #93a896; }
+  .choices label:has(:checked) { color: #fff; background: var(--go); border-color: var(--go); }
+  .choices label:has(:focus-visible) { outline: 3px solid #1c7a4f66; outline-offset: 2px; }
+  .choices input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0;
+    cursor: pointer; }
+  .agree label:first-child { display: flex; gap: .75rem; align-items: center; font-weight: 500; }
+  .agree input { width: 1.35rem; height: 1.35rem; margin: 0; flex: none; }
+
+  .drop { position: relative; padding: 1.25rem; border: 2px dashed #9db3a1; border-radius: 18px;
+    transition: background .15s, border-color .15s; }
+  .drop.over { background: #ecf8d0; border-color: var(--go); }
+  .drop.answered { border-style: solid; border-color: var(--go); background: #f1faef; }
+  .drop p { margin: .25rem 0 .75rem; color: var(--soft); }
+  .drop .file { margin: .75rem 0 0; color: var(--go); font-weight: 600; overflow-wrap: anywhere; }
+  .drop .file:empty { display: none; }
+
+  button { min-height: 44px; padding: .55rem 1.25rem; font: inherit; font-weight: 600; cursor: pointer;
+    color: var(--ink); background: var(--field); border: 1.5px solid var(--line); border-radius: 14px; }
+  button:hover { border-color: var(--go); }
+  .send { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+  #submit { min-height: 54px; padding: .75rem 2rem; color: #fff; background: var(--go);
+    border-color: var(--go); }
+  #submit:hover { background: #166540; }
+  .send p { margin: 0; color: var(--soft); }
+
+  .combo { position: relative; align-self: start; }
+  [role=listbox] { position: absolute; z-index: 2; inset: calc(100% + 6px) 0 auto; padding: .4rem;
+    background: var(--field); border: 1px solid var(--line); border-radius: 14px;
+    box-shadow: 0 12px 32px #14251d26; }
+  [role=option] { padding: .6rem .75rem; border-radius: 10px; cursor: pointer; }
+  [role=option]:hover { background: #e6f3dc; }
+
+  #thanks { background: var(--card); border-radius: 24px; padding: 4rem 2rem; text-align: center; }
+  #thanks p { max-width: 42ch; margin: .75rem auto 1.75rem; color: var(--soft); }
+  [hidden] { display: none !important; }
+  .off-screen { position: absolute; left: -9999px; }
+  .tiny { width: 1px !important; height: 1px !important; min-height: 0 !important; opacity: 0;
+    position: absolute; }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: minmax(0, 1fr); padding-top: 1rem; }
+    aside { position: static; }
+    nav { display: none; }
+  }
+  @media (max-width: 560px) { .part { grid-template-columns: minmax(0, 1fr); padding: 1.25rem; } }
+  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<!-- Copies the field layouts of real application systems. The tests rely on them. -->
+<div class="layout">
+<aside>
+  <h1>Practice application</h1>
+  <p>Try JobCopilot safely. This form works like the real ones, but nothing here is sent anywhere.</p>
+  <div class="count"><b id="done">0 answered</b><span id="total"></span></div>
+  <div class="meter"><i id="bar"></i></div>
+  <nav aria-label="Sections">
+    <a href="#about">About you</a>
+    <a href="#files">Resume</a>
+    <a href="#work">Location and experience</a>
+    <a href="#more">A few questions</a>
+  </nav>
+</aside>
+<main>
+<form id="application" action="/submitted">
+  <section class="part" id="about">
+    <h2>About you</h2>
+    <div class="field wide"><label>Full name<span>✱</span> <input name="name" required></label></div>
+    <div class="field"><label for="first">First Name*</label><input id="first" aria-required="true"></div>
+    <div class="field"><label for="last">Last Name*</label><input id="last" aria-required="true"></div>
+    <div class="field"><label for="email">Email</label><input id="email" type="email" required></div>
+    <div class="field"><label for="phone">Phone number</label><input id="phone" type="tel" required></div>
+    <div class="field"><label for="linkedin">LinkedIn Url</label><input id="linkedin"></div>
+    <div class="field"><label for="github">GitHub URL</label><input id="github" value="https://github.com/typed-by-user"></div>
+  </section>
+
+  <section class="part" id="files">
+    <h2>Resume</h2>
+    <!-- Greenhouse: the upload is only labelled "Attach". -->
+    <div class="field wide drop" role="group" aria-labelledby="resume-title">
+      <div id="resume-title" class="title">Resume/CV*</div>
+      <p>Drag and drop your resume here</p>
+      <button type="button">Attach</button>
+      <label for="resume" class="off-screen">Attach</label>
+      <input id="resume" class="tiny" type="file" accept=".pdf" tabindex="-1">
+      <p class="file"></p>
+    </div>
+    <!-- Ashby: a second upload that would overwrite the answers. -->
+    <div class="field wide drop">
+      <div class="title">Autofill from resume</div>
+      <p>Real sites use this to replace your answers, so JobCopilot leaves it alone.</p>
+      <input id="autofill" class="tiny" type="file" tabindex="-1">
+    </div>
+  </section>
+
+  <section class="part" id="work">
+    <h2>Location and experience</h2>
+    <!-- Greenhouse: a searchable list that opens only when clicked. -->
+    <div class="field combo">
+      <label id="city-label">Location (City)*</label>
+      <input id="city" role="combobox" aria-labelledby="city-label" aria-controls="cities" autocomplete="off">
+      <div id="cities" role="listbox" hidden></div>
+    </div>
+    <!-- Lever: text is cleared again if it was not picked from the site's own list. -->
+    <div class="field"><label for="cleared">Current location</label>
+      <input id="cleared" onblur="setTimeout(() => { this.value = ''; update(); }, 50)">
+      <p class="hint">Empties itself, like some real sites do.</p></div>
+    <!-- Lever: questions that are not linked to their fields. -->
+    <div class="field"><div class="title">Notice Period (In days)<span>✱</span></div>
+      <div><input name="notice" placeholder="Type your response" required></div></div>
+    <div class="field"><div class="title">Total Years of experience</div>
+      <div><input name="years" type="number"></div></div>
+    <div class="field wide"><div class="title">Are you open to relocating?<span>✱</span></div>
+      <ul class="choices">
+        <li><label><input type="radio" name="relocate" value="Yes" required> Yes</label></li>
+        <li><label><input type="radio" name="relocate" value="No" required> No</label></li>
+      </ul></div>
+  </section>
+
+  <section class="part" id="more">
+    <h2>A few questions</h2>
+    <div class="field wide"><div class="title">Gender</div>
+      <div class="choices">
+        <label><input type="radio" name="gender" value="Male"> Male</label>
+        <label><input type="radio" name="gender" value="Female"> Female</label></div></div>
+    <div class="field"><label for="source">How did you hear about us?</label>
+      <select id="source" required><option value="">Select...</option><option>LinkedIn</option><option>Naukri</option></select></div>
+    <div class="field"><label for="visa">Will you require visa sponsorship?*</label><input id="visa" required></div>
+    <div class="field wide"><label for="why">Why do you want to work here?</label><textarea id="why"></textarea></div>
+    <div class="field wide agree"><label><input id="terms" type="checkbox" required> I agree to the privacy policy</label></div>
+  </section>
+
+  <!-- Traps for bots, and fields that hold secrets. -->
+  <div class="off-screen"><label for="trap">Email address</label><input id="trap"></div>
+  <input aria-hidden="true" id="mirror" tabindex="-1" class="tiny">
+
+  <div class="send">
+    <button type="submit" id="submit">Submit application</button>
+    <p>Only you press this button. JobCopilot never does.</p>
+  </div>
+</form>
+<div id="thanks" hidden>
+  <h2>Practice complete</h2>
+  <p>Nothing was sent. On a real form, your application would be on its way now.</p>
+  <button type="button" id="again">Start again</button>
+</div>
+</main>
+</div>
+<script>
+  window.submitted = 0;
+  const $ = id => document.getElementById(id);
+  const form = $("application");
+  // The self-emptying field and the second upload always stay empty.
+  const boxes = [...form.querySelectorAll(".field")].filter(b => !b.querySelector("#cleared, #autofill"));
+
+  function answered(box) {
+    return [...box.querySelectorAll("input, select, textarea")].some(e =>
+      e.type === "file" ? e.files.length : ["radio", "checkbox"].includes(e.type) ? e.checked : e.value);
+  }
+  function update() {
+    for (const box of boxes) box.classList.toggle("answered", answered(box));
+    const file = $("resume").files[0];
+    document.querySelector("#files .file").textContent = file ? file.name : "";
+    const count = boxes.filter(answered).length;
+    $("done").textContent = `${count} answered`;
+    $("total").textContent = `of ${boxes.length}`;
+    $("bar").style.width = `${100 * count / boxes.length}%`;
+    for (const link of document.querySelectorAll("nav a")) {
+      link.classList.toggle("done", boxes.filter(b => b.closest(link.hash)).every(answered));
+    }
+  }
+  form.addEventListener("input", update);
+  form.addEventListener("change", update);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    window.submitted += 1;
+    form.hidden = true;
+    $("thanks").hidden = false;
+    scrollTo(0, 0);
+  });
+  $("again").addEventListener("click", () => {
+    form.reset();
+    form.hidden = false;
+    $("thanks").hidden = true;
+    update();
+  });
+
+  const drop = $("resume").closest(".drop");
+  drop.querySelector("button").addEventListener("click", () => $("resume").click());
+  for (const type of ["dragover", "dragleave", "drop"]) {
+    drop.addEventListener(type, event => {
+      event.preventDefault();
+      drop.classList.toggle("over", type === "dragover");
+      if (type === "drop" && event.dataTransfer.files.length) {
+        $("resume").files = event.dataTransfer.files;
+        update();
+      }
+    });
+  }
+
+  const places = ["Pune, Maharashtra, India", "Mumbai, Maharashtra, India", "Punta Arenas, Chile"];
+  const city = $("city"), list = $("cities");
+  let opened = false;
+  city.addEventListener("click", () => { opened = true; });
+  city.addEventListener("blur", () => { opened = false; });
+  city.addEventListener("input", () => {
+    if (!opened) return;
+    const typed = city.value.toLowerCase();
+    setTimeout(() => {
+      list.replaceChildren(...places.filter(p => typed && p.toLowerCase().includes(typed)).map(place => {
+        const option = document.createElement("div");
+        option.setAttribute("role", "option");
+        option.textContent = place;
+        option.addEventListener("click", () => { city.value = place; list.hidden = true; update(); });
+        return option;
+      }));
+      list.hidden = !list.children.length;
+    }, 150);
+  });
+  update();
+</script>
+</body>
+</html>

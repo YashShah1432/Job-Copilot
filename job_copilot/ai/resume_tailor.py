@@ -5,13 +5,13 @@ import re
 from pydantic import BaseModel, ConfigDict
 
 from job_copilot.ai.groq_client import GroqClient
+from job_copilot.ai.job_reader import MAX_JD_CHARACTERS, without_markers
 from job_copilot.core.filters import Listing, place_words, work_mode
 from job_copilot.core.jobs import normalise_location
 from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import Experience, Project, Resume, SkillGroup
 from job_copilot.core.text import contains_phrase, normalise, plain
 
-MAX_JD_CHARACTERS = 30_000
 MAX_OUTPUT_TOKENS = 6_000
 MAX_PROJECTS = 2
 # Three printed lines.
@@ -80,7 +80,7 @@ class Draft(_Part):
 def tailor(
     client: GroqClient, resume: Resume, jd_text: str, needs: Requirements, job_title: str = ""
 ) -> Resume:
-    jd = re.sub(r"</?job_description>", "", jd_text, flags=re.IGNORECASE)[:MAX_JD_CHARACTERS]
+    jd = without_markers(jd_text)[:MAX_JD_CHARACTERS]
     draft = client.ask(
         client.settings.tailor_model,
         INSTRUCTIONS,
@@ -139,7 +139,7 @@ def apply_draft(
             same_start = normalise(text).split()[:1] == normalise(original).split()[:1]
             # Numbers must come from the same point, not just the same job.
             same_numbers = _numbers(text) <= _numbers(original)
-            truthful = fits and same_start and same_numbers and _is_supported(text, facts, terms)
+            truthful = fits and same_start and same_numbers and is_supported(text, facts, terms)
             chosen[source] = text if truthful else original
         rest = [text for n, text in enumerate(entry.bullets) if n not in chosen]
         return [*chosen.values(), *rest]
@@ -156,7 +156,7 @@ def apply_draft(
     whole = resume_for_ai(resume)
     # The job's title counts as a claim, unless the user has held it.
     summary_terms = terms | {normalise(job_title)}
-    summary_ok = 0 < len(summary) <= MAX_SUMMARY_CHARACTERS and _is_supported(
+    summary_ok = 0 < len(summary) <= MAX_SUMMARY_CHARACTERS and is_supported(
         summary, whole, summary_terms
     )
     return resume.model_copy(
@@ -210,7 +210,7 @@ def _numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+(?:[.,]\d+)*", text))
 
 
-def _is_supported(text: str, facts: str, terms: set[str]) -> bool:
+def is_supported(text: str, facts: str, terms: set[str]) -> bool:
     """Whether every number, name, tool and level in the text also appears in the facts."""
     plain, known = normalise(text), normalise(facts)
     known_words = set(known.split())

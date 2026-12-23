@@ -41,13 +41,17 @@ Fields
 """
 
 
+def without_markers(jd_text: str) -> str:
+    """The text without our own markers, so that it cannot pretend to end early."""
+    return re.sub(r"</?job_description>", "", jd_text, flags=re.IGNORECASE)
+
+
 class JobReader:
     def __init__(self, client: GroqClient) -> None:
         self._client = client
 
     def __call__(self, jd_text: str) -> Requirements:
-        # Remove our own markers so the text cannot pretend to end early.
-        text = re.sub(r"</?job_description>", "", jd_text, flags=re.IGNORECASE)
+        text = without_markers(jd_text)
         answer = self._client.ask(
             self._client.settings.model,
             INSTRUCTIONS,

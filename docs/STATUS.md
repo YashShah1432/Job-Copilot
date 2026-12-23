@@ -5,8 +5,9 @@ Read at the start of every task. Update `Latest Changes` at the end.
 ## Current Focus
 
 Build step 6 is complete: `--apply LINK` takes one LinkedIn or Naukri job from reading to the point
-where the user submits. Still to do with the user: a first run while logged in. Next: step 7 in
-[SPEC.md](SPEC.md), finding jobs on LinkedIn and Naukri.
+where the user submits. The user is logged in to both. Still to do with the user: confirm the resume
+points, then make a first real application. Next: step 7 in [SPEC.md](SPEC.md), finding jobs on LinkedIn
+and Naukri, at most 2 days old.
 
 ## Architecture Decisions
 
@@ -33,6 +34,9 @@ where the user submits. Still to do with the user: a first run while logged in. 
 | 2026-12-23 | LinkedIn and Naukri before Greenhouse, Lever and Ashby | User decision; they have accounts there |
 | 2026-12-23 | Jobs are read from schema.org `JobPosting` data first | One reader for many sites; survives redesigns |
 | 2026-12-23 | JobCopilot never presses Apply on a portal | On Naukri it can submit at once |
+| 2026-12-23 | Portal jobs over 2 days old are always skipped; dates on company sites are ignored | User decision |
+| 2026-12-23 | At most 5 applications started per portal and day | User agreed to go slowly; protects their accounts |
+| 2026-12-23 | Emails go to Gmail's drafts over IMAP, never SMTP | The user sends; drafts can carry the attachment |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -52,15 +56,17 @@ where the user submits. Still to do with the user: a first run while logged in. 
   The user can delete them after logging in again with `--login`.
 - Filling can send data before the user submits: Ashby saves each answer and the resume at once.
 - `--fill` does not check the job first; `--apply` does.
-- **Not tested: LinkedIn and Naukri while logged in.** Reading LinkedIn's logged-in pages and filling
-  Easy Apply follow its known layout and are tested only on a copy.
+- **Not tested on the real sites:** filling LinkedIn's Easy Apply, and replacing the resume in a Naukri
+  profile. Reading jobs and saved logins do work there while logged in.
+- Not tested: saving a draft in a real Gmail account.
+- The email check compares words, so it cannot notice a project described as work for an employer. The
+  AI is told not to, and the user reads each email.
 - `--apply` cannot read Greenhouse pages, which publish no job data.
-- Naukri sends the resume from the user's profile, so a tailored one must be uploaded there first.
 - Custom widgets are left to the user: yes/no buttons (Ashby), and Lever's location search.
 - A "Continue" button that sends the application by script, without a form, would pass the click
   guard. None is known.
 - Google may refuse sign-in in an automated browser. Log in with email and password instead.
-- Not tested: a site's own "Are you sure?" box while the user submits, and logins on real portals.
+- Not tested: a site's own "Are you sure?" box while the user submits.
 - Questions are matched word for word; matching by meaning is not built yet.
 - Saved logins work on Windows only.
 - Model prices are fixed in `core/budget.py`; update them if Groq changes its prices.
@@ -70,6 +76,9 @@ where the user submits. Still to do with the user: a first run while logged in. 
 
 ## Latest Changes
 
+- 2026-12-23: Added the 2-day rule, a daily limit per portal, applications by email, the Naukri profile
+  resume, neutral resume names and automatic login detection. Redesigned the practice form and added
+  `--practice`. LinkedIn and Naukri jobs were read on the real sites while logged in.
 - 2026-12-23: Added `--apply` for LinkedIn and Naukri links: reads and checks the job, skips earlier
   applications, tailors the resume, fills pop-up forms and tracks the result. Reading and checking
   tried on live public pages.

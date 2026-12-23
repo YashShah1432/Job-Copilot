@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from playwright.sync_api import ElementHandle, Error, Page
+from playwright.sync_api import ElementHandle, Error, FilePayload, Page
 
 from job_copilot.automation.click_guard import choose_option, open_list, submissions_blocked
 from job_copilot.automation.form_reader import Field, read_form
@@ -31,7 +31,7 @@ def fill_form(page: Page, book: AnswerBook, company: str, resume: Path | None) -
         # Upload first: a site that reads the resume may replace what was typed before.
         if resume:
             uploads = [f for f in read_form(page) if _is_resume_upload(f) and not f.value]
-            filled = [f for f in uploads if _upload(f, resume)]
+            filled = [f for f in uploads if _upload(f, resume, book.full_name)]
             if filled:
                 page.wait_for_timeout(UPLOAD_WAIT_MS)
 
@@ -60,9 +60,15 @@ def _is_resume_upload(field: Field) -> bool:
     return field.kind == "file" and wanted and not contains_phrase(words, "autofill")
 
 
-def _upload(field: Field, resume: Path) -> bool:
+def upload_file(resume: Path, full_name: str) -> FilePayload:
+    """The resume under a neutral name: ours shows which company it was made for."""
+    name = "_".join([*full_name.split(), "Resume.pdf"])
+    return FilePayload(name=name, mimeType="application/pdf", buffer=resume.read_bytes())
+
+
+def _upload(field: Field, resume: Path, full_name: str) -> bool:
     with contextlib.suppress(Error):
-        field.element.set_input_files(resume, timeout=ACTION_TIMEOUT_MS)
+        field.element.set_input_files(upload_file(resume, full_name), timeout=ACTION_TIMEOUT_MS)
         return True
     return False
 

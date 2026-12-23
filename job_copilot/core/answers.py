@@ -54,6 +54,7 @@ class AnswerBook:
     def __init__(self, conn: sqlite3.Connection, contact: Contact, profile: Profile) -> None:
         self._conn = conn
         self._facts = _facts(contact, profile)
+        self.full_name = contact.name
 
     def find(self, question: str, company: str = "") -> list[str]:
         """Possible wordings of the answer, best first. Empty if it is not known for certain."""

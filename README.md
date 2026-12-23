@@ -24,10 +24,18 @@ uv run job-copilot --verify jd.txt --title "Software Engineer"
 Use `--tailor` instead of `--verify` to also make a resume for it. This needs MiKTeX or TeX Live, and
 your resume in `~/.job-copilot/base_resumes/main.json`.
 
+## Try it on a practice form
+
+```powershell
+uv run job-copilot --practice
+```
+
+This opens a made-up application form and fills it in. Nothing is sent and no answers are remembered.
+
 ## Apply to a LinkedIn or Naukri job
 
-Log in once. A browser window opens and you log in yourself, with your email and password. The login is
-saved in encrypted form.
+Log in once. A browser window opens and you log in yourself, with your email and password. The window
+closes by itself, and the login is saved in encrypted form. Do the same for `naukri`.
 
 ```powershell
 uv run job-copilot --login linkedin
@@ -40,10 +48,25 @@ uv run job-copilot --apply "https://www.linkedin.com/jobs/view/123456"
 ```
 
 It reads the job, checks it against your filters, makes a tailored resume, and fills in the form after you
-press Apply. You check everything and submit. On Naukri, Apply can send your application at once with the
-resume in your Naukri profile, so read the message in the terminal first.
+press Apply. You check everything and submit.
 
-These sites do not like automation and may restrict accounts that use it, so go slowly.
+- **LinkedIn** takes a separate resume for each application, so the tailored one is attached to the form.
+- **Naukri** sends the resume in your profile, as soon as you press Apply. JobCopilot offers to replace it
+  with the tailored one first.
+- **Old jobs** are skipped. Set the limit with `posted_within_days` in `~/.job-copilot/config.json`.
+- **Daily limit:** these sites may restrict accounts that use automation, so only 5 applications per site
+  can be started each day (`max_applications_per_day`).
+
+## Jobs that want an email
+
+If a job has no form but asks for an email, `--apply` writes one and attaches the tailored resume. You
+check it and press Send. To find it in your Gmail drafts, do this once:
+
+1. Create an [app password](https://myaccount.google.com/apppasswords). Google requires 2-Step
+   Verification for this.
+2. Add it to `~/.job-copilot/.env` as `GMAIL_APP_PASSWORD=...`. Never share it.
+
+Without it, the email is shown in the terminal and saved in `~/.job-copilot/emails`.
 
 ## Fill in an application form directly
 

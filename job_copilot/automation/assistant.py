@@ -15,6 +15,7 @@ from job_copilot.automation.click_guard import click_next, submissions_blocked
 from job_copilot.automation.form_filler import fill_form
 from job_copilot.automation.form_reader import Field, read_form
 from job_copilot.core.answers import AnswerBook
+from job_copilot.core.application_email import find_application_email
 
 MAX_STEPS = 15
 SETTLE_MS = 1000
@@ -115,6 +116,20 @@ def fill_open_form(
     ask(page, Report(RunState.PAUSED_REVIEW, result.filled, left))
     _remember(page, left, book, company)
     return RunState.PAUSED_REVIEW
+
+
+def email_instead_of_form(context: BrowserContext) -> str | None:
+    """The address to apply to, if the newest tab has no application form but asks for an email."""
+    page = current_page(context)
+    _settle(page)
+    fields = read_form(page)
+    # A search box or a newsletter does not make an application form.
+    if len(fields) > 2 or any(f.in_popup or f.kind == "file" for f in fields):
+        return None
+    mail_links = page.locator("a[href^='mailto:' i]").evaluate_all(
+        "links => links.map(a => `${a.innerText} ${decodeURIComponent(a.pathname)}`)"
+    )
+    return find_application_email("\n\n".join([page.locator("body").inner_text(), *mail_links]))
 
 
 def open_page(context: BrowserContext, url: str) -> RunState | None:

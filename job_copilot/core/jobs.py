@@ -183,6 +183,16 @@ class JobStore:
             (job_id, base, content, pdf_path, model, utc_text()),
         )
 
+    def started_today(self, portal: str) -> set[int]:
+        """Jobs on this portal whose application was opened since midnight, local time."""
+        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        rows = self._conn.execute(
+            """SELECT DISTINCT e.job_id FROM job_events e JOIN job_sources s ON s.job_id = e.job_id
+               WHERE s.portal = ? AND e.status = ? AND e.created_at >= ?""",
+            (portal, JobStatus.AWAITING_REVIEW, utc_text(midnight)),
+        )
+        return {row["job_id"] for row in rows}
+
     def count_by_status(self) -> dict[str, int]:
         rows = self._conn.execute(
             "SELECT status, COUNT(*) AS total FROM jobs GROUP BY status ORDER BY status"
@@ -249,7 +259,7 @@ class JobStore:
                  title_norm = COALESCE(NULLIF(title_norm, ''), ?),
                  location_norm = COALESCE(NULLIF(location_norm, ''), ?),
                  work_mode = COALESCE(work_mode, ?),
-                 posted_at = COALESCE(posted_at, ?),
+                 posted_at = NULLIF(MAX(COALESCE(posted_at, ''), COALESCE(?, '')), ''),
                  deadline_at = COALESCE(deadline_at, ?),
                  updated_at = ?
                WHERE id = ?""",

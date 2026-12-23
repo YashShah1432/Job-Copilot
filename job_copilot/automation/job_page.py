@@ -6,17 +6,19 @@ import re
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Page
 
-from job_copilot.core.job_url import external_id_from_url, identify_site
+from job_copilot.core.job_url import PORTAL_DOMAINS, external_id_from_url, identify_site
 from job_copilot.core.jobs import JobPosting
 
 # Only shown to visitors who are not logged in.
 _INVITATIONS = {"linkedin": "Join now", "naukri": "Register"}
+_LOGIN_STEP = re.compile(r"/(?:n?login|log-in|sign-?in|authwall|checkpoint|uas)\b", re.I)
 # Pages often load the description after everything else.
 JOB_WAIT_SECONDS = 10
 
@@ -60,6 +62,14 @@ def is_logged_out(page: Page, link: str) -> bool:
     return any(element.is_visible() for element in links.element_handles())
 
 
+def needs_login(page: Page, link: str) -> bool:
+    """Whether the user still has to log in, including a code or a check the site asks for."""
+    if _LOGIN_STEP.search(urlsplit(page.url).path) or is_logged_out(page, link):
+        return True
+    passwords = page.locator("input[type=password]").element_handles()
+    return any(field.is_visible() for field in passwords)
+
+
 def read_job(page: Page, link: str) -> JobPage:
     deadline = time.monotonic() + JOB_WAIT_SECONDS
     while True:
@@ -86,7 +96,8 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
     if not description or not title:
         return None
     # Naukri shows the experience beside the description, not in it.
-    shown = _NAUKRI_YEARS.search(page.title()) if identify_site(link) == "naukri" else None
+    site = identify_site(link)
+    shown = _NAUKRI_YEARS.search(page.title()) if site == "naukri" else None
     if shown and not _YEARS.search(description):
         description += f"\n\nExperience: {shown[1]}"
     employer = data.get("hiringOrganization")
@@ -94,13 +105,15 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
     return JobPage(
         # The expiry date is left out: every portal makes up its own, which would hide duplicates.
         JobPosting(
-            portal=identify_site(link),
+            portal=site,
             url=link,
             title=title,
             company=_to_text(str(name or "")),
             location=", ".join(_cities(data.get("jobLocation"))),
             work_mode="Remote" if data.get("jobLocationType") == "TELECOMMUTE" else None,
-            posted_at=_day(data.get("datePosted")),
+            # Only a portal's date shows how fresh the listing is. Company sites often keep the
+            # date of the first posting.
+            posted_at=_day(data.get("datePosted")) if site in PORTAL_DOMAINS else None,
             is_priority=True,
         ),
         description,
@@ -132,6 +145,17 @@ def _cities(places: object) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def posted_date(shown: str, today: date) -> date | None:
+    """The date behind a text such as "Reposted 3 days ago"."""
+    if re.search(r"\bjust now\b|\btoday\b", shown, re.I):
+        return today
+    age = re.search(r"(\d+)\+?\s*(minute|hour|day|week|month|year)s?\s+ago", shown, re.I)
+    if age is None:
+        return None
+    unit = {"minute": 0, "hour": 0, "day": 1, "week": 7, "month": 30, "year": 365}
+    return today - timedelta(days=int(age[1]) * unit[age[2].lower()])
+
+
 def _day(value: object) -> date | None:
     try:
         return date.fromisoformat(str(value)[:10])
@@ -147,6 +171,7 @@ def _from_text(page_title: str, text: str, link: str) -> JobPage | None:
         return None
     end = next((n for n in range(start + 1, len(lines)) if _END.match(lines[n])), len(lines))
     description = "\n".join(line for line in lines[start + 1 : end] if line)
+    description = re.sub(r"\s*…\s*(?:see )?more$", "", description)
 
     title = company = ""
     if identify_site(link) == "linkedin":
@@ -165,6 +190,7 @@ def _from_text(page_title: str, text: str, link: str) -> JobPage | None:
             title=title,
             company=company,
             location=summary.split("·")[0],
+            posted_at=posted_date(summary, date.today()),
             is_priority=True,
         ),
         description,

@@ -8,11 +8,12 @@ from playwright.sync_api import Page
 from job_copilot.automation.assistant import Report, RunState, assist
 from job_copilot.automation.form_filler import fill_form
 from job_copilot.automation.form_reader import read_form
+from job_copilot.browser_commands import PRACTICE_FORM
 from job_copilot.core.answers import AnswerBook
 from tests.test_answers import CONTACT, PROFILE
 
 URL = "https://jobs.example.com/apply"
-FORM = (Path(__file__).parent / "pages" / "application_form.html").read_text(encoding="utf-8")
+FORM = PRACTICE_FORM.read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -40,6 +41,7 @@ def test_questions_are_read_from_every_layout(site: Callable[..., Page]) -> None
         "Resume/CV",
         "Autofill from resume",
         "Location (City)",
+        "Current location",
         "Notice Period (In days)",
         "Total Years of experience",
         "Are you open to relocating?",
@@ -48,7 +50,6 @@ def test_questions_are_read_from_every_layout(site: Callable[..., Page]) -> None
         "Will you require visa sponsorship?",
         "Why do you want to work here?",
         "I agree to the privacy policy",
-        "Current location",
     ]
     assert fields["Are you open to relocating?"].options == ["Yes", "No"]
     assert fields["How did you hear about us?"].options == ["LinkedIn", "Naukri"]
@@ -74,7 +75,7 @@ def test_known_answers_are_filled_and_the_rest_is_left(
     assert value("#city") == "Pune, Maharashtra, India"
     assert value("[name=notice]") == "0"
     assert value("[name=years]") == "1"
-    assert page.evaluate("document.getElementById('resume').files[0].name") == resume.name
+    assert page.evaluate("document.getElementById('resume').files[0].name") == "Asha_Rao_Resume.pdf"
 
     # The site cleared this one again, so it must not be reported as filled.
     assert "Current location" in [f.question for f in result.left]

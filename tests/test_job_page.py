@@ -1,13 +1,13 @@
 import json
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from playwright.sync_api import Page
 
-from job_copilot.automation.job_page import JobPageError, page_address, read_job
+from job_copilot.automation.job_page import JobPageError, page_address, posted_date, read_job
 
 LINKEDIN = "https://www.linkedin.com/jobs/view/123/"
 NAUKRI = "https://www.naukri.com/job-listings-ai-engineer-acme-pune-0-to-3-years-171226930212"
@@ -37,6 +37,31 @@ def test_the_published_job_data_is_used(site: Callable[..., Page]) -> None:
     assert job.description.splitlines() == ["Build agents.", "Python", "SQL & Pandas"]
     # Each portal makes up its own expiry date, which would hide duplicates.
     assert job.posting.deadline_at is None
+
+
+def test_the_date_on_a_companys_own_site_does_not_count(site: Callable[..., Page]) -> None:
+    link = "https://jobs.lever.co/acme/1"
+    job = read_job(site({link: job_data(datePosted="2026-01-01")}), link)
+    assert job.posting.title == "AI Engineer"
+    assert job.posting.posted_at is None
+
+
+@pytest.mark.parametrize(
+    ("shown", "days"),
+    [
+        ("Reposted 1 day ago", 1),
+        ("3 days ago", 3),
+        ("22 minutes ago", 0),
+        ("5 hours ago", 0),
+        ("2 weeks ago", 14),
+        ("1 month ago", 30),
+        ("Just now", 0),
+        ("Over 100 applicants", None),
+    ],
+)
+def test_the_age_shown_on_a_page_becomes_a_date(shown: str, days: int | None) -> None:
+    today = date(2026, 12, 23)
+    assert posted_date(shown, today) == (today - timedelta(days=days) if days is not None else None)
 
 
 def test_linkedin_descriptions_are_encoded_twice(site: Callable[..., Page]) -> None:
@@ -70,10 +95,18 @@ def test_naukri_shows_the_experience_only_beside_the_description(site: Callable[
     assert job.description == "Needs 5+ years."
 
 
+def test_the_more_link_is_not_part_of_the_description(site: Callable[..., Page]) -> None:
+    html = (
+        "<title>ML Engineer | Acme | LinkedIn</title><p>About the job</p><p>Python</p><p>… more</p>"
+    )
+    assert read_job(site({LINKEDIN: html}), LINKEDIN).description == "Python"
+
+
 def test_a_logged_in_linkedin_page_is_read_from_its_text(site: Callable[..., Page]) -> None:
     job = read_job(site({LINKEDIN: EASY_APPLY}), LINKEDIN)
     assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme")
     assert job.posting.location == "Pune, Maharashtra, India"
+    assert job.posting.posted_at == date.today() - timedelta(weeks=2)
     assert "Python and SQL" in job.description
     assert "0-2 years" in job.description
     assert "anvils" not in job.description

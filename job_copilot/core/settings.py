@@ -54,6 +54,8 @@ class Config(_Settings):
     # Share of a job's required skills the user must have.
     min_skill_match: float = Field(default=0.5, ge=0, le=1)
     repost_window_days: int = Field(default=45, ge=0)
+    # Started applications per portal. Portals restrict accounts that apply to many jobs quickly.
+    max_applications_per_day: int = Field(default=5, ge=0)
     daily_ai_budget_usd: Decimal = Field(default=Decimal(1), ge=0)
     priority_urls: list[str] = []
 
@@ -113,7 +115,13 @@ def filter_hash(config: Config, profile: Profile) -> str:
     """Changes when a job skipped earlier might now pass."""
     filters = config.model_dump(
         mode="json",
-        exclude={"enabled_portals", "priority_urls", "repost_window_days", "daily_ai_budget_usd"},
+        exclude={
+            "enabled_portals",
+            "priority_urls",
+            "repost_window_days",
+            "daily_ai_budget_usd",
+            "max_applications_per_day",
+        },
     )
     data = json.dumps([filters, profile.model_dump(mode="json")], sort_keys=True)
     return hashlib.sha256(data.encode()).hexdigest()

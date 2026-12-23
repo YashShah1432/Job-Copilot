@@ -2,8 +2,12 @@
 
 import contextlib
 import json
+import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import closing
+from datetime import date, timedelta
+from email import message_from_bytes
+from email.policy import default
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +15,7 @@ import pytest
 from playwright.sync_api import BrowserContext, Page
 
 from job_copilot import apply_commands, browser_commands
+from job_copilot.automation import naukri
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobStatus
 from job_copilot.core.requirements import AnyOfSkills, Requirements
@@ -91,6 +96,9 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: Callable[..., P
     monkeypatch.setattr(apply_commands, "JobReader", lambda _: read)
     monkeypatch.setattr(apply_commands, "tailor", lambda *_: resume)
     monkeypatch.setattr(apply_commands, "write_resume_pdf", make_pdf)
+    monkeypatch.setattr(apply_commands, "write_email", lambda *_: "Dear Hiring Team,\n")
+    monkeypatch.setattr(webbrowser, "open", lambda _: True)
+    monkeypatch.delenv("GMAIL_APP_PASSWORD", raising=False)
     monkeypatch.setattr(SessionVault, "load", lambda *_: {} if world.logged_in else None)
     monkeypatch.setattr(SessionVault, "save", lambda *_: None)
     return world
@@ -163,6 +171,38 @@ def test_naukri_is_never_filled_or_clicked(
     assert "profile" in capsys.readouterr().out + " ".join(world.user.asked)
 
 
+@pytest.mark.parametrize("found", [True, False])
+def test_the_tailored_resume_can_replace_the_one_on_naukri(
+    world: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch, found: bool
+) -> None:
+    monkeypatch.setattr(naukri, "UPLOAD_WAIT_MS", 500)
+    site(
+        {
+            NAUKRI: job_data(),
+            naukri.PROFILE_PAGE: "<input type=file id=photo>"
+            + (
+                "<div class=resume-upload-container><input type=file hidden></div>" if found else ""
+            ),
+        }
+    )
+    uploaded: list[str | None] = []
+
+    def check(page: Page) -> str:
+        assert page.url == naukri.PROFILE_PAGE
+        names = "[...document.querySelectorAll('input')].map(i => i.files[0]?.name ?? null)"
+        uploaded.extend(page.evaluate(names))
+        return ""
+
+    def press(page: Page) -> str:
+        assert page.url == NAUKRI
+        return ""
+
+    world.user.replies = {"Replace it": "yes", "in the browser window yourself": check}
+    world.user.replies |= {"profile now shows": check, "press Apply": press}
+    assert launch_app(["--apply", NAUKRI]) == 0
+    assert uploaded == ([None, "Asha_Rao_Resume.pdf"] if found else [None])
+
+
 def test_apply_can_lead_to_the_companys_own_form(world: World, site: Callable[..., Page]) -> None:
     form = "https://jobs.lever.co/acme/1/apply"
     link = f"<a id=out target=_blank href='{form}'>Apply on company site</a>"
@@ -176,6 +216,47 @@ def test_apply_can_lead_to_the_companys_own_form(world: World, site: Callable[..
     world.user.replies = {"press Apply": go, "Did you submit": "yes"}
     assert launch_app(["--apply", NAUKRI]) == 0
     assert page.context.pages[-1].locator("input").input_value() == "asha@example.com"
+
+
+EMAIL_PAGE = "<p>To apply, send your resume to <a href='mailto:jobs@acme.com'>us</a>.</p><input>"
+
+
+def test_a_company_page_that_wants_an_email_gets_one_with_the_resume(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    page = "https://acme.example.com/careers"
+    site({LINKEDIN: job_data(), page: EMAIL_PAGE})
+
+    def go(tab: Page) -> str:
+        tab.goto(page)
+        return ""
+
+    world.user.replies = {"Easy Apply": go, "Prepare the email": "yes", "send the email": "yes"}
+    assert launch_app(["--apply", LINKEDIN]) == 0
+    [saved] = (world.data_dir / "emails").glob("*.eml")
+    email = message_from_bytes(saved.read_bytes(), policy=default)
+    assert email["To"] == "jobs@acme.com"
+    assert email["Subject"] == "Application for AI Engineer - Asha Rao"
+    [attachment] = email.iter_attachments()
+    assert attachment.get_filename() == "Asha_Rao_Resume.pdf"
+    assert attachment.get_content() == b"%PDF-1.4 test"
+    assert str(saved) in capsys.readouterr().out
+    assert world.job()["status"] == JobStatus.APPLIED
+
+
+def test_an_email_named_in_the_description_is_offered(
+    world: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site({NAUKRI: job_data(description="<p>Python. Send your CV to hr@acme.com</p>")})
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "test")
+    drafts: list[Any] = []
+    monkeypatch.setattr(apply_commands, "save_gmail_draft", lambda *a: drafts.append(a))
+    world.user.replies = {"Type email": "email", "send the email": "no"}
+    assert launch_app(["--apply", NAUKRI]) == 0
+    [(account, email)] = drafts
+    assert (account.address, email["To"]) == ("asha@example.com", "hr@acme.com")
+    assert not (world.data_dir / "emails").exists()
+    assert world.job()["status"] == JobStatus.AWAITING_REVIEW
 
 
 def test_an_unsuitable_job_stops_before_a_resume_is_made(
@@ -196,6 +277,44 @@ def test_the_user_can_apply_to_an_unsuitable_job_anyway(
     assert launch_app(["--apply", NAUKRI]) == 0
     assert world.ai_calls == ["read", "tailor"]
     assert world.job()["status"] == JobStatus.APPLIED
+
+
+def test_a_job_older_than_the_limit_is_always_skipped(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    save_settings(
+        world.data_dir / "config.json", Config(job_titles=["AI Engineer"], posted_within_days=2)
+    )
+    old = date.today() - timedelta(days=3)
+    site({NAUKRI: job_data(datePosted=old.isoformat())})
+    assert launch_app(["--apply", NAUKRI]) == 0
+    assert "TOO_OLD" in capsys.readouterr().out
+    assert world.user.asked == []
+    assert world.ai_calls == []
+
+
+def test_only_a_few_applications_a_day_are_started_per_portal(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    save_settings(
+        world.data_dir / "config.json", Config(job_titles=["Engineer"], max_applications_per_day=1)
+    )
+    second = NAUKRI + "9"
+    site(
+        {
+            NAUKRI: job_data(),
+            second: job_data(title="ML Engineer"),
+            LINKEDIN: job_data(title="Data Engineer"),
+        }
+    )
+    assert launch_app(["--apply", NAUKRI]) == 0
+    world.ai_calls.clear()
+    assert launch_app(["--apply", second]) == 1
+    assert "1 application" in capsys.readouterr().out
+    assert world.ai_calls == []
+    # The other portal has its own count, and a started application can be continued.
+    assert launch_app(["--apply", LINKEDIN]) == 0
+    assert launch_app(["--apply", NAUKRI]) == 0
 
 
 def test_an_unfinished_application_is_asked_about(world: World, site: Callable[..., Page]) -> None:

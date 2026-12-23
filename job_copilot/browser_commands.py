@@ -1,12 +1,14 @@
 """Command-line options that open the visible browser, or prepare a resume for it."""
 
 import contextlib
+import sqlite3
 import threading
+import time
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Error, Page
+from playwright.sync_api import BrowserContext, Error, Page
 
 from job_copilot.automation.assistant import Report, RunState, assist
 from job_copilot.automation.browser import (
@@ -15,7 +17,7 @@ from job_copilot.automation.browser import (
     current_page,
     open_browser,
 )
-from job_copilot.automation.job_page import is_logged_out
+from job_copilot.automation.job_page import needs_login
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
@@ -25,6 +27,16 @@ from job_copilot.core.settings import Profile, load_settings
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 
 DRAFT_PREFIX = "DRAFT_"
+PORTAL_LOGINS = {
+    "linkedin": "https://www.linkedin.com/login",
+    "naukri": "https://www.naukri.com/nlogin/login",
+}
+PRACTICE_FORM = Path(__file__).parent / "templates" / "practice_form.html"
+# Answered by JobCopilot itself, so no request leaves the computer.
+PRACTICE_URL = "https://practice.localhost/"
+HTML = "text/html; charset=utf-8"
+LOGIN_WAIT_SECONDS = 600
+LOGIN_SETTLE_SECONDS = 4
 
 _ADVICE = {
     RunState.PAUSED_LOGIN: "This site needs you to log in. Log in in the browser window.",
@@ -68,9 +80,11 @@ def log_in(site: str) -> int:
         with open_browser() as context:
             page = context.new_page()
             page.goto(url, wait_until="domcontentloaded")
-            wait_for_enter(page, "Log in in the browser window, with your email and password.")
-            if is_logged_out(current_page(context), url):
-                print("You do not seem to be logged in yet, so nothing was saved. Try again.")
+            print("Log in in the browser window, with your email and password.")
+            if site not in PORTAL_LOGINS:
+                wait_for_enter(page, "This site is not known, so JobCopilot cannot see when.")
+            elif not _wait_for_login(context, url):
+                print("You did not log in within 10 minutes, so nothing was saved. Try again.")
                 return 1
             SessionVault(get_user_data_dir()).save(key, dict(context.storage_state()))
     except (BrowserError, VaultError, OSError, ValueError) as error:
@@ -81,6 +95,23 @@ def log_in(site: str) -> int:
         return 1
     print(f"Login saved for {key}, encrypted for this Windows user.")
     return 0
+
+
+def _wait_for_login(context: BrowserContext, url: str) -> bool:
+    """Wait until the site has shown a logged-in page for a few seconds."""
+    deadline = time.monotonic() + LOGIN_WAIT_SECONDS
+    since: float | None = None
+    while time.monotonic() < deadline:
+        page = current_page(context)
+        page.wait_for_timeout(500)
+        try:
+            inside = session_key(page.url) == session_key(url) and not needs_login(page, url)
+        except (Error, ValueError):  # between two pages
+            inside = False
+        since = (since or time.monotonic()) if inside else None
+        if since and time.monotonic() - since >= LOGIN_SETTLE_SECONDS:
+            return True
+    return False
 
 
 def fill_application(url: str, resume_file: str | None, company: str) -> int:
@@ -135,6 +166,40 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
     return 0
 
 
+def practise(resume_file: str | None) -> int:
+    """Fill the practice form. Nothing leaves the computer and no answers are remembered."""
+    data_dir = get_user_data_dir()
+    if not (data_dir / DATABASE_NAME).exists():
+        print("No database yet. Run: job-copilot --init")
+        return 1
+    pdfs = (data_dir / "tailored_resumes").glob("*.pdf")
+    newest = max(pdfs, key=lambda path: path.stat().st_mtime, default=None)
+    try:
+        contact = load_resume(data_dir).contact
+        profile = load_settings(data_dir / "profile.json", Profile)
+        with (
+            closing(open_database(data_dir / DATABASE_NAME)) as saved,
+            closing(sqlite3.connect(":memory:")) as copy,
+            open_browser() as context,
+        ):
+            saved.backup(copy)
+            copy.row_factory = sqlite3.Row
+            form = PRACTICE_FORM.read_text(encoding="utf-8")
+            context.route(PRACTICE_URL, lambda route: route.fulfill(body=form, content_type=HTML))
+            book = AnswerBook(copy, contact, profile)
+            resume = Path(resume_file).resolve() if resume_file else newest
+            assist(context, PRACTICE_URL, book, show_report, resume=resume)
+            wait_for_enter(current_page(context), "Now submit it yourself, to see how it ends.")
+    except (BrowserError, OSError, ValueError) as error:
+        print(error)
+        return 1
+    except Error as error:
+        print(browser_problem(error))
+        return 1
+    print("Practice finished. Nothing was sent.")
+    return 0
+
+
 def confirm_points() -> int:
     """Ask the user whether the resume points drafted for them are true."""
     data_dir = get_user_data_dir()
@@ -160,6 +225,8 @@ def confirm_points() -> int:
 
 def login_page(site: str) -> str:
     """Where to log in, from a portal name, an address such as acme.keka.com, or a link."""
+    if site in PORTAL_LOGINS:
+        return PORTAL_LOGINS[site]
     if site in PORTAL_DOMAINS:
         return f"https://www.{PORTAL_DOMAINS[site][0]}"
     return site if "://" in site else f"https://{site}"

@@ -57,10 +57,18 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   Otherwise use the text under "About the job". The portal's expiry date is ignored for deduplication.
 - **LinkedIn:** the user presses Easy Apply. Only the pop-up is filled, never the page behind it.
   Apply on a company's site opens a new tab, which is filled like any other form.
-- **Naukri:** Apply can send the application at once, with the resume in the user's Naukri profile, so
-  JobCopilot warns first and leaves Naukri's own questions to the user.
+- **Naukri:** Apply can send the application at once, with the resume in the user's Naukri profile. If
+  the user agrees, JobCopilot first replaces that resume with the tailored one. It leaves Naukri's own
+  questions to the user.
+- **Resume name:** always `First_Last_Resume.pdf`. The local name shows the company, so it is not sent.
+- **Age:** a portal listing older than `posted_within_days` (2 for the user) is always skipped, with no
+  "Apply anyway". Dates on a company's own site are ignored, since they are often the first posting.
+- **Pace:** at most `max_applications_per_day` (default 5) are started per portal and day.
+- **By email:** if the job has no form but asks for an email, JobCopilot writes one from the resume, with
+  the tailored resume attached, and saves it in Gmail's drafts over IMAP (`GMAIL_APP_PASSWORD`). Without
+  that password it is saved as a file. There is no code that can send email.
 - The job is `AWAITING_REVIEW` from the moment the user may submit, and `APPLIED` only when they say so.
-- A skipped job can be continued with "Apply anyway".
+- Any other skipped job can be continued with "Apply anyway".
 - Without confirmed resume points, it only reads and checks the job.
 
 ### Sessions

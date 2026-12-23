@@ -36,7 +36,10 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         "--apply", metavar="URL", help="check a job, tailor the resume and help you apply"
     )
     mode.add_argument("--fill", metavar="URL", help="fill in an application; you submit it")
-    parser.add_argument("--resume-file", metavar="PDF", help="resume to attach, for --fill")
+    mode.add_argument("--practice", action="store_true", help="try the form filler safely")
+    parser.add_argument(
+        "--resume-file", metavar="PDF", help="resume to attach, for --fill and --practice"
+    )
     parser.add_argument("--title", default="", help="job title, for --verify and --tailor")
     parser.add_argument("--company", default="", help="company, for --verify, --tailor and --fill")
     parser.add_argument("--location", default="", help="location, for --verify and --tailor")
@@ -58,6 +61,8 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         return apply_commands.apply_to_job(args.apply)
     if args.fill:
         return browser_commands.fill_application(args.fill, args.resume_file, args.company)
+    if args.practice:
+        return browser_commands.practise(args.resume_file)
     if source := args.verify or args.tailor:
         listing = Listing(company=args.company, title=args.title, location=args.location)
         return commands.check_job(source, listing, make_resume=bool(args.tailor))
