@@ -1,10 +1,11 @@
 """What each command-line option does. Every function returns the exit code."""
 
-import io
 import re
 import sys
+import webbrowser
 from contextlib import closing
 from datetime import datetime
+from getpass import getpass
 from pathlib import Path
 
 import httpx2
@@ -13,6 +14,13 @@ from job_copilot.ai.groq_client import AiError, GroqClient, load_ai_settings
 from job_copilot.ai.job_reader import JobReader
 from job_copilot.ai.resume_tailor import MAX_PROJECTS, shows_city, tailor
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
+from job_copilot.core.application_email import (
+    EmailError,
+    GmailAccount,
+    check_gmail,
+    clean_app_password,
+    save_app_password,
+)
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing
@@ -23,7 +31,10 @@ from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import Resume, load_resume
 from job_copilot.core.settings import Config, Profile, load_settings, save_settings
+from job_copilot.core.vault import VaultError
 from job_copilot.core.verifier import assess
+
+GMAIL_SETUP_PAGE = "https://myaccount.google.com/apppasswords"
 
 
 def print_health() -> int:
@@ -104,6 +115,31 @@ def write_resume_pdf(resume: Resume, *labels: str, show_city: bool = True) -> Pa
     return folder / name
 
 
+def connect_gmail() -> int:
+    """Ask for a Gmail app password, test it and save it in encrypted form."""
+    data_dir = get_user_data_dir()
+    try:
+        address = load_resume(data_dir).contact.email
+        print(
+            f"In the page that opens, log in as {address} and create an app password named "
+            "JobCopilot.\nGoogle shows 16 letters. If the page is not available, turn on 2-Step "
+            f"Verification first.\n{GMAIL_SETUP_PAGE}"
+        )
+        webbrowser.open(GMAIL_SETUP_PAGE)
+        typed = getpass("Paste the 16 letters here (they stay hidden), then press Enter: ")
+        password = clean_app_password(typed)
+        if not re.fullmatch(r"[A-Za-z]{16}", password):
+            print("That is not an app password. It has exactly 16 letters. Nothing was saved.")
+            return 1
+        check_gmail(GmailAccount(address, password))
+        save_app_password(data_dir, password)
+    except (EmailError, EOFError, OSError, ValueError, VaultError) as error:
+        print(error)
+        return 1
+    print("Gmail works. Application emails will appear in your drafts. You always send them.")
+    return 0
+
+
 def make_general_resume() -> int:
     try:
         resume = load_resume(get_user_data_dir())
@@ -121,9 +157,6 @@ def check_job(source: str, listing: Listing, *, make_resume: bool = False) -> in
     if not (data_dir / DATABASE_NAME).exists():
         print("No database yet. Run: job-copilot --init")
         return 1
-    # Older Windows consoles cannot show every character a JD may contain.
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(errors="replace")
 
     config = load_settings(data_dir / "config.json", Config)
     profile = load_settings(data_dir / "profile.json", Profile)

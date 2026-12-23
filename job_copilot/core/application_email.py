@@ -15,8 +15,11 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from job_copilot.core.vault import VaultError, read_encrypted, write_encrypted
+
 GMAIL_SERVER = "imap.gmail.com"
 TIMEOUT_SECONDS = 30
+GMAIL_FILE = "gmail.secret"
 
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}", re.I)
 _INVITES = re.compile(
@@ -76,8 +79,38 @@ def save_email_file(folder: Path, email: EmailMessage) -> Path:
 def load_gmail_account(data_dir: Path, address: str) -> GmailAccount | None:
     """The account for saving drafts, or None if the user has not set an app password."""
     values = dotenv_values(data_dir / ".env") | os.environ
-    password = (values.get("GMAIL_APP_PASSWORD") or "").replace(" ", "")
+    password = clean_app_password(values.get("GMAIL_APP_PASSWORD") or "")
+    saved = data_dir / GMAIL_FILE
+    if not password and saved.exists():
+        try:
+            password = read_encrypted(saved, GMAIL_FILE).decode()
+        except (OSError, VaultError) as error:
+            raise EmailError(
+                "The saved Gmail password cannot be read. Run: job-copilot --gmail"
+            ) from error
     return GmailAccount(address, password) if password else None
+
+
+def clean_app_password(typed: str) -> str:
+    """Google shows it in groups of four, and it may be pasted together with its name."""
+    return re.sub(r"\s", "", typed).removeprefix("GMAIL_APP_PASSWORD=").strip("\"'")
+
+
+def save_app_password(data_dir: Path, password: str) -> None:
+    write_encrypted(data_dir / GMAIL_FILE, GMAIL_FILE, password.encode())
+
+
+def check_gmail(account: GmailAccount) -> None:
+    """Log in and out again. Raises EmailError if Gmail refuses."""
+    try:
+        with imaplib.IMAP4_SSL(GMAIL_SERVER, timeout=TIMEOUT_SECONDS) as server:
+            server.login(account.address, account.app_password)
+    except (imaplib.IMAP4.error, OSError) as error:
+        # The server's own text could contain account details.
+        raise EmailError(
+            f"Gmail refused the login for {account.address}. Check the app password and that it "
+            "was made for this account."
+        ) from error
 
 
 def save_gmail_draft(account: GmailAccount, email: EmailMessage) -> None:
@@ -94,7 +127,7 @@ def save_gmail_draft(account: GmailAccount, email: EmailMessage) -> None:
     except (imaplib.IMAP4.error, OSError) as error:
         # The server's own text could contain account details.
         raise EmailError(
-            "Gmail did not accept the draft. Check GMAIL_APP_PASSWORD and your connection."
+            "Gmail did not accept the draft. Check your connection, or run: job-copilot --gmail"
         ) from error
     if status != "OK":
         raise EmailError("Gmail did not save the draft.")

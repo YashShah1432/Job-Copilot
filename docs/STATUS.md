@@ -4,10 +4,10 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 6 is complete: `--apply LINK` takes one LinkedIn or Naukri job from reading to the point
-where the user submits. The user is logged in to both. Still to do with the user: confirm the resume
-points, then make a first real application. Next: step 7 in [SPEC.md](SPEC.md), finding jobs on LinkedIn
-and Naukri, at most 2 days old.
+Build step 7 is complete: `--search` finds jobs on LinkedIn and Naukri, and `--next` goes through them.
+Still to do with the user: confirm the resume points, connect Gmail (`--gmail`), then make a first real
+application. Next: step 8 in [SPEC.md](SPEC.md), the dashboard, then step 9, the other 10 portals. The
+user wants all 12 portals supported, not only LinkedIn and Naukri.
 
 ## Architecture Decisions
 
@@ -37,6 +37,9 @@ and Naukri, at most 2 days old.
 | 2026-12-23 | Portal jobs over 2 days old are always skipped; dates on company sites are ignored | User decision |
 | 2026-12-23 | At most 5 applications started per portal and day | User agreed to go slowly; protects their accounts |
 | 2026-12-23 | Emails go to Gmail's drafts over IMAP, never SMTP | The user sends; drafts can carry the attachment |
+| 2026-12-23 | One search per job title, a few per run, no paging | Few visits; Naukri ignores its filters for combined titles |
+| 2026-12-23 | Search saves only jobs that pass the free checks; `--next` reads each description | Few visits, and AI is paid only for likely jobs |
+| 2026-12-23 | The Gmail app password is saved encrypted by `--gmail` | Safer than plain text in `.env` |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -58,7 +61,11 @@ and Naukri, at most 2 days old.
 - `--fill` does not check the job first; `--apply` does.
 - **Not tested on the real sites:** filling LinkedIn's Easy Apply, and replacing the resume in a Naukri
   profile. Reading jobs and saved logins do work there while logged in.
-- Not tested: saving a draft in a real Gmail account.
+- Not tested: `--gmail` and saving a draft with a real Gmail account.
+- LinkedIn's search is read in its new "AI-powered" layout only. If the user is moved back to the old
+  one, or a site changes its cards, the search reports "no results".
+- `priority_urls` in the config are not used yet; use `--apply` for them.
+- LinkedIn does not show the needed experience in its results, so such jobs are ruled out by `--next`.
 - The email check compares words, so it cannot notice a project described as work for an employer. The
   AI is told not to, and the user reads each email.
 - `--apply` cannot read Greenhouse pages, which publish no job data.
@@ -76,6 +83,8 @@ and Naukri, at most 2 days old.
 
 ## Latest Changes
 
+- 2026-12-23: Added `--search`, `--next` and `--gmail`. A real search read 133 listings on LinkedIn and
+  Naukri in about a minute and kept 70; one was then read and checked on Naukri. Nothing was applied to.
 - 2026-12-23: Added the 2-day rule, a daily limit per portal, applications by email, the Naukri profile
   resume, neutral resume names and automatic login detection. Redesigned the practice form and added
   `--practice`. LinkedIn and Naukri jobs were read on the real sites while logged in.

@@ -68,6 +68,12 @@ MIGRATIONS = (
     );
     CREATE INDEX idx_ai_usage_day ON ai_usage(day);
     """,
+    """
+    CREATE TABLE searches (
+      portal TEXT NOT NULL, title TEXT NOT NULL, searched_at TEXT NOT NULL,
+      PRIMARY KEY (portal, title)
+    );
+    """,
 )
 
 

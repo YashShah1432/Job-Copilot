@@ -4,8 +4,8 @@ A desktop assistant that finds jobs, checks each job description against your pr
 resume to it, and fills in the application. **You always review and submit it yourself.**
 
 Early development: it can check a job description against your filters and profile, make a one-page
-resume tailored to it within a daily AI budget, and fill in application forms in a visible browser. Job
-search and the dashboard do not exist yet.
+resume tailored to it within a daily AI budget, and fill in application forms in a visible browser. It
+finds jobs on LinkedIn and Naukri; other portals and the dashboard will follow.
 
 ## Check a job description
 
@@ -32,7 +32,7 @@ uv run job-copilot --practice
 
 This opens a made-up application form and fills it in. Nothing is sent and no answers are remembered.
 
-## Apply to a LinkedIn or Naukri job
+## Find and apply to jobs on LinkedIn and Naukri
 
 Log in once. A browser window opens and you log in yourself, with your email and password. The window
 closes by itself, and the login is saved in encrypted form. Do the same for `naukri`.
@@ -41,7 +41,21 @@ closes by itself, and the login is saved in encrypted form. Do the same for `nau
 uv run job-copilot --login linkedin
 ```
 
-Then copy the link of a job:
+Then look for new jobs, and go through what was found:
+
+```powershell
+uv run job-copilot --search
+```
+
+```powershell
+uv run job-copilot --next
+```
+
+`--search` looks for 5 of your `job_titles` per site, and continues with the others next time. It keeps
+the jobs that fit your titles, cities and age limit. `--next` opens them one by one, checks the full
+description, and asks before it makes a resume and helps you apply.
+
+You can also start from the link of one job:
 
 ```powershell
 uv run job-copilot --apply "https://www.linkedin.com/jobs/view/123456"
@@ -62,9 +76,12 @@ press Apply. You check everything and submit.
 If a job has no form but asks for an email, `--apply` writes one and attaches the tailored resume. You
 check it and press Send. To find it in your Gmail drafts, do this once:
 
-1. Create an [app password](https://myaccount.google.com/apppasswords). Google requires 2-Step
-   Verification for this.
-2. Add it to `~/.job-copilot/.env` as `GMAIL_APP_PASSWORD=...`. Never share it.
+```powershell
+uv run job-copilot --gmail
+```
+
+It opens Google's [app password](https://myaccount.google.com/apppasswords) page, which needs 2-Step
+Verification. Paste the password in the terminal. It is tested and saved in encrypted form. Never share it.
 
 Without it, the email is shown in the terminal and saved in `~/.job-copilot/emails`.
 

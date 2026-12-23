@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import BrowserContext, Page
 
-from job_copilot import apply_commands, browser_commands
+from job_copilot import apply_commands, browser_commands, search_commands
 from job_copilot.automation import naukri
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobStatus
@@ -90,6 +90,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: Callable[..., P
         return pdf
 
     monkeypatch.setattr(apply_commands, "open_browser", test_browser)
+    monkeypatch.setattr(search_commands, "open_browser", test_browser)
     monkeypatch.setattr(apply_commands, "ask_user", world.user)
     monkeypatch.setattr(browser_commands, "ask_user", world.user)
     monkeypatch.setattr(apply_commands, "load_ai_settings", lambda _: _Settings())
@@ -373,3 +374,5 @@ def test_without_confirmed_points_the_job_is_only_checked(
     assert "PROCEED" in output
     assert "--confirm-points" in output
     assert world.ai_calls == ["read"]
+    assert launch_app(["--next"]) == 1
+    assert "--confirm-points" in capsys.readouterr().out

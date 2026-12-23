@@ -122,6 +122,14 @@ def check_listing(listing: Listing, jd_text: str, config: Config, today: date) -
     return Verdict()
 
 
+def check_search_result(listing: Listing, config: Config, today: date) -> Verdict:
+    """What can be decided from a list of search results, before opening the job."""
+    verdict = check_listing(listing, "", config, today)
+    if not verdict.passed:
+        return verdict
+    return check_requirements(listing, Requirements(), config, Profile())
+
+
 def check_requirements(
     listing: Listing, needs: Requirements, config: Config, profile: Profile
 ) -> Verdict:
@@ -160,12 +168,13 @@ def _check_title(title: str, config: Config) -> None:
         if tag := next(tags, level[0] if level else None):
             raise _Mismatch(Reason.SENIORITY_TAG, f'"{title}" has the senior tag "{tag}".')
 
-    words = _title_words(title)
-    if config.job_titles and not any(_title_words(target) <= words for target in config.job_titles):
+    words = title_words(title)
+    if config.job_titles and not any(title_words(target) <= words for target in config.job_titles):
         raise _Mismatch(Reason.TITLE_MISMATCH, f'"{title}" matches none of your job titles.')
 
 
-def _title_words(title: str) -> set[str]:
+def title_words(title: str) -> set[str]:
+    """The words of a title, with one spelling for each: "SDE" is "software engineer"."""
     text = re.sub(r"\b(sde|swe)(?=\d)", r"\1 ", normalise(title))
     return set(" ".join(_TITLE_WORDS.get(word, word) for word in text.split()).split())
 

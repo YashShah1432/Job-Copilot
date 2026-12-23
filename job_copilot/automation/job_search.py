@@ -1,0 +1,103 @@
+"""Read search results. Each portal is one entry in SEARCH_PAGES. Nothing here clicks."""
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from urllib.parse import quote, urlencode
+
+from playwright.sync_api import Error, Page
+
+from job_copilot.automation.job_page import posted_date
+from job_copilot.core.filters import work_mode
+from job_copilot.core.jobs import JobPosting
+from job_copilot.core.settings import Config, Profile
+
+RESULTS_WAIT_MS = 10_000
+_NAUKRI_AGES = (1, 3, 7, 15, 30)
+# As in "Pune (On-site)" and "Hybrid - Pune, Mumbai".
+_MODE = re.compile(r"\s*\((?:remote|hybrid|on-?site)\)$|^(?:remote|hybrid)\s*-\s*", re.I)
+
+
+@dataclass(frozen=True)
+class SearchPage:
+    address: Callable[[str, Config, Profile], str]
+    card: str
+    # JavaScript that turns one card into {url, title, company, location, posted}.
+    read: str
+
+
+def _linkedin_address(title: str, config: Config, _: Profile) -> str:
+    query = {"keywords": title, "location": "India", "sortBy": "DD"}
+    if config.posted_within_days is not None:
+        query["f_TPR"] = f"r{max(config.posted_within_days, 1) * 86400}"
+    return f"https://www.linkedin.com/jobs/search/?{urlencode(query, quote_via=quote)}"
+
+
+def _naukri_address(title: str, config: Config, profile: Profile) -> str:
+    # Naukri ignores every filter unless the path matches the title.
+    path = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    query = {"k": title.lower()}
+    if profile.years_experience is not None:
+        query["experience"] = str(int(profile.years_experience))
+    limit = config.posted_within_days
+    if limit is not None and (age := next((a for a in _NAUKRI_AGES if a >= limit), None)):
+        query["jobAge"] = str(age)
+    return f"https://www.naukri.com/{path}-jobs?{urlencode(query, quote_via=quote)}"
+
+
+SEARCH_PAGES = {
+    "linkedin": SearchPage(
+        _linkedin_address,
+        # Its class names change often. The cards have no links, only the job's number.
+        "[role=button][componentkey^='job-card-component-ref-']",
+        """card => {
+          const lines = [...card.querySelectorAll('p')].map(p =>
+            (p.querySelector('[aria-hidden=true]') ?? p).textContent);
+          return {
+            url: 'https://www.linkedin.com/jobs/view/'
+              + card.getAttribute('componentkey').split('-').pop() + '/',
+            title: lines[0], company: lines[1], location: lines[2],
+            posted: lines.slice(3).find(line => / ago$|just now/i.test(line.trim())),
+          };
+        }""",
+    ),
+    "naukri": SearchPage(
+        _naukri_address,
+        ".srp-jobtuple-wrapper",
+        """card => {
+          const text = name => card.querySelector(name)?.textContent;
+          return {
+            url: card.querySelector('a.title')?.href,
+            title: text('a.title'), company: text('.comp-name'), location: text('.locWdth'),
+            posted: text('.job-post-day'),
+          };
+        }""",
+    ),
+}
+
+
+def read_results(page: Page, portal: str, today: date) -> list[JobPosting]:
+    """The jobs on a page of search results. Empty if there are none, or the page has changed."""
+    search = SEARCH_PAGES[portal]
+    cards = page.locator(search.card)
+    try:
+        cards.first.wait_for(timeout=RESULTS_WAIT_MS)
+    except Error:
+        return []
+    found = cards.evaluate_all(f"cards => cards.map({search.read})")
+    return [_posting(portal, card, today) for card in found if card.get("url") and card["title"]]
+
+
+def _posting(portal: str, card: dict[str, str | None], today: date) -> JobPosting:
+    shown = " ".join((card.get("location") or "").split())
+    place = _MODE.sub("", shown)
+    return JobPosting(
+        portal=portal,
+        url=str(card["url"]),
+        title=" ".join(str(card["title"]).split()),
+        company=card.get("company") or "",
+        location=place,
+        work_mode=work_mode(shown),
+        posted_at=posted_date(card.get("posted") or "", today),
+    )

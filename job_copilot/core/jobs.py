@@ -193,6 +193,38 @@ class JobStore:
         )
         return {row["job_id"] for row in rows}
 
+    def waiting(self, current_filter_hash: str, since: date | None) -> list[sqlite3.Row]:
+        """Jobs to work on, newest first: one row with a link per job and portal."""
+        return self._conn.execute(
+            """SELECT j.id, j.title, j.company, j.location, j.posted_at, s.portal, s.url
+               FROM jobs j JOIN job_sources s ON s.job_id = j.id
+               WHERE (j.status IN (?, ?) OR (j.status = ? AND j.filter_hash IS NOT ?))
+                 AND COALESCE(j.posted_at, date(j.created_at)) >= ?
+               GROUP BY j.id, s.portal
+               ORDER BY COALESCE(j.posted_at, date(j.created_at)) DESC, j.id""",
+            (
+                JobStatus.DISCOVERED,
+                JobStatus.READY,
+                JobStatus.SKIPPED_FILTER,
+                current_filter_hash,
+                since.isoformat() if since else "",
+            ),
+        ).fetchall()
+
+    def titles_to_search(self, portal: str, titles: list[str], limit: int) -> list[str]:
+        """The titles whose last search on this portal is longest ago."""
+        rows = self._conn.execute(
+            "SELECT title, searched_at FROM searches WHERE portal = ?", (portal,)
+        )
+        last = {row["title"]: row["searched_at"] for row in rows}
+        return sorted(titles, key=lambda title: last.get(title, ""))[:limit]
+
+    def mark_searched(self, portal: str, title: str) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO searches (portal, title, searched_at) VALUES (?, ?, ?)",
+            (portal, title, utc_text()),
+        )
+
     def count_by_status(self) -> dict[str, int]:
         rows = self._conn.execute(
             "SELECT status, COUNT(*) AS total FROM jobs GROUP BY status ORDER BY status"

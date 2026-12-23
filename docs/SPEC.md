@@ -49,6 +49,17 @@ Greenhouse, Lever and Ashby first; then Workday, Keka, SmartRecruiters, iCIMS, T
 pages. Most need no user account. Prefer public job-board APIs over scraping for discovery. If a page
 cannot be automated, hand it to the user and carry on with the run.
 
+### Job search (`--search`, `--next`)
+- One search page per job title, newest first, limited to `posted_within_days`. Each portal is one entry
+  in `automation/job_search.py`: its search address and how to read a result card. Nothing is clicked.
+- Titles that mean the same are searched once. Each run searches `max_searches_per_run` (default 5)
+  titles per portal, starting with those searched longest ago, with a 5-second pause between pages.
+- Title, seniority, company, age and location are checked on the card. Jobs that fail are only counted,
+  not saved. The rest are saved as `DISCOVERED`.
+- `--next` opens waiting jobs, newest first and at most 10 per portal, checks the full description, and
+  asks before making a resume. Then it continues like `--apply`. Jobs that fail are skipped without asking.
+- Jobs older than the limit drop off the list. The search stops at a robot check or rate limit.
+
 ### One link from start to finish (`--apply`)
 Open the link with the saved login, read the job, check for an earlier application, verify, tailor,
 let the user press Apply, fill the form, and ask whether it was submitted.
@@ -65,8 +76,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   "Apply anyway". Dates on a company's own site are ignored, since they are often the first posting.
 - **Pace:** at most `max_applications_per_day` (default 5) are started per portal and day.
 - **By email:** if the job has no form but asks for an email, JobCopilot writes one from the resume, with
-  the tailored resume attached, and saves it in Gmail's drafts over IMAP (`GMAIL_APP_PASSWORD`). Without
-  that password it is saved as a file. There is no code that can send email.
+  the tailored resume attached, and saves it in Gmail's drafts over IMAP. This needs an app password,
+  saved encrypted by `--gmail` (or `GMAIL_APP_PASSWORD`). Without one it is saved as a file. There is no code that can send email.
 - The job is `AWAITING_REVIEW` from the moment the user may submit, and `APPLIED` only when they say so.
 - Any other skipped job can be continued with "Apply anyway".
 - Without confirmed resume points, it only reads and checks the job.
@@ -258,6 +269,11 @@ CREATE TABLE job_events (             -- status history
   status TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
 );
 
+CREATE TABLE searches (               -- when each job title was last searched
+  portal TEXT NOT NULL, title TEXT NOT NULL, searched_at TEXT NOT NULL,
+  PRIMARY KEY (portal, title)
+);
+
 CREATE TABLE ai_usage (               -- one row per AI request
   id INTEGER PRIMARY KEY,
   day TEXT NOT NULL,                  -- local date
@@ -307,7 +323,7 @@ returned. Errors use `{"detail": "..."}`.
 4. Resume tailoring and LaTeX (done)
 5. Session vault, form filler, click guard (done)
 6. One link from start to finish: LinkedIn and Naukri (done)
-7. Job search on LinkedIn and Naukri
+7. Job search on LinkedIn and Naukri (done)
 8. Dashboard
 9. Other portals one at a time, then Greenhouse links, Workday and Keka
 10. Windows packaging (Chromium downloaded on first run)

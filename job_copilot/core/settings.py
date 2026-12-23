@@ -56,6 +56,8 @@ class Config(_Settings):
     repost_window_days: int = Field(default=45, ge=0)
     # Started applications per portal. Portals restrict accounts that apply to many jobs quickly.
     max_applications_per_day: int = Field(default=5, ge=0)
+    # Job titles searched per portal each time, for the same reason.
+    max_searches_per_run: int = Field(default=5, ge=0)
     daily_ai_budget_usd: Decimal = Field(default=Decimal(1), ge=0)
     priority_urls: list[str] = []
 
@@ -121,6 +123,7 @@ def filter_hash(config: Config, profile: Profile) -> str:
             "repost_window_days",
             "daily_ai_budget_usd",
             "max_applications_per_day",
+            "max_searches_per_run",
         },
     )
     data = json.dumps([filters, profile.model_dump(mode="json")], sort_keys=True)

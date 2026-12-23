@@ -1,0 +1,215 @@
+"""Search on made-up result pages, then going through the jobs that were found."""
+
+from collections.abc import Callable
+from contextlib import closing
+from datetime import date, timedelta
+
+import pytest
+from playwright.sync_api import Page
+
+from job_copilot import apply_commands, search_commands
+from job_copilot.automation import job_search
+from job_copilot.automation.job_search import SEARCH_PAGES, read_results
+from job_copilot.core.database import DATABASE_NAME, open_database
+from job_copilot.core.jobs import JobStatus
+from job_copilot.core.settings import Config, Profile, save_settings
+from job_copilot.main import launch_app
+from tests.test_apply_commands import World, world  # noqa: F401
+from tests.test_job_page import job_data
+
+TODAY = date.today()
+CONFIG = Config(
+    job_titles=["AI Engineer"],
+    preferred_locations=["Pune"],
+    enabled_portals=["linkedin", "naukri"],
+    posted_within_days=2,
+    fresher_mode=True,
+)
+PROFILE = Profile(years_experience=1, skills=["Python"])
+
+
+def linkedin_card(number: int, title: str, place: str, posted: str) -> str:
+    key = f"componentkey='job-card-component-ref-{number}'"
+    return (
+        f"<div role=button {key}><div {key}><p><span>{title} (Verified job)</span>"
+        f"<span aria-hidden=true>{title}</span></p><p>Acme</p><p>{place}</p>"
+        f"<p>3 ago people work here</p><p><span>Posted {posted}</span>"
+        f"<span aria-hidden=true>{posted}</span></p><p>Easy Apply</p></div></div>"
+    )
+
+
+def naukri_card(number: int, title: str, place: str, posted: str) -> str:
+    link = f"https://www.naukri.com/job-listings-{number}"
+    return (
+        f"<div class=srp-jobtuple-wrapper><a class='title ' href='{link}'>{title}</a>"
+        f"<a class=' comp-name '>Beta</a><span class=locWdth>{place}</span>"
+        f"<span class='job-post-day '>{posted}</span></div>"
+    )
+
+
+def address(portal: str, title: str = "AI Engineer") -> str:
+    return SEARCH_PAGES[portal].address(title, CONFIG, PROFILE)
+
+
+@pytest.fixture
+def search(world: World, monkeypatch: pytest.MonkeyPatch) -> World:  # noqa: F811
+    save_settings(world.data_dir / "config.json", CONFIG)
+    save_settings(world.data_dir / "profile.json", PROFILE)
+    monkeypatch.setattr(search_commands, "PAUSE_MS", 0)
+    monkeypatch.setattr(apply_commands, "PAUSE_MS", 0)
+    monkeypatch.setattr(job_search, "RESULTS_WAIT_MS", 300)
+    return world
+
+
+def jobs(world: World) -> dict[str, str]:  # noqa: F811
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        return {row["title"]: row["status"] for row in conn.execute("SELECT * FROM jobs")}
+
+
+def test_the_addresses_ask_for_new_jobs_only() -> None:
+    assert "keywords=AI%20Engineer" in address("linkedin")
+    assert "f_TPR=r172800" in address("linkedin")
+    assert address("naukri") == (
+        "https://www.naukri.com/ai-engineer-jobs?k=ai%20engineer&experience=1&jobAge=3"
+    )
+
+
+def test_cards_are_read(site: Callable[..., Page]) -> None:
+    page = site(
+        {address("linkedin"): linkedin_card(7, "AI Engineer", "Pune (Hybrid)", "1 day ago")}
+    )
+    [job] = read_results(page, "linkedin", TODAY)
+    assert job.url == "https://www.linkedin.com/jobs/view/7/"
+    assert (job.title, job.company, job.location) == ("AI Engineer", "Acme", "Pune")
+    assert job.work_mode == "Hybrid"
+    assert job.posted_at == TODAY - timedelta(days=1)
+
+    cards = naukri_card(8, "ML Engineer", "Hybrid - Pune, Mumbai", "Few hours ago")
+    [job] = read_results(site({address("naukri"): cards}), "naukri", TODAY)
+    assert job.url == "https://www.naukri.com/job-listings-8"
+    assert (job.title, job.company, job.location) == ("ML Engineer", "Beta", "Pune, Mumbai")
+    assert (job.work_mode, job.posted_at) == ("Hybrid", TODAY)
+
+
+def test_only_suitable_new_jobs_are_kept(
+    search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    cards = [
+        linkedin_card(1, "AI Engineer", "Pune (On-site)", "5 hours ago"),
+        linkedin_card(2, "Senior AI Engineer", "Pune", "5 hours ago"),
+        linkedin_card(3, "AI Engineer, Vision", "Kochi (On-site)", "5 hours ago"),
+        linkedin_card(4, "AI Engineer, Speech", "Kochi (Remote)", "5 hours ago"),
+        linkedin_card(5, "AI Engineer, Search", "Pune", "3 days ago"),
+        linkedin_card(6, "Plumber", "Pune", "1 hour ago"),
+    ]
+    more = naukri_card(9, "Python AI Developer", "Pune", "Today")
+    site({address("linkedin"): "".join(cards), address("naukri"): more})
+    assert launch_app(["--search"]) == 0
+    assert set(jobs(search)) == {"AI Engineer", "AI Engineer, Speech", "Python AI Developer"}
+    output = capsys.readouterr().out
+    assert "1 TOO_OLD" in output
+    assert "3 job(s) waiting" in output
+    assert search.ai_calls == []
+
+    assert launch_app(["--search", "linkedin"]) == 0
+    assert "0 new" in capsys.readouterr().out
+    assert len(jobs(search)) == 3
+
+
+def test_each_run_continues_with_other_titles(
+    search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = CONFIG.model_copy(
+        update={"job_titles": ["AI Engineer", "AI Developer", "Data Analyst"]}
+    )
+    save_settings(
+        search.data_dir / "config.json", config.model_copy(update={"max_searches_per_run": 1})
+    )
+    site({address("naukri", title): "" for title in ("AI Engineer", "Data Analyst")})
+    for title in ("AI Engineer", "Data Analyst", "AI Engineer"):  # "AI Developer" means the same
+        assert launch_app(["--search", "naukri"]) == 0
+        assert f"  {title}: no results" in capsys.readouterr().out
+
+
+def test_search_stops_at_a_robot_check(
+    search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    site({address("naukri"): "<title>Access denied</title>"})
+    assert launch_app(["--search", "naukri"]) == 1
+    assert "much later" in capsys.readouterr().out
+
+
+def test_search_needs_a_login_and_a_known_portal(
+    search: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    search.logged_in = False
+    assert launch_app(["--search", "naukri"]) == 1
+    assert "--login naukri" in capsys.readouterr().out
+    assert launch_app(["--search", "unstop"]) == 1
+    assert "linkedin, naukri" in capsys.readouterr().out
+
+
+def found_on_naukri(site: Callable[..., Page], *titles: str) -> None:
+    cards = [naukri_card(n, title, "Pune", "Today") for n, title in enumerate(titles)]
+    pages = {address("naukri"): "".join(cards)}
+    for number, title in enumerate(titles):
+        data = job_data(title=title, datePosted=TODAY.isoformat())
+        pages[f"https://www.naukri.com/job-listings-{number}"] = data
+    site(pages)
+    assert launch_app(["--search", "naukri"]) == 0
+
+
+def test_the_list_is_worked_through_with_the_users_consent(
+    search: World, site: Callable[..., Page]
+) -> None:
+    found_on_naukri(site, "AI Engineer", "AI Engineer, Vision", "AI Engineer, Speech")
+    answers = iter(["no", "yes", "stop"])
+    search.user.replies = {
+        "Make a resume": lambda _: next(answers),
+        "Did you submit": "yes",
+        "next job": "yes",
+    }
+    assert launch_app(["--next"]) == 1
+    assert list(jobs(search).values()) == [
+        JobStatus.SKIPPED_BY_USER,
+        JobStatus.APPLIED,
+        JobStatus.READY,
+    ]
+    assert search.ai_calls.count("tailor") == 1
+
+
+def test_unsuitable_and_closed_jobs_are_passed_over(
+    search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    found_on_naukri(site, "AI Engineer", "AI Engineer, Vision", "AI Engineer, Speech")
+    site(
+        {
+            "https://www.naukri.com/job-listings-0": "This job has expired",
+        }
+    )
+    save_settings(
+        search.data_dir / "config.json", CONFIG.model_copy(update={"excluded_keywords": ["agents"]})
+    )
+    assert launch_app(["--next"]) == 0
+    assert list(jobs(search).values()) == [
+        JobStatus.FAILED,
+        JobStatus.SKIPPED_FILTER,
+        JobStatus.SKIPPED_FILTER,
+    ]
+    assert search.user.asked == []
+    assert launch_app(["--next"]) == 0
+    assert "--search" in capsys.readouterr().out
+
+
+def test_the_list_stops_at_the_daily_limit(
+    search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    save_settings(
+        search.data_dir / "config.json", CONFIG.model_copy(update={"max_applications_per_day": 1})
+    )
+    found_on_naukri(site, "AI Engineer", "AI Engineer, Vision")
+    search.user.replies = {"Make a resume": "yes", "Did you submit": "yes", "next job": "yes"}
+    assert launch_app(["--next"]) == 0
+    assert launch_app(["--next"]) == 0
+    assert "tomorrow" in capsys.readouterr().out
+    assert list(jobs(search).values()) == [JobStatus.APPLIED, JobStatus.DISCOVERED]

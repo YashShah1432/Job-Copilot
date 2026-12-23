@@ -1,11 +1,13 @@
 """Command-line entry point."""
 
 import argparse
+import io
+import sys
 from collections.abc import Sequence
 
 import uvicorn
 
-from job_copilot import apply_commands, browser_commands, commands
+from job_copilot import apply_commands, browser_commands, commands, search_commands
 from job_copilot.core.filters import Listing
 from job_copilot.ui.server import create_app
 
@@ -35,7 +37,18 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
     mode.add_argument(
         "--apply", metavar="URL", help="check a job, tailor the resume and help you apply"
     )
+    mode.add_argument(
+        "--search",
+        metavar="SITE",
+        nargs="?",
+        const=search_commands.ALL,
+        help="find new jobs, on every site or on one",
+    )
+    mode.add_argument("--next", action="store_true", help="go through the jobs that were found")
     mode.add_argument("--fill", metavar="URL", help="fill in an application; you submit it")
+    mode.add_argument(
+        "--gmail", action="store_true", help="save application emails in your Gmail drafts"
+    )
     mode.add_argument("--practice", action="store_true", help="try the form filler safely")
     parser.add_argument(
         "--resume-file", metavar="PDF", help="resume to attach, for --fill and --practice"
@@ -45,12 +58,18 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--location", default="", help="location, for --verify and --tailor")
     args = parser.parse_args(argv)
 
+    # Older Windows consoles cannot show every character a job may contain.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
+
     if args.check:
         return commands.print_health()
     if args.init:
         return commands.initialise()
     if args.status:
         return commands.print_status()
+    if args.gmail:
+        return commands.connect_gmail()
     if args.resume:
         return commands.make_general_resume()
     if args.confirm_points:
@@ -59,6 +78,10 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         return browser_commands.log_in(args.login)
     if args.apply:
         return apply_commands.apply_to_job(args.apply)
+    if args.search:
+        return search_commands.find_jobs(args.search)
+    if args.next:
+        return apply_commands.apply_to_next()
     if args.fill:
         return browser_commands.fill_application(args.fill, args.resume_file, args.company)
     if args.practice:

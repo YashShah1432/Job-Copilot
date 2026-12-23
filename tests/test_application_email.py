@@ -1,22 +1,29 @@
 import imaplib
+import webbrowser
 from collections.abc import Sequence
 from email.message import EmailMessage
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self, cast
 
 import pytest
 
+from job_copilot import commands
 from job_copilot.ai.email_writer import EmailDraft, write_email
 from job_copilot.ai.groq_client import AiError, GroqClient
 from job_copilot.core.application_email import (
+    GMAIL_FILE,
     EmailError,
     GmailAccount,
     build_email,
     find_application_email,
+    load_gmail_account,
     save_gmail_draft,
 )
 from job_copilot.core.requirements import AnyOfSkills, Requirements
+from job_copilot.main import launch_app
 from tests.resume_data import RESUME
+from tests.test_vault import windows_only
 
 
 @pytest.mark.parametrize(
@@ -132,3 +139,41 @@ def test_an_email_that_claims_too_much_is_replaced(answer: list[str] | None) -> 
     assert RESUME.summary in text
     assert "Finder: Built a search tool with Flask." in text
     assert not answer or answer[0] not in text
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("JOB_COPILOT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("GMAIL_APP_PASSWORD", raising=False)
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", FakeGmail)
+    monkeypatch.setattr(webbrowser, "open", lambda _: True)
+    (tmp_path / "base_resumes").mkdir()
+    (tmp_path / "base_resumes" / "main.json").write_text(RESUME.model_dump_json(), encoding="utf-8")
+    return tmp_path
+
+
+@windows_only
+@pytest.mark.parametrize("typed", ["abcd efgh ijkl mnop", "GMAIL_APP_PASSWORD=abcdefghijklmnop"])
+def test_the_gmail_password_is_tested_and_saved_encrypted(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, typed: str
+) -> None:
+    monkeypatch.setattr(commands, "getpass", lambda _: typed)
+    assert launch_app(["--gmail"]) == 0
+    assert b"abcdefghijklmnop" not in (data_dir / GMAIL_FILE).read_bytes()
+    account = load_gmail_account(data_dir, "asha@example.com")
+    assert account == GmailAccount("asha@example.com", "abcdefghijklmnop")
+
+
+@pytest.mark.parametrize(("typed", "refuse"), [("my real password", False), ("a" * 16, True)])
+def test_a_wrong_gmail_password_is_not_saved_or_shown(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    typed: str,
+    refuse: bool,
+) -> None:
+    monkeypatch.setattr(commands, "getpass", lambda _: typed)
+    monkeypatch.setattr(FakeGmail, "refuse", refuse)
+    assert launch_app(["--gmail"]) == 1
+    assert not (data_dir / GMAIL_FILE).exists()
+    assert typed not in capsys.readouterr().out

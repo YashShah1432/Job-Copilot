@@ -147,7 +147,7 @@ def _cities(places: object) -> list[str]:
 
 def posted_date(shown: str, today: date) -> date | None:
     """The date behind a text such as "Reposted 3 days ago"."""
-    if re.search(r"\bjust now\b|\btoday\b", shown, re.I):
+    if re.search(r"\bjust now\b|\btoday\b|\bfew (?:minutes|hours) ago\b", shown, re.I):
         return today
     age = re.search(r"(\d+)\+?\s*(minute|hour|day|week|month|year)s?\s+ago", shown, re.I)
     if age is None:

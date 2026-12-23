@@ -1,4 +1,4 @@
-"""Saved logins, encrypted so that only this Windows user can read them."""
+"""Saved logins and passwords, encrypted so that only this Windows user can read them."""
 
 import ctypes
 import json
@@ -56,7 +56,7 @@ class SessionVault:
         if not path.exists():
             return None
         try:
-            state: SessionState = json.loads(_crypt(path.read_bytes(), key, protect=False))
+            state: SessionState = json.loads(read_encrypted(path, key))
         except (OSError, ValueError) as error:
             raise VaultError(
                 f"The saved login for {key} cannot be read. Run: job-copilot --login {key}"
@@ -64,12 +64,7 @@ class SessionVault:
         return state
 
     def save(self, key: str, state: SessionState) -> None:
-        path = self._path(key)
-        data = _crypt(json.dumps(only_site_data(key, state)).encode(), key, protect=True)
-        self._folder.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f"{path.name}.tmp")
-        temporary.write_bytes(data)
-        os.replace(temporary, path)
+        write_encrypted(self._path(key), key, json.dumps(only_site_data(key, state)).encode())
 
     def _path(self, key: str) -> Path:
         if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", key) or ".." in key:
@@ -77,12 +72,25 @@ class SessionVault:
         return self._folder / f"{key}.session"
 
 
+def write_encrypted(path: Path, key: str, data: bytes) -> None:
+    encrypted = _crypt(data, key, protect=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.tmp")
+    temporary.write_bytes(encrypted)
+    os.replace(temporary, path)
+
+
+def read_encrypted(path: Path, key: str) -> bytes:
+    """Raises OSError if the file was made by another Windows user, or for another key."""
+    return _crypt(path.read_bytes(), key, protect=False)
+
+
 class _Blob(ctypes.Structure):
     _fields_ = (("size", ctypes.c_uint32), ("data", ctypes.c_void_p))
 
 
 def _crypt(data: bytes, key: str, *, protect: bool) -> bytes:
-    """Encrypt or decrypt with Windows DPAPI. The site name must match to decrypt."""
+    """Encrypt or decrypt with Windows DPAPI. The key must match to decrypt."""
     if sys.platform != "win32":
         raise VaultError("Saved logins are only supported on Windows so far.")
 
