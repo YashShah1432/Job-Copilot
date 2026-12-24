@@ -7,6 +7,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -360,7 +361,9 @@ def test_restart_runs_the_new_program_in_the_same_window(
         monkeypatch.setattr(server, "PORT", probe.getsockname()[1])
     monkeypatch.setattr(subprocess, "Popen", Program)
     monkeypatch.setattr(webbrowser, "open", press_restart)
-    assert server.serve() == 5
+    # In a thread of its own, because the browser tests keep an event loop in this one.
+    with ThreadPoolExecutor() as pool:
+        assert pool.submit(server.serve).result(timeout=60) == 5
 
 
 def test_answers_can_be_changed_and_forgotten(client: TestClient, data_dir: Path) -> None:

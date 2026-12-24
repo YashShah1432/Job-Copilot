@@ -185,8 +185,8 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
    skills. Name, phone, email and links are never sent.
 3. **Grounding check in code.** The original text is kept wherever a proposal has a number, tool,
    name or level of responsibility that its own source entry lacks, or claims the job's title.
-   A rewritten point must keep every number, its opening verb ("Contributed to" cannot become "Built") and about
-   the same length. The summary is at most three lines.
+   A rewritten point must keep every number as written (5 is not 5+), its opening verb ("Contributed
+   to" cannot become "Built") and about the same length. The summary is at most three lines.
    Employers, roles, dates, degrees and the list of skills can never change. The check works on words,
    so subtle changes of meaning can pass; the user reviews every resume.
 4. Points drafted for the user are marked `confirmed: false`. Until the user confirms them, the file

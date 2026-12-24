@@ -45,6 +45,12 @@ def test_invented_content_falls_back_to_the_original(text: str) -> None:
     assert apply_draft(RESUME, rewrite(text), NEEDS).experience[0].bullets[0] == FIRST
 
 
+@pytest.mark.parametrize("changed", ["Built 5+ dashboards", "Built 5% more dashboards"])
+def test_a_number_keeps_its_exact_form(changed: str) -> None:
+    result = apply_draft(RESUME, rewrite(f"{changed} in Power BI.", source=1), NEEDS)
+    assert result.experience[0].bullets[0] == "Built 5 dashboards in Power BI."
+
+
 def test_a_rewrite_cannot_overstate_what_the_user_did() -> None:
     original = "Contributed to risk checks that flag unfair clauses."
     resume = RESUME.model_copy(deep=True)
@@ -80,8 +86,11 @@ def test_special_hyphens_become_ordinary_ones() -> None:
 def test_summary_may_use_anything_in_the_resume_but_nothing_else() -> None:
     good = "Graduate with internship experience in SQL, Python and Power BI."
     assert apply_draft(RESUME, draft(summary=good), NEEDS).summary == good
+    at_least = "Graduate who cleaned 10,000 records with Python and SQL."
+    assert apply_draft(RESUME, draft(summary=at_least), NEEDS).summary == at_least
     too_long = "Graduate skilled in Python and SQL. " * 12
-    for bad in ("Graduate skilled in Tableau.", "Graduate with 7 years of Python.", too_long):
+    more = "Graduate who built 5+ dashboards in Power BI."
+    for bad in ("Graduate skilled in Tableau.", "Graduate with 7 years of Python.", more, too_long):
         assert apply_draft(RESUME, draft(summary=bad), NEEDS).summary == RESUME.summary
 
 

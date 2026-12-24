@@ -55,7 +55,9 @@ without skipping steps.
   be up to 47 hours old. LinkedIn shows hours, so there the limit is exact.
 - Indeed is in the list of portals, but its search is not built yet. It may block automated visits.
 - Some base resume points are drafts waiting for the user to confirm them (`confirmed: false`).
-- The grounding check compares words, not meaning. Users must read each resume before sending it.
+- The grounding check compares words, not meaning. Users must read each resume before sending it. One of ten
+  trial summaries claimed "product deployments and scalability" and passed.
+- In those ten real requests the AI rewrote only the summary. It copied every point and just reordered them.
 - Only `pdflatex` is supported, not `tectonic`.
 - Not confirmed: that Groq counts reasoning tokens within `max_completion_tokens`. If it does not, one
   request could pass the daily limit by a fraction of a cent.
@@ -71,7 +73,9 @@ without skipping steps.
 - `--fill` does not check the job first; `--apply` does.
 - **Not tested on the real sites:** filling LinkedIn's Easy Apply, and replacing the resume in a Naukri
   profile. Reading jobs and saved logins do work there while logged in.
-- Not tested: `--gmail` and saving a draft with a real Gmail account.
+- The user has connected Gmail. Not tested: saving a draft there.
+- The Restart button does not install new dependencies. After an update that adds one, end JobCopilot with
+  Ctrl+C and start it with `uv run job-copilot`.
 - LinkedIn's search is read in its new "AI-powered" layout only. If the user is moved back to the old
   one, or a site changes its cards, the search reports "no results".
 - A first resume must still be made as a file, and job entries can only be added there. The AI models are
@@ -105,7 +109,8 @@ without skipping steps.
 - 2026-12-24: The dashboard notices when JobCopilot was updated while it was open, and offers a Restart button.
   A second start had only reopened the old page. Starting is 3.5 seconds faster, and Ctrl+C no longer
   prints an error. Tried with a real update and restart on a separate copy.
-- 2026-12-24: A tailored point must now keep every number of the original.
+- 2026-12-24: The drafted resume points now have real numbers from the user. A tailored point must keep every
+  number as written, so 5 cannot become 5+ or 5%. Tried with ten real requests.
 - 2026-12-24: Added Instahyre, with posting dates worked out from job numbers. Hirist and Instahyre are now
   searched without a login. Tried with real searches on both sites.
 - 2026-12-24: Added Hirist, now at `hirist.com`: search, job pages, login and duplicates that only show once

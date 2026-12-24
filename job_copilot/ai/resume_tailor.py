@@ -208,14 +208,17 @@ def _facts(entry: Experience | Project) -> str:
 
 
 def _numbers(text: str) -> set[str]:
-    return set(re.findall(r"\d+(?:[.,]\d+)*", text))
+    """Numbers with their sign, because 5+ and 5% say something else than 5."""
+    return set(re.findall(r"\d+(?:[.,]\d+)*[+%]?", text))
 
 
 def is_supported(text: str, facts: str, terms: set[str]) -> bool:
     """Whether every number, name, tool and level in the text also appears in the facts."""
     plain, known = normalise(text), normalise(facts)
     known_words = set(known.split())
-    if not _numbers(text) <= _numbers(facts):
+    numbers = _numbers(facts)
+    # "20+" may become "20", but never the other way round.
+    if not _numbers(text) <= numbers | {number.rstrip("+") for number in numbers}:
         return False
     if any(contains_phrase(plain, t) and not contains_phrase(known, t) for t in terms):
         return False
