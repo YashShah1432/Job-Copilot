@@ -1,0 +1,516 @@
+// Every text is added as text, never as HTML: job descriptions come from strangers.
+const view = document.getElementById("view");
+const PORTALS = {
+  linkedin: "LinkedIn", naukri: "Naukri", indeed: "Indeed", hirist: "Hirist", instahyre: "Instahyre",
+  cutshort: "Cutshort", weekday: "Weekday", wellfound: "Wellfound", glassdoor: "Glassdoor", foundit: "FoundIt",
+  internshala: "Internshala", unstop: "Unstop", ycombinator: "Y Combinator",
+};
+const STATUSES = {
+  DISCOVERED: "Found", READY: "Checked, suits you", IN_PROGRESS: "In progress", AWAITING_REVIEW: "To confirm",
+  FAILED: "Could not be read", SKIPPED_FILTER: "Does not suit you", SKIPPED_BY_USER: "You skipped it",
+  APPLIED: "Applied",
+};
+const REASONS = {
+  BLACKLISTED_COMPANY: "Company you excluded", SENIORITY_TAG: "Senior role", TITLE_MISMATCH: "Different role",
+  TOO_OLD: "Posted too long ago", EXCLUDED_KEYWORD: "Has a word you excluded", EXPERIENCE_MISMATCH: "Experience",
+  EDUCATION_MISMATCH: "Education", WORK_MODE_MISMATCH: "Work mode", LOCATION_MISMATCH: "Location",
+  AUTHORISATION_MISMATCH: "Work permit", NOTICE_MISMATCH: "Notice period", SKILLS_MISMATCH: "Missing skills",
+};
+const TASKS = {
+  search: "Looking for new jobs", next: "Going through your jobs", apply: "Working on your link",
+  login: "Waiting for you to log in", practice: "Practice form",
+};
+const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form" };
+
+function h(tag, props = {}, ...children) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (value === undefined || value === false || value === null) continue;
+    if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
+    else if (name === "value" || name === "checked" || name === "disabled") element[name] = value;
+    else element.setAttribute(name, value === true ? "" : value);
+  }
+  return fill(element, ...children);
+}
+
+/** Replaces what is inside. Lists may be nested, and null or false adds nothing. */
+function fill(element, ...children) {
+  element.replaceChildren(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
+  return element;
+}
+
+let toastTimer;
+function toast(text, bad = false) {
+  const box = document.getElementById("toast");
+  box.textContent = text;
+  box.className = bad ? "on bad" : "on";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.className = bad ? "bad" : ""; }, bad ? 7000 : 3500);
+}
+
+async function api(method, path, body) {
+  let response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method, body: body && JSON.stringify(body),
+      headers: body && { "Content-Type": "application/json" },
+    });
+  } catch {
+    throw new Error("JobCopilot is not running. Start it again.");
+  }
+  if (response.ok) return response.json();
+  const problem = await response.json().catch(() => ({}));
+  throw new Error(typeof problem.detail === "string" ? problem.detail : "That did not work.");
+}
+
+/** Runs an action for a button: no double presses, and problems are shown. */
+function press(action) {
+  return async (event) => {
+    const button = event.currentTarget;
+    event.preventDefault?.();
+    if (button instanceof HTMLButtonElement) button.disabled = true;
+    try { await action(event); } catch (error) { toast(error.message, true); }
+    if (button instanceof HTMLButtonElement) button.disabled = false;
+  };
+}
+
+const button = (label, action, kind) => h("button", { type: "button", class: kind, onclick: press(action) }, label);
+const head = (title, text, ...actions) => h("div", { class: "head" },
+  h("div", {}, h("h1", {}, title), text && h("p", {}, text)), h("div", { class: "row" }, actions));
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const portal = (key) => PORTALS[key] ?? key;
+
+function ago(moment) {
+  if (!moment) return "date not shown";
+  const hours = (Date.now() - new Date(moment)) / 3600000;
+  if (hours < 1) return "just now";
+  return hours < 24 ? `${plural(Math.floor(hours), "hour")} ago` : `${plural(Math.floor(hours / 24), "day")} ago`;
+}
+
+function webLink(url) {
+  try { return ["http:", "https:"].includes(new URL(url).protocol) ? url : null; } catch { return null; }
+}
+
+// The run: one piece of work at a time, asked about every second while it is active.
+
+const run = { state: "IDLE", lines: [], next: 0, question: null, task: "", listeners: new Set() };
+
+let asked = Promise.resolve();
+/** One request at a time, so that no line is added twice. */
+function refreshRun() {
+  asked = asked.catch(() => {}).then(readRun);
+  return asked;
+}
+
+async function readRun() {
+  const was = run.state;
+  const now = await api("GET", `/run?after=${run.next}`);
+  if (now.first >= run.next) run.lines = []; // a new run
+  run.lines.push(...now.lines);
+  Object.assign(run, { state: now.state, next: now.next, question: now.question, task: now.task, stopping: now.stopping });
+  const turn = document.getElementById("turn");
+  turn.hidden = run.state !== "WAITING";
+  document.title = run.state === "WAITING" ? "Your turn - JobCopilot" : "JobCopilot";
+  run.listeners.forEach((listener) => listener(was !== "IDLE" && run.state === "IDLE"));
+}
+
+async function follow() {
+  try { await refreshRun(); } catch { /* shown when the user does something */ }
+  setTimeout(follow, run.state === "IDLE" ? 3000 : 1000);
+}
+
+async function start(task, target = "") {
+  await api("POST", "/run", { task, target });
+  run.state = "RUNNING"; // so that even a very short run is seen to end
+  await refreshRun();
+  location.hash = "#today";
+}
+
+// Pages. Each returns a function that ends it, if it has something to end.
+
+async function todayPage() {
+  let info = await api("GET", "/overview");
+  const now = h("section", { class: "card now", "aria-live": "polite" });
+  const log = h("pre", { class: "log", tabindex: "0", "aria-label": "What JobCopilot did" });
+  const side = h("div", { class: "stack" });
+  const setup = h("section", { class: "card stack" });
+  const main = h("div", { class: "stack" }, setup, now);
+  fill(view, h("div", { class: "today" }, main, side));
+  let shown = "";
+
+  function drawIdle() {
+    const link = h("input", { type: "url", placeholder: "https://", "aria-label": "Link of a job", required: true });
+    const ready = info.waiting > 0;
+    const name = info.name.split(" ")[0];
+    const find = () => start("search");
+    const go = () => start("next");
+    now.className = "card now";
+    fill(now, 
+      h("h1", {}, ready ? `${plural(info.waiting, "new job")} ${info.waiting === 1 ? "is" : "are"} waiting for you`
+        : `Ready when you are${name ? `, ${name}` : ""}`),
+      h("p", { class: "soft" }, ready
+        ? "JobCopilot opens them one by one, reads each description and asks you before it makes a resume."
+        : "Look for new jobs that fit your roles, cities and age limit."),
+      h("div", { class: "row choices" }, ready
+        ? [button("Start applying", go, "go"), button("Find new jobs", find)]
+        : [button("Find new jobs", find, "go")]),
+      h("form", { class: "stack", onsubmit: press(() => start("apply", link.value)) },
+        h("div", {}, h("div", { class: "label" }, "Or start from the link of one job"),
+          h("div", { class: "paste" }, link, h("button", {}, "Open")))),
+      run.lines.length ? h("div", {}, h("div", { class: "label" }, "Last run"), log) : null);
+  }
+
+  function drawBusy() {
+    const { question } = run;
+    const answer = (text) => async () => {
+      await api("POST", "/run/answer", { question: question.id, answer: text });
+      await refreshRun();
+    };
+    now.className = question ? "card now waiting" : "card now";
+    const stop = button(run.stopping ? "Stopping" : "Stop", async () => { await api("POST", "/run/stop"); await refreshRun(); });
+    if (run.stopping) stop.disabled = true;
+    fill(now, 
+      h("div", { class: "row spread" },
+        h("div", { class: "row" }, !question && h("span", { class: "pulse" }), h("h2", {}, question ? "Your turn" : TASKS[run.task])),
+        stop),
+      ...(question ? [
+        h("p", { class: "question" }, question.text),
+        h("div", { class: "row choices" }, question.choices.length
+          ? question.choices.map((choice, n) => button(CHOICES[choice] ?? choice, answer(choice), n ? "" : "go"))
+          : button("Done, continue", answer(""), "go")),
+      ] : [h("p", { class: "soft" }, "Leave the browser window open. You will be asked here when you are needed.")]),
+      log);
+  }
+
+  function draw() {
+    const key = `${run.state} ${run.question?.id} ${run.stopping} ${run.task} ${info.waiting}`;
+    setup.hidden = run.state !== "IDLE" || setup.children.length < 2;
+    // An unfinished link must not be lost, so the panel is only drawn again when something changed.
+    if (key !== shown) { shown = key; run.state === "IDLE" ? drawIdle() : drawBusy(); }
+    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.textContent = run.lines.join("\n").trim() || "Starting";
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  function drawSide() {
+    const sites = info.portals.filter((p) => p.enabled && p.has_search);
+    const share = Math.min(100, info.ai_limit ? (100 * info.ai_spent) / info.ai_limit : 100);
+    const counts = info.counts;
+    fill(side, 
+      h("section", { class: "card stack" }, h("h2", {}, "Today"),
+        h("div", { class: "seats" }, sites.map((site) => h("div", {},
+          h("div", { class: "row spread num" }, h("span", {}, portal(site.key)),
+            h("span", { class: "soft" }, `${site.started_today} of ${info.daily_limit} started`)),
+          h("div", { class: "slots" }, Array.from({ length: Math.min(info.daily_limit, 20) },
+            (_, n) => h("i", { class: n < site.started_today ? "used" : "" })))))),
+        h("p", { class: "small soft" }, "A few a day keeps your accounts safe."),
+        h("div", {}, h("div", { class: "row spread num" }, h("span", {}, "AI cost"),
+          h("span", { class: "soft" }, `$${info.ai_spent.toFixed(3)} of $${info.ai_limit.toFixed(2)}`)),
+          h("div", { class: "meter" }, share > 0 && bar(share)))),
+      h("section", { class: "card stack" }, h("h2", {}, "All time"),
+        h("dl", { class: "facts num" },
+          h("dt", {}, "Applied"), h("dd", {}, counts.APPLIED ?? 0),
+          h("dt", {}, "To confirm"), h("dd", {}, counts.AWAITING_REVIEW ? h("a", { href: "#jobs/review" }, counts.AWAITING_REVIEW) : 0),
+          h("dt", {}, "Not suitable"), h("dd", {}, (counts.SKIPPED_FILTER ?? 0) + (counts.SKIPPED_BY_USER ?? 0)))),
+      h("section", { class: "card stack" }, h("h2", {}, "New here?"),
+        h("p", { class: "soft" }, "See how forms are filled, on a made-up application. Nothing is sent."),
+        h("div", {}, button("Open the practice form", () => start("practice")))));
+  }
+
+  function drawSetup() {
+    const todo = (title, text, label, hash) => h("div", { class: "todo" }, h("h3", {}, title),
+      h("a", { class: "button", href: hash }, label), h("p", { class: "soft small" }, text));
+    const steps = [
+      !info.has_resume && todo("Add your resume", "Without it, no application can be made.", "Show how", "#resume"),
+      !info.has_titles && todo("Choose the roles you want", "The search needs at least one job title.", "Choose", "#settings"),
+      !info.ai_ready && todo("Add your Groq key", "It is read from the .env file in your data folder.", "Show how", "#accounts"),
+      info.unconfirmed.length > 0 && todo("Check your resume points",
+        `Some points for ${info.unconfirmed.join(" and ")} were drafted for you. Applying starts once you confirm them.`, "Check them", "#resume"),
+      info.portals.some((p) => p.enabled && p.has_search && !p.logged_in)
+        && todo("Log in to your job sites", "Once per site. You log in yourself, in a browser window.", "Log in", "#accounts"),
+    ].filter(Boolean);
+    fill(setup, h("h2", {}, "Before you can apply"), ...steps);
+  }
+
+  const update = async (ended) => {
+    if (ended) { info = await api("GET", "/overview"); drawSide(); drawSetup(); shown = ""; }
+    draw();
+  };
+  drawSetup(); drawSide(); draw();
+  run.listeners.add(update);
+  return () => run.listeners.delete(update);
+}
+
+function bar(percent) {
+  const element = h("i");
+  element.style.width = `${percent}%`;
+  return element;
+}
+
+const VIEWS = { waiting: "Waiting", review: "To confirm", applied: "Applied", skipped: "Skipped", failed: "Not readable", all: "All" };
+
+async function jobsPage(chosen) {
+  let kind = VIEWS[chosen] ? chosen : "waiting";
+  let page = 1;
+  let current = null;
+  const search = h("input", { type: "search", placeholder: "Company, role or city", "aria-label": "Search jobs" });
+  const tabs = h("div", { class: "tabs" });
+  const list = h("div", { class: "card list" });
+  const detail = h("section", { class: "card detail", "aria-live": "polite" });
+  fill(view, 
+    head("Jobs", null, h("a", { class: "button", href: "/api/jobs/export", download: "jobs.csv" }, "Download as CSV")),
+    h("div", { class: "row spread" }, tabs, h("div", {}, search)),
+    h("div", { class: "jobs" }, list, detail));
+
+  async function load() {
+    fill(tabs, ...Object.entries(VIEWS).map(([key, label]) => h("button", {
+      type: "button", "aria-pressed": String(key === kind),
+      onclick: press(() => { kind = key; page = 1; current = null; return load(); }),
+    }, label)));
+    const query = new URLSearchParams({ view: kind, q: search.value, page });
+    const found = await api("GET", `/jobs?${query}`);
+    fill(list, ...found.jobs.map(item), ...(found.total ? [pager(found)] : [empty()]));
+    if (!found.jobs.some((job) => job.id === current)) current = null;
+    if (current === null && found.jobs.length) await show(found.jobs[0].id);
+    else if (current === null) fill(detail, h("p", { class: "soft" }, "Choose a job to see its details."));
+  }
+
+  const item = (job) => h("button", {
+    type: "button", class: "job", "data-id": job.id, "aria-current": String(job.id === current), onclick: press(() => show(job.id)),
+  },
+  h("b", {}, job.title || "Job without a title"),
+  h("span", {}, [job.company, job.location].filter(Boolean).join(", ") || "Company not shown"),
+  h("span", { class: "small soft" }, [
+    job.portals.map(portal).join(", "),
+    kind === "waiting" ? ago(job.posted_at) : (REASONS[job.reason_code] ?? STATUSES[job.status]),
+  ].join(" · ")));
+
+  const pager = (found) => h("div", { class: "row spread small soft pager" },
+    h("span", { class: "num" }, plural(found.total, "job")),
+    found.pages > 1 && h("div", { class: "row" },
+      page > 1 && button("Newer", () => { page -= 1; return load(); }),
+      h("span", { class: "num" }, `${page} of ${found.pages}`),
+      page < found.pages && button("Older", () => { page += 1; return load(); })));
+
+  const empty = () => h("div", { class: "empty" }, h("h2", {}, search.value ? "No job matches your search" : "Nothing here yet"),
+    kind === "waiting" && !search.value && h("p", {}, "Jobs that fit your settings appear here after a search."),
+    kind === "waiting" && !search.value && button("Find new jobs", () => start("search"), "go"));
+
+  async function show(id) {
+    const job = await api("GET", `/jobs/${id}`);
+    current = id;
+    list.querySelectorAll(".job").forEach((row) => row.setAttribute("aria-current", String(Number(row.dataset.id) === id)));
+    const decide = (decision, question) => async () => {
+      if (question && !confirm(question)) return;
+      await api("POST", `/jobs/${id}/decision`, { decision });
+      current = null;
+      await load();
+    };
+    const link = webLink(job.url);
+    const applied = job.status === "APPLIED";
+    const needs = job.requirements;
+    const facts = needs && Object.entries({
+      Skills: needs.required_skills.map((group) => group.any_of.join(" or ")).join(", "),
+      Experience: needs.experience.quote, Education: needs.education.quote, Notice: needs.notice.quote,
+    }).map(([name, text]) => [h("dt", {}, name), h("dd", {}, text || "Not mentioned")]);
+    fill(detail, 
+      h("div", {}, h("h2", {}, job.title || "Job without a title"),
+        h("p", {}, [job.company, job.location, job.work_mode].filter(Boolean).join(", "))),
+      h("div", { class: "row" },
+        h("span", { class: `badge ${applied ? "" : job.status === "AWAITING_REVIEW" ? "wait" : "no"}` }, STATUSES[job.status]),
+        h("span", { class: "small soft" }, `Posted ${ago(job.posted_at)}`)),
+      job.reason_code && h("p", { class: "why" }, h("b", {}, `${REASONS[job.reason_code] ?? job.reason_code}. `), job.reason_detail ?? ""),
+      !job.reason_code && job.status === "FAILED" && job.reason_detail && h("p", { class: "why" }, job.reason_detail),
+      h("div", { class: "row" },
+        !applied && link && button(job.status === "AWAITING_REVIEW" ? "Continue applying" : "Apply", () => start("apply", link), "go"),
+        job.status === "AWAITING_REVIEW" && button("I submitted it", decide("applied")),
+        link && h("a", { class: "button", href: link, target: "_blank", rel: "noopener noreferrer" }, "Open the posting"),
+        job.resumes[0] && h("a", { class: "button", href: `/api/resumes/${job.resumes[0].id}.pdf`, target: "_blank" }, "See the resume"),
+        ["DISCOVERED", "READY", "AWAITING_REVIEW"].includes(job.status) && button("Skip", decide("skip"), "quiet"),
+        !applied && job.status !== "AWAITING_REVIEW" && button("I already applied", decide("applied", "Mark this job as applied? This cannot be undone."), "quiet"),
+        ["SKIPPED_BY_USER", "FAILED"].includes(job.status) && button("Put back in the list", decide("retry"), "quiet")),
+      facts && h("dl", { class: "facts" }, facts),
+      job.notes.length > 0 && h("div", {}, h("h3", {}, "Worth knowing"), job.notes.map((note) => h("p", { class: "soft" }, note))),
+      job.jd_text ? h("details", {}, h("summary", {}, "Full description"), h("p", { class: "jd" }, job.jd_text))
+        : h("p", { class: "soft small" }, "The description is read when the job is opened."),
+      h("details", {}, h("summary", {}, "History"), h("dl", { class: "facts small" }, job.events.map((event) => [
+        h("dt", { class: "num" }, new Date(event.created_at).toLocaleString()), h("dd", {}, STATUSES[event.status] ?? event.status)]))));
+    detail.scrollTop = 0;
+  }
+
+  let typing;
+  search.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { page = 1; load().catch((e) => toast(e.message, true)); }, 250); });
+  await load();
+}
+
+async function resumePage() {
+  const resume = await api("GET", "/resume");
+  if (!resume) {
+    fill(view, head("Resume"), h("section", { class: "card empty" }, h("h2", {}, "No resume yet"),
+      h("p", {}, "Save it as base_resumes/main.json in your data folder. The README shows how.")));
+    return;
+  }
+  const { contact } = resume;
+  const experience = resume.experience.map((job, index) => {
+    const text = h("textarea", { "aria-label": `Points for ${job.company}`, rows: "4", value: job.bullets.join("\n\n") });
+    const save = (confirmed) => async () => {
+      const bullets = text.value.split(/\n\s*\n/).map((bullet) => bullet.trim()).filter(Boolean);
+      await api("PUT", `/resume/experience/${index}`, { company: job.company, bullets, confirmed });
+      toast(confirmed ? "Saved. Every point is confirmed." : "Saved.");
+      await resumePage();
+    };
+    return h("section", { class: `card stack entry ${job.confirmed ? "" : "open"}` },
+      h("div", { class: "row spread" }, h("div", {}, h("h2", {}, job.role), h("p", { class: "soft" }, `${job.company}, ${job.dates}`)),
+        h("span", { class: `badge ${job.confirmed ? "" : "wait"}` }, job.confirmed ? "Confirmed" : "Please check")),
+      !job.confirmed && h("p", {}, "These points were drafted for you. Correct anything that is not exactly true, then confirm."),
+      text, h("p", { class: "hint" }, "Leave an empty line between two points."),
+      h("div", { class: "row" }, job.confirmed ? button("Save changes", save(true))
+        : [button("Everything here is true", save(true), "go"), button("Save, confirm later", save(false))]));
+  });
+  fill(view, 
+    head("Resume", "Each application gets its own one-page version. It only rewords what is written here.",
+      h("a", { class: "button", href: "/api/resume.pdf", target: "_blank" }, "See it as a page")),
+    h("section", { class: "card stack" }, h("div", {}, h("h2", {}, contact.name),
+      h("p", { class: "soft" }, [contact.email, contact.phone, contact.city].join(", "))), h("p", {}, resume.summary)),
+    ...experience,
+    h("section", { class: "card stack" }, h("h2", {}, "Projects"), resume.projects.map((project) =>
+      h("details", {}, h("summary", {}, project.name), h("ul", {}, project.bullets.map((bullet) => h("li", {}, bullet)))))),
+    h("section", { class: "card stack" }, h("h2", {}, "Skills"), h("dl", { class: "facts" },
+      resume.skills.map((group) => [h("dt", {}, group.name), h("dd", {}, group.skills.join(", "))]))));
+}
+
+async function answersPage(answers) {
+  answers = Array.isArray(answers) ? answers : await api("GET", "/answers");
+  fill(view, 
+    head("Answers", "What you typed into forms before. JobCopilot fills it in when the same question comes up again."),
+    h("section", { class: "card stack" }, answers.length ? answers.map((saved) => {
+      const text = h("textarea", { rows: "1", "aria-label": saved.question, value: saved.answer });
+      return h("div", { class: "answer" },
+        h("div", {}, h("b", {}, saved.question), h("p", { class: "small soft" }, saved.company ? `Only for ${saved.company}` : "Used everywhere")),
+        text, h("div", { class: "row" },
+          button("Save", async () => { await api("PUT", `/answers/${saved.id}`, { answer: text.value }); toast("Saved."); }),
+          button("Forget", async () => answersPage(await api("DELETE", `/answers/${saved.id}`)), "quiet")));
+    }) : h("div", { class: "empty" }, h("h2", {}, "No answers yet"),
+      h("p", {}, "Questions about gender, visas, consent and similar topics are never stored. You always answer those yourself."))));
+}
+
+async function accountsPage() {
+  const info = await api("GET", "/overview");
+  const password = h("input", { type: "password", autocomplete: "off", "aria-label": "Gmail app password", required: true });
+  const site = (p) => h("section", { class: "card stack" },
+    h("div", { class: "row spread" }, h("h2", {}, portal(p.key)),
+      h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, !p.has_search ? "Coming later" : p.logged_in ? "Logged in" : "Not logged in")),
+    p.has_search && h("p", { class: "soft small" }, p.logged_in ? "Log in again only if the site logged you out."
+      : "A browser window opens. You type your password there, and JobCopilot never sees it."),
+    p.has_search && h("div", {}, button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in ? "" : "go")));
+  const ready = info.portals.filter((p) => p.has_search);
+  const later = info.portals.filter((p) => !p.has_search);
+  fill(view, 
+    head("Accounts", "Logins are encrypted and can only be read by your Windows user on this computer."),
+    h("div", { class: "accounts" }, ready.map(site),
+      h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Gmail drafts"),
+        h("span", { class: `badge ${info.gmail ? "" : "no"}` }, info.gmail ? "Connected" : "Optional")),
+      h("p", { class: "soft small" }, "For jobs that want an email. It is put in your drafts with the resume, and you send it."),
+      h("form", { class: "stack", onsubmit: press(async () => {
+        await api("POST", "/gmail", { password: password.value });
+        toast("Gmail works."); await accountsPage();
+      }) },
+      h("label", {}, h("b", {}, "App password for ", info.email), password),
+      h("p", { class: "hint" }, "16 letters from ", h("a", { href: "https://myaccount.google.com/apppasswords", target: "_blank", rel: "noopener noreferrer" }, "Google's app password page"), ". Not your normal password."),
+      h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect"))))),
+    !info.ai_ready && h("section", { class: "card stack" }, h("h2", {}, "Groq key is missing"),
+      h("p", {}, "Add a line GROQ_API_KEY=... to the .env file in your data folder, then reload this page.")),
+    h("section", { class: "card stack" }, h("h2", {}, "Coming later"),
+      h("p", { class: "soft" }, `${later.map((p) => portal(p.key)).join(", ")}. They are added one at a time.`)));
+}
+
+function tagEditor(values, label) {
+  const input = h("input", { placeholder: "Add one, then press Enter", "aria-label": `Add to ${label}` });
+  const box = h("div", { class: "tags" });
+  const add = () => { const text = input.value.trim(); input.value = ""; if (text && !values.includes(text)) { values.push(text); draw(); } };
+  function draw(focus) {
+    fill(box, ...values.map((value, index) => h("span", {}, value,
+      h("button", { type: "button", "aria-label": `Remove ${value}`, onclick: () => { values.splice(index, 1); draw(true); } }, "×"))), input);
+    if (focus) input.focus();
+  }
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); add(); input.focus(); } });
+  input.addEventListener("blur", add);
+  draw();
+  return box;
+}
+
+async function settingsPage() {
+  const [config, profile, info] = await Promise.all([api("GET", "/config"), api("GET", "/profile"), api("GET", "/overview")]);
+  const searched = info.portals.filter((p) => p.has_search).map((p) => portal(p.key)).join(" and ");
+  const tags = (data, key, label, hint) => h("div", { class: "wide" }, h("div", { class: "label" }, label), tagEditor(data[key], label), hint && h("p", { class: "hint" }, hint));
+  const number = (data, key, label, hint, options = {}) => h("label", {}, h("b", {}, label), h("input", {
+    type: "number", min: options.min ?? "0", step: options.step ?? "1", value: data[key] === null ? "" : Math.round(Number(data[key]) * (options.scale ?? 1) * 100) / 100,
+    required: options.required,
+    onchange: (event) => { data[key] = event.target.value === "" ? null : Number(event.target.value) / (options.scale ?? 1); },
+  }), hint && h("p", { class: "hint" }, hint));
+  const check = (label, checked, change) => h("label", { class: "check" }, h("input", { type: "checkbox", checked, onchange: (event) => change(event.target.checked) }), label);
+  const toggle = (list, value) => (on) => { const at = list.indexOf(value); if (on && at < 0) list.push(value); if (!on && at >= 0) list.splice(at, 1); };
+  const group = (title, ...fields) => h("section", { class: "card stack" }, h("h2", {}, title), h("div", { class: "fields" }, fields));
+  const required = { required: true };
+
+  fill(view, h("form", { class: "stack", onsubmit: press(async () => {
+    document.activeElement?.blur();
+    await api("PUT", "/config", config);
+    await api("PUT", "/profile", profile);
+    toast("Saved. Jobs skipped earlier are checked again if they might fit now.");
+  }) },
+  head("Settings", "These decide which jobs are kept and what is filled in for you."),
+  group("Jobs you want",
+    tags(config, "job_titles", "Roles"),
+    tags(config, "preferred_locations", "Cities", "Leave empty to accept every city."),
+    h("div", { class: "wide" }, h("div", { class: "label" }, "Work mode"), h("div", { class: "row checks" },
+      ["Remote", "Hybrid", "Onsite"].map((mode) => check(mode, config.work_modes.includes(mode), toggle(config.work_modes, mode))))),
+    number(config, "posted_within_hours", "Posted within (hours)", "Older jobs are always skipped.", { min: "1" }),
+    number(config, "max_experience", "Maximum experience (years)", "Jobs that ask for more are skipped.", { step: "0.5" }),
+    number(config, "min_skill_match", "Skills you must have (%)", "Share of the required skills.", { scale: 100, step: "5", required: true }),
+    h("div", { class: "wide" }, check("I am a fresher: skip senior, lead and manager roles", config.fresher_mode, (on) => { config.fresher_mode = on; }),
+      h("p", { class: "hint" }, "Jobs that do not mention experience are never skipped for that."))),
+  group("Jobs you do not want",
+    tags(config, "blacklisted_companies", "Companies"), tags(config, "excluded_keywords", "Words in the description")),
+  group("Links to do first", tags(config, "priority_urls", "Job links", "They are opened before the jobs from the search, in this order.")),
+  group("About you",
+    number(profile, "years_experience", "Total experience (years)", "Internships included.", { step: "0.5" }),
+    number(profile, "full_time_years", "Full-time experience (years)", "Without internships.", { step: "0.5" }),
+    number(profile, "notice_period_days", "Notice period (days)"),
+    h("label", {}, h("b", {}, "City you live in"), h("input", { value: profile.current_location, onchange: (event) => { profile.current_location = event.target.value.trim(); } })),
+    tags(profile, "skills", "Skills", "Only skills you really have. Jobs are compared with these.")),
+  group("Pace and cost",
+    number(config, "max_applications_per_day", "Applications per site and day", "More can get your account restricted.", required),
+    number(config, "max_searches_per_run", "Roles searched each time", "The others follow next time.", required),
+    h("label", {}, h("b", {}, "AI limit per day ($)"), h("input", { type: "number", min: "0", step: "0.1", required: true, value: Number(config.daily_ai_budget_usd),
+      onchange: (event) => { config.daily_ai_budget_usd = event.target.value; } }), h("p", { class: "hint" }, "Work stops when it is reached."))),
+  group("Sites", h("p", { class: "wide soft" }, `Searched so far: ${searched}. The others follow one at a time.`), h("div", { class: "wide row checks" }, Object.keys(PORTALS).map((key) => check(PORTALS[key], config.enabled_portals.includes(key), toggle(config.enabled_portals, key))))),
+  h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings"))));
+}
+
+const PAGES = { today: todayPage, jobs: jobsPage, resume: resumePage, answers: answersPage, accounts: accountsPage, settings: settingsPage };
+let leave;
+let visit = 0;
+
+async function open() {
+  const [name, detail] = location.hash.slice(1).split("/");
+  const page = PAGES[name] ? name : "today";
+  const mine = ++visit;
+  leave?.();
+  leave = undefined;
+  document.querySelectorAll("nav a").forEach((link) => {
+    if (link.hash === `#${page}`) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+  });
+  scrollTo(0, 0);
+  try {
+    const end = await PAGES[page](detail);
+    if (mine === visit) leave = end; else end?.();
+  } catch (error) {
+    fill(view, h("section", { class: "card empty" }, h("h2", {}, "This page could not be loaded"), h("p", {}, error.message), button("Try again", open)));
+  }
+}
+
+addEventListener("hashchange", open);
+await refreshRun().catch(() => {});
+open();
+follow();

@@ -1,11 +1,11 @@
 """`--apply` and `--next`: from reading a job to the point where the user submits."""
 
 import contextlib
-import sqlite3
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from enum import Enum, auto
+from itertools import groupby
 from pathlib import Path
 
 import httpx2
@@ -25,9 +25,10 @@ from job_copilot.automation.browser import BrowserError, current_page, open_brow
 from job_copilot.automation.form_filler import upload_file
 from job_copilot.automation.job_page import JobPageError, is_logged_out, page_address, read_job
 from job_copilot.automation.naukri import replace_profile_resume
-from job_copilot.browser_commands import ask_user, browser_problem, show_report
+from job_copilot.browser_commands import browser_problem, show_report
 from job_copilot.commands import print_requirements, write_resume_pdf
 from job_copilot.compiler.latex import LatexError
+from job_copilot.console import YES_NO, ask_user, say
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import (
     EmailError,
@@ -51,14 +52,13 @@ from job_copilot.search_commands import PAUSE_MS, oldest_allowed
 
 _PRESS_APPLY = {
     "linkedin": "Press Easy Apply or Apply in the browser window. That opens a form and sends "
-    "nothing yet.\n  Then press Enter here. ",
+    "nothing yet.",
     "naukri": "Naukri can send your application as soon as you press Apply, with the resume saved "
     "in your\nNaukri profile.\n"
-    "When you are ready, press Apply in the browser window and answer Naukri's questions.\n"
-    "  Then press Enter here. ",
+    "When you are ready, press Apply in the browser window and answer Naukri's questions.",
 }
 GMAIL_DRAFTS = "https://mail.google.com/mail/#drafts"
-_OPEN_FORM = "Open the application form in the browser window.\n  Then press Enter here. "
+_OPEN_FORM = "Open the application form in the browser window."
 CONFIRM_FIRST = "To apply, first confirm your resume points: job-copilot --confirm-points"
 # Jobs opened per portal by one `--next`, so that visits stay few.
 MAX_OPENED = 10
@@ -85,12 +85,12 @@ def apply_to_next() -> int:
 
 def _run(work: Callable[[], Outcome]) -> int:
     if not (get_user_data_dir() / DATABASE_NAME).exists():
-        print("No database yet. Run: job-copilot --init")
+        say("No database yet. Run: job-copilot --init")
         return 1
     try:
         return 1 if work() is Outcome.STOPPED else 0
     except Error as error:
-        print(browser_problem(error))
+        say(browser_problem(error))
     except (
         AiError,
         BrowserError,
@@ -101,7 +101,7 @@ def _run(work: Callable[[], Outcome]) -> int:
         ValueError,
         VaultError,
     ) as error:
-        print(error)
+        say(error)
     return 1
 
 
@@ -121,70 +121,103 @@ def _browser_for(link: str) -> Iterator[BrowserContext]:
 
 
 def _work_through_list() -> Outcome:
+    """The user's priority links in their order, then the jobs from the search."""
     data_dir = get_user_data_dir()
     config = load_settings(data_dir / "config.json", Config)
     profile = load_settings(data_dir / "profile.json", Profile)
     if load_resume(data_dir).unconfirmed:
-        print(CONFIRM_FIRST)
+        say(CONFIRM_FIRST)
         return Outcome.STOPPED
     found = False
     with closing(open_database(data_dir / DATABASE_NAME)) as conn:
         store = JobStore(conn, config.repost_window_days)
+        current_hash = filter_hash(config, profile)
 
-        def waiting(portal: str) -> list[sqlite3.Row]:
-            if len(store.started_today(portal)) >= config.max_applications_per_day:
-                return []
-            rows = store.waiting(filter_hash(config, profile), oldest_allowed(config))
-            return [row for row in rows if row["portal"] == portal]
+        def is_open(portal: str) -> bool:
+            """Whether today's limit still allows applications there."""
+            started = len(store.started_today(portal))
+            return portal not in PORTAL_DOMAINS or started < config.max_applications_per_day
+
+        def is_waiting(link: str) -> bool:
+            job_id = store.find(link)
+            return job_id is None or store.should_process(job_id, current_hash)
+
+        priority = [link for link in config.priority_urls if _is_link(link) and is_waiting(link)]
+        for site, group in groupby(priority, identify_site):
+            links = list(group)
+            if is_open(site):
+                found = True
+                say("\nYour priority links come first.")
+                if not _go_through(links, store, is_open, is_priority=True):
+                    return Outcome.STOPPED
 
         for portal in config.enabled_portals:
-            jobs = waiting(portal)[:MAX_OPENED]
-            if not jobs:
-                continue
-            found = True
-            with _browser_for(jobs[0]["url"]) as context:
-                for number, job in enumerate(jobs):
-                    if number:
-                        current_page(context).wait_for_timeout(PAUSE_MS)
-                    try:
-                        outcome = _apply(context, job["url"], from_list=True)
-                    except JobPageError as error:
-                        print(f"\n{job['title']}, {job['company']}: {error}")
-                        store.set_status(job["id"], JobStatus.FAILED, detail=str(error))
-                        continue
-                    if outcome is Outcome.STOPPED:
-                        return outcome
-                    if outcome is Outcome.HANDLED:
-                        if not context.pages or not _yes(
-                            context, "\nContinue with the next job? Type yes or no: "
-                        ):
-                            return outcome
-                        if not waiting(portal):  # the daily limit may be reached
-                            break
-                        context.new_page()  # leave the finished application open
+            rows = store.waiting(current_hash, oldest_allowed(config))
+            links = [row["url"] for row in rows if row["portal"] == portal][:MAX_OPENED]
+            if links and is_open(portal):
+                found = True
+                if not _go_through(links, store, is_open):
+                    return Outcome.STOPPED
     if found:
-        print("\nThat is all for this round. Run --next again, or --search for new jobs.")
+        say("\nThat is all for this round. Run --next again, or --search for new jobs.")
     else:
-        print("No jobs to go through. Run: job-copilot --search")
-        print("If you reached today's limit for a site, it continues tomorrow.")
+        say("No jobs to go through. Run: job-copilot --search")
+        say("If you reached today's limit for a site, it continues tomorrow.")
     return Outcome.HANDLED
 
 
-def _apply(context: BrowserContext, link: str, *, from_list: bool = False) -> Outcome:
+def _is_link(text: str) -> bool:
+    try:
+        identify_site(text)
+    except ValueError as error:
+        say(f"Skipping a priority link. {error}")
+        return False
+    return True
+
+
+def _go_through(
+    links: list[str], store: JobStore, is_open: Callable[[str], bool], *, is_priority: bool = False
+) -> bool:
+    """Work on links of one site in one window. Returns whether to go on with other sites."""
+    with _browser_for(links[0]) as context:
+        for number, link in enumerate(links):
+            if number:
+                current_page(context).wait_for_timeout(PAUSE_MS)
+            try:
+                outcome = _apply(context, link, from_list=True, is_priority=is_priority)
+            except JobPageError as error:
+                say(f"\n{link}\n{error}")
+                if (job_id := store.find(link)) is not None:
+                    store.set_status(job_id, JobStatus.FAILED, detail=str(error))
+                continue
+            if outcome is Outcome.STOPPED:
+                return False
+            if outcome is Outcome.HANDLED:
+                if not context.pages or not _yes(context, "\nContinue with the next job?"):
+                    return False
+                if not is_open(identify_site(link)):
+                    break
+                context.new_page()  # leave the finished application open
+    return True
+
+
+def _apply(
+    context: BrowserContext, link: str, *, from_list: bool = False, is_priority: bool = False
+) -> Outcome:
     data_dir = get_user_data_dir()
     config = load_settings(data_dir / "config.json", Config)
     profile = load_settings(data_dir / "profile.json", Profile)
 
     problem = open_page(context, page_address(link))
     if problem is RunState.PAUSED_BLOCKED:
-        print("The site is limiting visits or checking for robots. Try again much later.")
+        say("The site is limiting visits or checking for robots. Try again much later.")
         return Outcome.STOPPED
     if problem is RunState.PAUSED_LOGIN or is_logged_out(current_page(context), link):
-        print(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
+        say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
         return Outcome.STOPPED
     job = read_job(current_page(context), link)
     posting = job.posting
-    print(f"\n{posting.title}, {posting.company or 'company not shown'}, {posting.location}")
+    say(f"\n{posting.title}, {posting.company or 'company not shown'}, {posting.location}")
 
     with (
         closing(open_database(data_dir / DATABASE_NAME)) as conn,
@@ -197,7 +230,7 @@ def _apply(context: BrowserContext, link: str, *, from_list: bool = False) -> Ou
 
         started, limit = store.started_today(posting.portal), config.max_applications_per_day
         if posting.portal in PORTAL_DOMAINS and job_id not in started and len(started) >= limit:
-            print(
+            say(
                 f"You already started {len(started)} application(s) on {posting.portal} today. "
                 "Continue tomorrow, so your account stays safe."
             )
@@ -209,23 +242,24 @@ def _apply(context: BrowserContext, link: str, *, from_list: bool = False) -> Ou
         verifier = JobVerifier(conn, config, profile, JobReader(client))
         try:
             verdict = verifier.verify(job_id, job.description)
-            print("PROCEED" if verdict.passed else f"SKIP: {verdict.reason}\n{verdict.detail}")
+            say("PROCEED" if verdict.passed else f"SKIP: {verdict.reason}\n{verdict.detail}")
             for note in verdict.notes:
-                print(f"  note: {note}")
-            if verdict.reason is Reason.TOO_OLD or (from_list and not verdict.passed):
+                say(f"  note: {note}")
+            asks_anyway = not from_list or is_priority
+            if verdict.reason is Reason.TOO_OLD or (not verdict.passed and not asks_anyway):
                 return Outcome.SKIPPED
-            if not verdict.passed and not _yes(context, "Apply anyway? Type yes or no: "):
+            if not verdict.passed and not _yes(context, "Apply anyway?"):
                 return Outcome.SKIPPED
 
             needs = verifier.requirements(job_id)
             print_requirements(needs)
             base = load_resume(data_dir)
             if base.unconfirmed:
-                print(CONFIRM_FIRST)
+                say(CONFIRM_FIRST)
                 return Outcome.STOPPED
             if from_list:
-                question = "\nMake a resume and apply to this job? Type yes, no or stop: "
-                answer = ask_user(current_page(context), question).casefold()
+                question = "\nMake a resume and apply to this job?"
+                answer = ask_user(current_page(context), question, ("yes", "no", "stop")).casefold()
                 if answer == "no":
                     store.set_status(job_id, JobStatus.SKIPPED_BY_USER)
                     return Outcome.SKIPPED
@@ -236,7 +270,7 @@ def _apply(context: BrowserContext, link: str, *, from_list: bool = False) -> Ou
             city = shows_city(resume.contact.city, needs, listing)
             pdf = write_resume_pdf(resume, posting.company, posting.title, show_city=city)
         finally:
-            print(f"AI cost: ${budget.spent_here():.5f}")
+            say(f"AI cost: ${budget.spent_here():.5f}")
         content = resume.model_dump_json()
         store.add_resume(job_id, BASE_RESUME.name, content, str(pdf), settings.tailor_model)
 
@@ -248,10 +282,14 @@ def _apply(context: BrowserContext, link: str, *, from_list: bool = False) -> Ou
             if posting.portal == "naukri":
                 _offer_profile_resume(context, pdf, resume.contact.name)
             question = _PRESS_APPLY.get(posting.portal, _OPEN_FORM)
+            choices: tuple[str, ...] = ()
             if address:
-                print(f"\nThis job takes applications by email, at {address}.")
-                question = f"Type email to prepare that email. Or:\n{question}"
-            by_email = ask_user(current_page(context), question).casefold() == "email"
+                choices = ("email", "form")
+                question = (
+                    f"\nThis job takes applications by email, at {address}.\n"
+                    f"Choose email to have it prepared, or use the form: {question}"
+                )
+            by_email = ask_user(current_page(context), question, choices).casefold() == "email"
             # Naukri asks its questions in a chat, which is left to the user.
             on_naukri = identify_site(current_page(context).url) == "naukri"
             if not by_email and not on_naukri and (found := email_instead_of_form(context)):
@@ -259,7 +297,7 @@ def _apply(context: BrowserContext, link: str, *, from_list: bool = False) -> Ou
                 by_email = _yes(
                     context,
                     f"This page has no form, but takes applications by email, at {address}.\n"
-                    "Prepare the email? Type yes or no: ",
+                    "Prepare the email?",
                 )
             if by_email and address:
                 body = write_email(
@@ -270,17 +308,17 @@ def _apply(context: BrowserContext, link: str, *, from_list: bool = False) -> Ou
                 book = AnswerBook(conn, resume.contact, profile)
                 fill_open_form(context, book, show_report, company=posting.company, resume=pdf)
         except (BrowserError, Error, ValueError) as error:
-            print(browser_problem(error) if isinstance(error, Error) else error)
+            say(browser_problem(error) if isinstance(error, Error) else error)
         question = (
-            "\nDid you send the email? Type yes or no: "
+            "\nDid you send the email?"
             if by_email
-            else "\nDid you submit this application? Submit it now if not, then type yes or no: "
+            else "\nDid you submit this application? Submit it now if not, then answer."
         )
         if _yes(context, question):
             store.set_status(job_id, JobStatus.APPLIED)
-            print("Marked as applied.")
+            say("Marked as applied.")
         else:
-            print(f"Not marked as applied. To continue later: job-copilot --apply {link}")
+            say(f"Not marked as applied. To continue later: job-copilot --apply {link}")
     return Outcome.HANDLED
 
 
@@ -288,7 +326,7 @@ def _offer_profile_resume(context: BrowserContext, pdf: Path, full_name: str) ->
     question = (
         "\nNaukri sends the resume in your profile. Replace it with the one made for this job?\n"
         "Recruiters will see it in your profile until you change it. Not needed if the button\n"
-        'says "Apply on company site". Type yes or no: '
+        'says "Apply on company site".'
     )
     if not _yes(context, question):
         return
@@ -296,7 +334,7 @@ def _offer_profile_resume(context: BrowserContext, pdf: Path, full_name: str) ->
         message = f"Check in the browser window that your profile now shows {name}, uploaded today."
     else:
         message = f"The upload was not found. Add it in the browser window yourself: {pdf}"
-    ask_user(current_page(context), f"{message}\n  Then press Enter here. ")
+    ask_user(current_page(context), message)
     current_page(context).close()
 
 
@@ -314,40 +352,38 @@ def _prepare_email(
         resume=attachment["buffer"],
         file_name=attachment["name"],
     )
-    print(f"\nTo: {email['To']}\nSubject: {email['Subject']}\n\n{body}")
+    say(f"\nTo: {email['To']}\nSubject: {email['Subject']}\n\n{body}")
     account = None
     try:
         if account := load_gmail_account(data_dir, contact.email):
             save_gmail_draft(account, email)
-            print("The email is in your Gmail drafts, with the resume attached. Check and send it.")
+            say("The email is in your Gmail drafts, with the resume attached. Check and send it.")
             webbrowser.open(GMAIL_DRAFTS)
             return
     except EmailError as error:
-        print(error)
+        say(error)
     path = save_email_file(data_dir / "emails", email)
-    print(f"The email is saved in {path}\nThe resume to attach is {pdf}")
+    say(f"The email is saved in {path}\nThe resume to attach is {pdf}")
     if not account:
-        print("To get it in your Gmail drafts, run: job-copilot --gmail")
+        say("To get it in your Gmail drafts, run: job-copilot --gmail")
 
 
 def _already_handled(context: BrowserContext, store: JobStore, job_id: int) -> bool:
     status = store.get(job_id)["status"]
     if status == JobStatus.AWAITING_REVIEW and _yes(
-        context, "You opened this application earlier. Did you submit it? Type yes or no: "
+        context, "You opened this application earlier. Did you submit it?"
     ):
         store.set_status(job_id, JobStatus.APPLIED)
         status = JobStatus.APPLIED
     if status == JobStatus.APPLIED:
-        print("You already applied to this job.")
+        say("You already applied to this job.")
     return bool(status == JobStatus.APPLIED)
 
 
 def _yes(context: BrowserContext, question: str) -> bool:
     page: Page | None = context.pages[-1] if context.pages else None
     try:
-        return ask_user(page, question).casefold() in ("yes", "y")
+        return ask_user(page, question, YES_NO).casefold() in ("yes", "y")
     except (BrowserError, Error):
         # The window was closed while waiting. The answer still matters.
-        with contextlib.suppress(EOFError):
-            return ask_user(None, f"\n{question.strip()} ").casefold() in ("yes", "y")
-        return False
+        return ask_user(None, question, YES_NO).casefold() in ("yes", "y")

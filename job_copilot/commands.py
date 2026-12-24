@@ -14,6 +14,7 @@ from job_copilot.ai.groq_client import AiError, GroqClient, load_ai_settings
 from job_copilot.ai.job_reader import JobReader
 from job_copilot.ai.resume_tailor import MAX_PROJECTS, shows_city, tailor
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
+from job_copilot.console import say
 from job_copilot.core.application_email import (
     EmailError,
     GmailAccount,
@@ -86,14 +87,14 @@ def print_status() -> int:
 
 
 def print_requirements(needs: Requirements) -> None:
-    print("Read from the job description:")
+    say("Read from the job description:")
     skills = ", ".join(" or ".join(group.any_of) for group in needs.required_skills)
-    print(f"  required skills: {skills or 'not stated'}")
+    say(f"  required skills: {skills or 'not stated'}")
     for name in ("experience", "education", "workplace", "authorisation", "notice"):
         found = getattr(needs, name).quote
         if name == "workplace" and not found:
             found = ", ".join(needs.workplace.locations)
-        print(f"  {name}: {found or 'not stated'}")
+        say(f"  {name}: {found or 'not stated'}")
 
 
 def write_resume_pdf(resume: Resume, *labels: str, show_city: bool = True) -> Path:
@@ -107,12 +108,21 @@ def write_resume_pdf(resume: Resume, *labels: str, show_city: bool = True) -> Pa
     folder.mkdir(exist_ok=True)
     (folder / name).write_bytes(result.pdf)
 
-    print(f"One-page resume: {folder / name}")
+    say(f"One-page resume: {folder / name}")
     for text in result.removed:
-        print(f"  left out to fit: {text}")
+        say(f"  left out to fit: {text}")
     for job in resume.unconfirmed:
-        print(f"  DRAFT: confirm the points for {job.company} before sending this resume")
+        say(f"  DRAFT: confirm the points for {job.company} before sending this resume")
     return folder / name
+
+
+def save_gmail_login(data_dir: Path, address: str, typed: str) -> None:
+    """Test an app password and save it in encrypted form. Raises EmailError if it is wrong."""
+    password = clean_app_password(typed)
+    if not re.fullmatch(r"[A-Za-z]{16}", password):
+        raise EmailError("An app password has exactly 16 letters. Nothing was saved.")
+    check_gmail(GmailAccount(address, password))
+    save_app_password(data_dir, password)
 
 
 def connect_gmail() -> int:
@@ -127,12 +137,7 @@ def connect_gmail() -> int:
         )
         webbrowser.open(GMAIL_SETUP_PAGE)
         typed = getpass("Paste the 16 letters here (they stay hidden), then press Enter: ")
-        password = clean_app_password(typed)
-        if not re.fullmatch(r"[A-Za-z]{16}", password):
-            print("That is not an app password. It has exactly 16 letters. Nothing was saved.")
-            return 1
-        check_gmail(GmailAccount(address, password))
-        save_app_password(data_dir, password)
+        save_gmail_login(data_dir, address, typed)
     except (EmailError, EOFError, OSError, ValueError, VaultError) as error:
         print(error)
         return 1

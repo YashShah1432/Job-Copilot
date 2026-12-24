@@ -44,6 +44,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "S", "T20"]
 "tests/*" = ["S101"]
 ".claude/hooks/*" = ["S603", "T20"]
 "job_copilot/*commands.py" = ["T20"]
+"job_copilot/console.py" = ["T20"]
 
 [tool.mypy]
 files = ["job_copilot", "tests"]

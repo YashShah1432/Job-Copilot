@@ -148,6 +148,13 @@ class JobStore:
             raise KeyError(job_id)
         return row
 
+    def find(self, url: str) -> int | None:
+        """The job with this link, if it was seen before."""
+        row = self._conn.execute(
+            "SELECT job_id FROM job_sources WHERE canonical_url = ?", (canonical_url(url),)
+        ).fetchone()
+        return int(row["job_id"]) if row else None
+
     def should_process(self, job_id: int, current_filter_hash: str) -> bool:
         """Whether automation may work on this job without the user asking again."""
         job = self.get(job_id)

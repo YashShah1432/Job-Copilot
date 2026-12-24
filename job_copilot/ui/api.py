@@ -1,0 +1,320 @@
+"""What the dashboard can read and do. Every route needs the login checked in `server.py`."""
+
+import contextlib
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, SecretStr
+
+from job_copilot.ai.groq_client import AiError, load_ai_settings
+from job_copilot.ai.resume_tailor import MAX_PROJECTS
+from job_copilot.apply_commands import apply_to_job, apply_to_next
+from job_copilot.automation.job_search import SEARCH_PAGES
+from job_copilot.browser_commands import log_in, practise
+from job_copilot.commands import initialise, save_gmail_login
+from job_copilot.compiler.latex import LatexError, build_one_page_pdf
+from job_copilot.core.application_email import EmailError, load_gmail_account
+from job_copilot.core.budget import AiBudget
+from job_copilot.core.database import DATABASE_NAME, open_database, transaction, utc_text
+from job_copilot.core.job_list import VIEWS, export_csv, job_details, list_jobs
+from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
+from job_copilot.core.jobs import JobStatus, JobStore
+from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
+from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
+from job_copilot.core.vault import SessionVault, VaultError
+from job_copilot.search_commands import ALL, find_jobs, oldest_allowed
+from job_copilot.ui.runs import AlreadyRunningError, Runner
+
+router = APIRouter(prefix="/api")
+
+
+class Start(BaseModel):
+    task: Literal["search", "next", "apply", "login", "practice"]
+    target: str = ""
+
+
+class Answer(BaseModel):
+    question: int
+    answer: str = ""
+
+
+class Decision(BaseModel):
+    decision: Literal["applied", "skip", "retry"]
+
+
+class Points(BaseModel):
+    company: str
+    bullets: list[str] = Field(min_length=1)
+    confirmed: bool
+
+
+class AnswerText(BaseModel):
+    answer: str = Field(min_length=1)
+
+
+class GmailPassword(BaseModel):
+    password: SecretStr
+
+
+_DECISIONS = {
+    "applied": JobStatus.APPLIED,
+    "skip": JobStatus.SKIPPED_BY_USER,
+    "retry": JobStatus.DISCOVERED,
+}
+
+
+@contextlib.contextmanager
+def _database() -> Iterator[sqlite3.Connection]:
+    path = get_user_data_dir() / DATABASE_NAME
+    if not path.exists():
+        initialise()
+    with closing(open_database(path)) as conn:
+        yield conn
+
+
+def _config() -> Config:
+    return load_settings(get_user_data_dir() / "config.json", Config)
+
+
+def _profile() -> Profile:
+    return load_settings(get_user_data_dir() / "profile.json", Profile)
+
+
+def _resume() -> Resume | None:
+    data_dir = get_user_data_dir()
+    return load_resume(data_dir) if (data_dir / BASE_RESUME).exists() else None
+
+
+def _runner(request: Request) -> Runner:
+    runner: Runner = request.app.state.runner
+    return runner
+
+
+@router.get("/overview")
+def overview() -> dict[str, Any]:
+    data_dir, config, resume = get_user_data_dir(), _config(), _resume()
+    vault = SessionVault(data_dir)
+    with _database() as conn:
+        store = JobStore(conn, config.repost_window_days)
+        return {
+            "name": resume.contact.name if resume else "",
+            "email": resume.contact.email if resume else "",
+            "has_resume": resume is not None,
+            "unconfirmed": [job.company for job in resume.unconfirmed] if resume else [],
+            "has_titles": bool(config.job_titles),
+            "ai_ready": _works(lambda: load_ai_settings(data_dir)),
+            "gmail": _works(lambda: load_gmail_account(data_dir, "")),
+            "counts": store.count_by_status(),
+            "waiting": len(_waiting(conn, config)),
+            "ai_spent": float(AiBudget(conn, config.daily_ai_budget_usd).spent_today()),
+            "ai_limit": float(config.daily_ai_budget_usd),
+            "daily_limit": config.max_applications_per_day,
+            "portals": [
+                {
+                    "key": portal,
+                    "enabled": portal in config.enabled_portals,
+                    "has_search": portal in SEARCH_PAGES,
+                    "logged_in": vault.has(portal),
+                    "started_today": len(store.started_today(portal)),
+                }
+                for portal in PORTAL_DOMAINS
+            ],
+        }
+
+
+def _waiting(conn: sqlite3.Connection, config: Config) -> list[int]:
+    """The jobs that a run would go through."""
+    rows = JobStore(conn).waiting(filter_hash(config, _profile()), oldest_allowed(config))
+    return list({row["id"] for row in rows})
+
+
+def _works(load: Callable[[], object]) -> bool:
+    try:
+        return load() is not None
+    except (AiError, EmailError, ValueError):
+        return False
+
+
+@router.get("/run")
+def run_state(request: Request, after: int = 0) -> dict[str, Any]:
+    return _runner(request).snapshot(after)
+
+
+@router.post("/run")
+def start_run(request: Request, start: Start) -> dict[str, Any]:
+    target = start.target.strip()
+    if start.task == "apply":
+        identify_site(target)  # raises ValueError if it is not a web address
+    if start.task == "login" and target not in PORTAL_DOMAINS:
+        raise HTTPException(422, "Unknown site.")
+    tasks: dict[str, Callable[[], int]] = {
+        "search": lambda: find_jobs(ALL),
+        "next": apply_to_next,
+        "apply": lambda: apply_to_job(target),
+        "login": lambda: log_in(target),
+        "practice": lambda: practise(None),
+    }
+    try:
+        _runner(request).start(start.task, tasks[start.task])
+    except AlreadyRunningError as error:
+        raise HTTPException(409, "Something is already running. Stop it first.") from error
+    return _runner(request).snapshot()
+
+
+@router.post("/run/answer")
+def answer_question(request: Request, answer: Answer) -> dict[str, Any]:
+    if not _runner(request).answer(answer.question, answer.answer):
+        raise HTTPException(409, "That question is no longer open.")
+    return _runner(request).snapshot()
+
+
+@router.post("/run/stop")
+def stop_run(request: Request) -> dict[str, Any]:
+    _runner(request).stop()
+    return _runner(request).snapshot()
+
+
+@router.get("/jobs")
+def jobs(
+    view: Literal["waiting", "review", "applied", "skipped", "failed", "all"] = "all",
+    q: str = "",
+    page: int = Query(default=1, ge=1),
+) -> dict[str, Any]:
+    with _database() as conn:
+        if view == "waiting":
+            return list_jobs(conn, VIEWS["all"], q, page, only=_waiting(conn, _config()))
+        return list_jobs(conn, VIEWS[view], q, page)
+
+
+@router.get("/jobs/export")
+def export_jobs() -> Response:
+    with _database() as conn:
+        text = export_csv(conn)
+    headers = {"Content-Disposition": 'attachment; filename="jobs.csv"'}
+    # The mark at the start makes Excel read it as UTF-8.
+    return Response("\ufeff" + text, media_type="text/csv; charset=utf-8", headers=headers)
+
+
+@router.get("/jobs/{job_id}")
+def job(job_id: int) -> dict[str, Any]:
+    with _database() as conn:
+        return job_details(conn, job_id)
+
+
+@router.post("/jobs/{job_id}/decision")
+def decide(job_id: int, decision: Decision) -> dict[str, Any]:
+    with _database() as conn:
+        JobStore(conn).set_status(job_id, _DECISIONS[decision.decision], detail="your decision")
+        return job_details(conn, job_id)
+
+
+@router.get("/resumes/{resume_id}.pdf")
+def tailored_resume(resume_id: int) -> FileResponse:
+    with _database() as conn:
+        row = conn.execute(
+            "SELECT pdf_path FROM tailored_resumes WHERE id = ?", (resume_id,)
+        ).fetchone()
+    folder = (get_user_data_dir() / "tailored_resumes").resolve()
+    path = Path(row["pdf_path"]).resolve() if row else None
+    if path is None or not path.is_relative_to(folder) or not path.is_file():
+        raise HTTPException(404, "That resume no longer exists.")
+    return FileResponse(path, media_type="application/pdf")
+
+
+@router.get("/config")
+def read_config() -> Config:
+    return _config()
+
+
+@router.put("/config")
+def write_config(config: Config) -> Config:
+    save_settings(get_user_data_dir() / "config.json", config)
+    return config
+
+
+@router.get("/profile")
+def read_profile() -> Profile:
+    return _profile()
+
+
+@router.put("/profile")
+def write_profile(profile: Profile) -> Profile:
+    save_settings(get_user_data_dir() / "profile.json", profile)
+    return profile
+
+
+@router.get("/resume")
+def read_resume() -> Resume | None:
+    return _resume()
+
+
+@router.get("/resume.pdf")
+def general_resume() -> Response:
+    """The base resume as one page, made on request and not saved."""
+    resume = load_resume(get_user_data_dir())
+    projects = resume.projects[:MAX_PROJECTS]
+    result = build_one_page_pdf(resume.model_copy(update={"projects": projects}))
+    return Response(result.pdf, media_type="application/pdf")
+
+
+@router.put("/resume/experience/{index}")
+def write_points(index: int, points: Points) -> Resume:
+    """Save the points of one job as the user wrote them, and whether they are all true."""
+    data_dir = get_user_data_dir()
+    resume = load_resume(data_dir)
+    bullets = [text for bullet in points.bullets if (text := " ".join(bullet.split()))]
+    if not 0 <= index < len(resume.experience) or not bullets:
+        raise HTTPException(422, "Keep at least one point.")
+    entry = resume.experience[index]
+    if entry.company != points.company:
+        raise HTTPException(409, "The resume has changed. Reload the page.")
+    entry.bullets, entry.confirmed = bullets, points.confirmed
+    save_resume(data_dir, resume)
+    return resume
+
+
+@router.get("/answers")
+def answers() -> list[dict[str, Any]]:
+    with _database() as conn:
+        rows = conn.execute(
+            "SELECT id, question, answer, company_norm AS company FROM qa_memory ORDER BY question"
+        )
+        return [dict(row) for row in rows]
+
+
+@router.put("/answers/{answer_id}")
+def write_answer(answer_id: int, answer: AnswerText) -> list[dict[str, Any]]:
+    with _database() as conn, transaction(conn):
+        changed = conn.execute(
+            "UPDATE qa_memory SET answer = ?, updated_at = ? WHERE id = ?",
+            (answer.answer.strip(), utc_text(), answer_id),
+        )
+        if not changed.rowcount:
+            raise HTTPException(404, "That answer no longer exists.")
+    return answers()
+
+
+@router.delete("/answers/{answer_id}")
+def delete_answer(answer_id: int) -> list[dict[str, Any]]:
+    with _database() as conn:
+        conn.execute("DELETE FROM qa_memory WHERE id = ?", (answer_id,))
+    return answers()
+
+
+@router.post("/gmail")
+def connect_gmail(gmail: GmailPassword) -> dict[str, bool]:
+    data_dir = get_user_data_dir()
+    save_gmail_login(
+        data_dir, load_resume(data_dir).contact.email, gmail.password.get_secret_value()
+    )
+    return {"gmail": True}
+
+
+# Their messages are written for the user and never contain secrets.
+SHOWN_ERRORS = (EmailError, LatexError, VaultError, ValueError)

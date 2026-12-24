@@ -11,6 +11,7 @@ from job_copilot.automation.browser import BrowserError, current_page, open_brow
 from job_copilot.automation.job_page import is_logged_out
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
 from job_copilot.browser_commands import browser_problem
+from job_copilot.console import say
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing, check_search_result, title_words
 from job_copilot.core.jobs import JobStore
@@ -26,10 +27,10 @@ MAX_SHOWN = 30
 def find_jobs(site: str) -> int:
     data_dir = get_user_data_dir()
     if not (data_dir / DATABASE_NAME).exists():
-        print("No database yet. Run: job-copilot --init")
+        say("No database yet. Run: job-copilot --init")
         return 1
     if site != ALL and site not in SEARCH_PAGES:
-        print(f"Search works on: {', '.join(SEARCH_PAGES)}. Other portals will follow.")
+        say(f"Search works on: {', '.join(SEARCH_PAGES)}. Other portals will follow.")
         return 1
     problems = 0
     try:
@@ -37,7 +38,7 @@ def find_jobs(site: str) -> int:
         profile = load_settings(data_dir / "profile.json", Profile)
         titles = distinct_titles(config.job_titles)
         if not titles:
-            print(f"Add job_titles to {data_dir / 'config.json'} first.")
+            say(f"Add job_titles to {data_dir / 'config.json'} first.")
             return 1
         portals = (
             [p for p in SEARCH_PAGES if p in config.enabled_portals] if site == ALL else [site]
@@ -49,7 +50,7 @@ def find_jobs(site: str) -> int:
                 try:
                     login = vault.load(portal)
                     if login is None:
-                        print(f"\nLog in first. Run: job-copilot --login {portal}")
+                        say(f"\nLog in first. Run: job-copilot --login {portal}")
                         problems += 1
                         continue
                     with open_browser(login) as context:
@@ -59,11 +60,11 @@ def find_jobs(site: str) -> int:
                         else:
                             problems += 1
                 except (BrowserError, Error, VaultError) as error:
-                    print(browser_problem(error) if isinstance(error, Error) else error)
+                    say(browser_problem(error) if isinstance(error, Error) else error)
                     problems += 1
             show_waiting(store, config, profile)
     except (OSError, ValueError) as error:
-        print(error)
+        say(error)
         return 1
     return 1 if problems else 0
 
@@ -81,7 +82,7 @@ def _search(
     seen: set[str] = set()
     skipped: Counter[str] = Counter()
     new = 0
-    print(f"\nSearching {portal}")
+    say(f"\nSearching {portal}")
     chosen = store.titles_to_search(portal, titles, config.max_searches_per_run)
     for number, title in enumerate(chosen):
         if number:
@@ -89,14 +90,14 @@ def _search(
         address = SEARCH_PAGES[portal].address(title, config, profile)
         problem = open_page(context, address)
         if problem is RunState.PAUSED_BLOCKED:
-            print("  The site is limiting visits or checking for robots. Try again much later.")
+            say("  The site is limiting visits or checking for robots. Try again much later.")
             return False
         if problem is RunState.PAUSED_LOGIN or is_logged_out(current_page(context), address):
-            print(f"  You are not logged in. Run: job-copilot --login {portal}")
+            say(f"  You are not logged in. Run: job-copilot --login {portal}")
             return False
         results = read_results(current_page(context), portal, now)
         store.mark_searched(portal, title)
-        print(f"  {title}: {len(results) or 'no'} results")
+        say(f"  {title}: {len(results) or 'no'} results")
         for posting in results:
             if posting.url in seen:
                 continue
@@ -113,9 +114,9 @@ def _search(
                 skipped[verdict.reason] += 1
             else:
                 new += store.record(posting).is_new
-    print(f"  {len(seen)} jobs seen, {new} new and suitable at first sight")
+    say(f"  {len(seen)} jobs seen, {new} new and suitable at first sight")
     if skipped:
-        print("  skipped: " + ", ".join(f"{total} {why}" for why, total in skipped.most_common()))
+        say("  skipped: " + ", ".join(f"{total} {why}" for why, total in skipped.most_common()))
     return True
 
 
@@ -135,10 +136,10 @@ def oldest_allowed(config: Config) -> datetime | None:
 def show_waiting(store: JobStore, config: Config, profile: Profile) -> None:
     rows = store.waiting(filter_hash(config, profile), oldest_allowed(config))
     jobs = {row["id"]: row for row in rows}
-    print(f"\n{len(jobs)} job(s) waiting. Their descriptions have not all been checked yet.")
+    say(f"\n{len(jobs)} job(s) waiting. Their descriptions have not all been checked yet.")
     for job in list(jobs.values())[:MAX_SHOWN]:
-        print(f"  {job['title']}, {job['company']}, {job['location']} ({job['portal']})")
+        say(f"  {job['title']}, {job['company']}, {job['location']} ({job['portal']})")
     if len(jobs) > MAX_SHOWN:
-        print(f"  and {len(jobs) - MAX_SHOWN} more")
+        say(f"  and {len(jobs) - MAX_SHOWN} more")
     if jobs:
-        print("Go through them with: job-copilot --next")
+        say("Go through them with: job-copilot --next")

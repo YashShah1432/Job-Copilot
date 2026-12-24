@@ -216,3 +216,28 @@ def test_the_list_stops_at_the_daily_limit(
     assert launch_app(["--next"]) == 0
     assert "tomorrow" in capsys.readouterr().out
     assert list(jobs(search).values()) == [JobStatus.APPLIED, JobStatus.DISCOVERED]
+
+
+def test_priority_links_come_first_and_are_asked_about_once(
+    search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    found_on_naukri(site, "AI Engineer")
+    links = ["https://jobs.lever.co/acme/1", "https://jobs.lever.co/acme/2"]
+    site({links[0]: job_data(title="AI Engineer, Chosen"), links[1]: job_data(title="Plumber")})
+    save_settings(
+        search.data_dir / "config.json",
+        CONFIG.model_copy(update={"priority_urls": ["not a link", *links]}),
+    )
+    search.user.replies = {"Make a resume": "yes", "Did you submit": "yes", "next job": "yes"}
+    assert launch_app(["--next"]) == 0
+    assert "Not a web address" in capsys.readouterr().out
+    # The user chose these, so an unsuitable one is offered before it is skipped.
+    assert sum("Apply anyway" in question for question in search.user.asked) == 1
+    assert jobs(search) == {
+        "AI Engineer": JobStatus.APPLIED,
+        "AI Engineer, Chosen": JobStatus.APPLIED,
+        "Plumber": JobStatus.SKIPPED_FILTER,
+    }
+    search.user.asked.clear()
+    assert launch_app(["--next"]) == 0
+    assert search.user.asked == []

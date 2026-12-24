@@ -26,7 +26,7 @@ uv run job-copilot --gmail            # the user connects Gmail, for drafts only
 uv run job-copilot --apply URL        # one job: read, check, tailor, fill; costs money
 uv run job-copilot --practice         # try the form filler on a practice form
 uv run job-copilot --fill URL --resume-file R.pdf   # fill an application; the user submits
-uv run job-copilot                    # run the local server on 127.0.0.1:8765
+uv run job-copilot                    # open the dashboard, on 127.0.0.1:8765
 uv run pytest                         # all tests
 uv run pytest tests/test_smoke.py -v  # one file
 uv run ruff check . --fix             # lint
@@ -39,13 +39,14 @@ uv run mypy                           # type check
 docs/                     SPEC.md (design), STATUS.md (current state)
 .claude/                  settings, lint/type-check hook, skills
 job_copilot/main.py       command-line options; *commands.py files do the work
+job_copilot/console.py    messages and questions, for the terminal or the dashboard
 job_copilot/core/         paths, health, database, jobs, settings, AI budget, filters, verifier, import,
                           resume, answers, application emails, vault (encrypted logins)
 job_copilot/ai/           Groq client, JD extraction, tailoring, email writing
 job_copilot/compiler/     LaTeX to one-page PDF
 job_copilot/automation/   browser, job search, job page reader, assistant (one application), form reader and
                           filler, click guard
-job_copilot/ui/           FastAPI server and dashboard
+job_copilot/ui/           server (access), api (routes), runs (one run at a time), static (the page)
 job_copilot/templates/    bundled resume template and practice form
 tests/                    pytest suite
 ```

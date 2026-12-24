@@ -3,9 +3,26 @@
 A desktop assistant that finds jobs, checks each job description against your profile, tailors your
 resume to it, and fills in the application. **You always review and submit it yourself.**
 
-Early development: it can check a job description against your filters and profile, make a one-page
-resume tailored to it within a daily AI budget, and fill in application forms in a visible browser. It
-finds jobs on LinkedIn and Naukri; other portals and the dashboard will follow.
+It finds jobs on LinkedIn and Naukri; the other portals will follow.
+
+## Open the dashboard
+
+```powershell
+uv run job-copilot
+```
+
+It opens in your browser. Keep the PowerShell window open while you use it.
+
+1. **Accounts:** log in to LinkedIn and Naukri, once each. Connect Gmail if you like.
+2. **Resume:** check the points that were drafted for you, and confirm them.
+3. **Settings:** choose your roles, cities and limits.
+4. **Today:** press **Find new jobs**, then **Start applying**. JobCopilot asks you here whenever it needs
+   you, and fills in forms in a second browser window. You check everything and submit.
+
+The page only works in the browser that JobCopilot opened. To get a new one, press Ctrl+C in the PowerShell
+window and start it again.
+
+Everything below does the same from the command line.
 
 ## Check a job description
 
@@ -114,7 +131,7 @@ uv run playwright install chromium   # the browser, if it is not installed yet
 uv run job-copilot --check
 uv run job-copilot --init     # then fill in ~/.job-copilot/profile.json
 uv run job-copilot --status
-uv run job-copilot          # then open http://127.0.0.1:8765/api/health
+uv run job-copilot          # open the dashboard
 uv run pytest
 ```
 

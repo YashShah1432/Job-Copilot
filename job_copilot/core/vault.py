@@ -51,6 +51,10 @@ class SessionVault:
     def __init__(self, data_dir: Path) -> None:
         self._folder = data_dir / "cookies"
 
+    def has(self, key: str) -> bool:
+        """Whether a login was saved. It may have expired since."""
+        return self._path(key).exists()
+
     def load(self, key: str) -> SessionState | None:
         path = self._path(key)
         if not path.exists():

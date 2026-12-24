@@ -23,10 +23,9 @@ resume to it, and fills in the application. **The user always submits.**
 ## 2. Architecture
 
 ```text
-Main thread         pywebview window (falls back to the system browser)
-Server thread       FastAPI + uvicorn on 127.0.0.1
-Automation thread   orchestrator -> portal/ATS adapter -> Playwright sync API (headed)
-Shared              SQLite (WAL, one connection per thread), run-state object, event stream
+Main thread         FastAPI + uvicorn on 127.0.0.1; the dashboard opens in the system browser
+Run thread          one run at a time -> portal/ATS adapter -> Playwright sync API (headed)
+Shared              SQLite (WAL, one connection per thread), `Runner` (state, question, messages)
 ```
 
 | Area | Responsibility |
@@ -35,7 +34,10 @@ Shared              SQLite (WAL, one connection per thread), run-state object, e
 | `ai/` | Groq client, JD extraction, resume tailoring, answer matching |
 | `compiler/` | LaTeX escaping, compilation, one-page check |
 | `automation/` | orchestrator, form filler, click guard, ATS and portal adapters |
-| `ui/` | FastAPI server and static dashboard |
+| `ui/` | FastAPI server, `Runner`, and the dashboard (plain HTML, CSS and JavaScript, no build step) |
+
+The terminal and the dashboard share the same code. Messages and questions go through `console.py`,
+which sends them to whichever one started the run. An own window (pywebview) comes with packaging.
 
 **Pipeline:** discover -> dedupe -> extract JD -> verify -> tailor -> compile -> fill -> user reviews
 and submits -> user marks applied.
@@ -59,6 +61,9 @@ cannot be automated, hand it to the user and carry on with the run.
 - `--next` opens waiting jobs, newest first and at most 10 per portal, checks the full description, and
   asks before making a resume. Then it continues like `--apply`. Jobs that fail are skipped without asking.
 - Jobs older than the limit drop off the list. The search stops at a robot check or rate limit.
+
+- Links in `priority_urls` come first, in the user's order. The age limit applies to them too.
+  For one that does not suit the user, `--next` asks "Apply anyway?" instead of skipping it.
 
 ### One link from start to finish (`--apply`)
 Open the link with the saved login, read the job, check for an earlier application, verify, tailor,
@@ -205,8 +210,9 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
 
 ## 5. State
 
-**Run state:** `IDLE`, `RUNNING`, `PAUSED_LOGIN`, `PAUSED_UNKNOWN_FIELD`, `PAUSED_BLOCKED` (CAPTCHA or
-rate limit), `PAUSED_BUDGET`, `PAUSED_REVIEW`, `STOPPED`.
+**Run state:** `IDLE`, `RUNNING` or `WAITING` (for the user's answer). While a form is being filled, the
+reason for a pause is `PAUSED_LOGIN`, `PAUSED_UNKNOWN_FIELD`, `PAUSED_BLOCKED` (CAPTCHA or rate limit) or
+`PAUSED_REVIEW`. Stop takes effect at the next message or question, and closes the browser window.
 
 **Job status:**
 
@@ -286,24 +292,27 @@ CREATE TABLE ai_usage (               -- one row per AI request
 
 ## 7. Local API
 
-Loopback only, with a Host allowlist. Before any endpoint beyond health ships: a per-launch token
-exchanged for an HttpOnly, SameSite=Strict cookie, plus an Origin check on writes. Secrets are never
-returned. Errors use `{"detail": "..."}`.
+Loopback only, with a Host allowlist. Each launch makes a token that works once and is exchanged for an
+HttpOnly, SameSite=Strict cookie. Everything but `/` and health needs that cookie, and writes also need
+the right Origin. A strict content policy lets only the app's own files load, and the page adds all text
+as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."}`.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/health` | `{status, version, checks[]}`; **implemented** |
-| `GET /api/run` | Run state, pause reason, current job |
-| `POST /api/run/{start,stop,resume}` | Control the run; 409 if not valid in this state |
-| `GET /api/events` | Live logs and state changes (SSE) |
-| `GET /api/jobs?status=&portal=&q=&page=` | List jobs |
-| `GET /api/jobs/{id}` | JD, verification result, resume, history |
-| `POST /api/jobs/{id}/{applied,skip,retry,override}` | User decisions |
-| `GET /api/jobs/export?format=csv\|json` | Export |
+| `GET /api/health` | `{status, version, checks[]}` |
+| `GET /api/overview` | Counts, today's applications and AI cost, and what is still to set up |
+| `GET /api/run?after=n` | State, open question, and messages from number n; asked every second in a run |
+| `POST /api/run` | Start `search`, `next`, `apply`, `login` or `practice`; 409 if one is running |
+| `POST /api/run/{answer,stop}` | Answer the open question; stop the run |
+| `GET /api/jobs?view=&q=&page=` | List jobs |
+| `GET /api/jobs/{id}` | JD, verification result, resumes, history |
+| `POST /api/jobs/{id}/decision` | `applied` (final), `skip` or `retry` |
+| `GET /api/jobs/export` | CSV; cells that Excel would run as formulas are defused |
+| `GET /api/resumes/{id}.pdf` | A tailored resume |
 | `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
-| `GET, PUT /api/settings` | Models and compiler; API key is write-only |
-| `GET, POST /api/resumes`; `GET /api/resumes/tailored/{id}` | Base resumes; generated PDF |
-| `GET, POST /api/qa`; `PUT, DELETE /api/qa/{id}` | Answer memory |
+| `GET /api/resume`, `/api/resume.pdf`; `PUT /api/resume/experience/{n}` | Base resume; correct and confirm points |
+| `GET /api/answers`; `PUT, DELETE /api/answers/{id}` | Answer memory |
+| `POST /api/gmail` | Test and save the app password; it is never returned |
 
 ## 8. v1 non-goals
 
@@ -325,6 +334,6 @@ returned. Errors use `{"detail": "..."}`.
 5. Session vault, form filler, click guard (done)
 6. One link from start to finish: LinkedIn and Naukri (done)
 7. Job search on LinkedIn and Naukri (done)
-8. Dashboard
+8. Dashboard (done)
 9. Other portals one at a time, then Greenhouse links, Workday and Keka
-10. Windows packaging (Chromium downloaded on first run)
+10. Windows packaging, with its own window (Chromium downloaded on first run)

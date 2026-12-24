@@ -1,0 +1,108 @@
+"""Read jobs for the dashboard and the CSV export."""
+
+import csv
+import io
+import json
+import sqlite3
+from collections.abc import Sequence
+from typing import Any
+
+from job_copilot.core.jobs import JobStatus
+
+PAGE_SIZE = 50
+VIEWS: dict[str, tuple[JobStatus, ...]] = {
+    "review": (JobStatus.AWAITING_REVIEW, JobStatus.IN_PROGRESS),
+    "applied": (JobStatus.APPLIED,),
+    "skipped": (JobStatus.SKIPPED_FILTER, JobStatus.SKIPPED_BY_USER),
+    "failed": (JobStatus.FAILED,),
+    "all": tuple(JobStatus),
+}
+_COLUMNS = (
+    "id, company, title, location, work_mode, posted_at, status, reason_code, reason_detail,"
+    " updated_at"
+)
+
+
+def list_jobs(
+    conn: sqlite3.Connection,
+    statuses: Sequence[JobStatus],
+    text: str = "",
+    page: int = 1,
+    page_size: int = PAGE_SIZE,
+    only: list[int] | None = None,
+) -> dict[str, Any]:
+    """One page of jobs, with the portals and link of each, limited to the IDs in `only`."""
+    words = f"%{_escape_like(text.strip())}%"
+    condition = (
+        f"status IN ({', '.join('?' * len(statuses))})"
+        " AND (company || char(10) || title || char(10) || location) LIKE ? ESCAPE '\\'"
+    )
+    values: tuple[str, ...] = (*statuses, words)
+    newest = "updated_at"
+    if only is not None:
+        condition += " AND id IN (SELECT value FROM json_each(?))"
+        values += (json.dumps(only),)
+        newest = "COALESCE(posted_at, created_at)"
+    total = conn.execute(f"SELECT count(*) FROM jobs WHERE {condition}", values).fetchone()[0]  # noqa: S608 - fixed text
+    rows = conn.execute(
+        f"SELECT {_COLUMNS} FROM jobs WHERE {condition}"  # noqa: S608 - fixed text
+        f" ORDER BY {newest} DESC, id DESC LIMIT ? OFFSET ?",
+        (*values, page_size, (page - 1) * page_size),
+    ).fetchall()
+    jobs = [dict(row) | _sources(conn, row["id"]) for row in rows]
+    return {"total": total, "pages": max(1, -(-total // page_size)), "jobs": jobs}
+
+
+def job_details(conn: sqlite3.Connection, job_id: int) -> dict[str, Any]:
+    """Everything known about one job. Raises KeyError if there is no such job."""
+    row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if row is None:
+        raise KeyError(job_id)
+    job = dict(row) | _sources(conn, job_id)
+    job["requirements"] = json.loads(job.pop("requirements_json") or "null")
+    job["notes"] = (job["notes"] or "").splitlines()
+    job["resumes"] = _all(
+        conn,
+        "SELECT id, created_at FROM tailored_resumes WHERE job_id = ? ORDER BY id DESC",
+        job_id,
+    )
+    job["events"] = _all(
+        conn,
+        "SELECT status, detail, created_at FROM job_events WHERE job_id = ? ORDER BY id",
+        job_id,
+    )
+    return job
+
+
+def export_csv(conn: sqlite3.Connection) -> str:
+    fields = ["company", "title", "location", "status", "reason_code", "posted_at", "updated_at"]
+    fields += ["portals", "url"]
+    text = io.StringIO()
+    writer = csv.DictWriter(text, fields, extrasaction="ignore")
+    writer.writeheader()
+    for job in list_jobs(conn, VIEWS["all"], page_size=1_000_000)["jobs"]:
+        job["portals"] = ", ".join(job["portals"])
+        writer.writerow({field: _safe_cell(job[field]) for field in fields})
+    return text.getvalue()
+
+
+def _safe_cell(value: object) -> str:
+    """Spreadsheets run cells that start like a formula, and job titles come from strangers."""
+    text = str(value or "")
+    return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+
+
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _sources(conn: sqlite3.Connection, job_id: int) -> dict[str, Any]:
+    rows = _all(conn, "SELECT portal, url FROM job_sources WHERE job_id = ? ORDER BY id", job_id)
+    return {
+        "portals": list(dict.fromkeys(row["portal"] for row in rows)),
+        "url": rows[0]["url"] if rows else None,
+    }
+
+
+def _all(conn: sqlite3.Connection, query: str, job_id: int) -> list[dict[str, Any]]:
+    return [dict(row) for row in conn.execute(query, (job_id,))]

@@ -5,14 +5,11 @@ import io
 import sys
 from collections.abc import Sequence
 
-import uvicorn
-
 from job_copilot import apply_commands, browser_commands, commands, search_commands
+from job_copilot.core.database import DATABASE_NAME
 from job_copilot.core.filters import Listing
-from job_copilot.ui.server import create_app
-
-HOST = "127.0.0.1"
-PORT = 8765
+from job_copilot.core.paths import get_user_data_dir
+from job_copilot.ui.server import serve
 
 
 def launch_app(argv: Sequence[str] | None = None) -> int:
@@ -90,8 +87,10 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         listing = Listing(company=args.company, title=args.title, location=args.location)
         return commands.check_job(source, listing, make_resume=bool(args.tailor))
 
-    uvicorn.run(create_app(), host=HOST, port=PORT)
-    return 0
+    if not (get_user_data_dir() / DATABASE_NAME).exists():
+        commands.initialise()
+    print("The dashboard opens in your browser. Keep this window open, and press Ctrl+C to end it.")  # noqa: T201
+    return serve()
 
 
 if __name__ == "__main__":

@@ -1,19 +1,138 @@
-"""Local FastAPI application."""
+"""The dashboard's local server: who may use it, and the page itself."""
 
-from fastapi import FastAPI
+import secrets
+import threading
+import webbrowser
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from job_copilot import __version__
 from job_copilot.core.health import HealthReport, run_health_checks
+from job_copilot.ui.api import SHOWN_ERRORS, router
+from job_copilot.ui.runs import Runner
+
+HOST = "127.0.0.1"
+PORT = 8765
+COOKIE = "jobcopilot"
+STATIC = Path(__file__).parent / "static"
+_OPEN = ("/", "/api/health")  # paths that work without the cookie
+_HEADERS = {
+    # Job texts come from strangers, so nothing but our own files may run or load.
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; object-src 'none';"
+    " base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
+_CLOSED = (
+    "<!doctype html><meta charset=utf-8><title>JobCopilot</title>"
+    "<h1>Open JobCopilot again</h1><p>This page only works from the window that JobCopilot opens."
+    " Start it again to get a new one.</p>"
+)
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="JobCopilot", version=__version__)
-    # Rejects other hostnames, so a website cannot reach this server by DNS rebinding.
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+def create_app(launch_token: str | None = None) -> FastAPI:
+    """`launch_token` opens the dashboard once. After that, a cookie stands in for it."""
+    app = FastAPI(
+        title="JobCopilot", version=__version__, docs_url=None, redoc_url=None, openapi_url=None
+    )
+    app.state.runner = Runner()
+    app.state.launch_token = launch_token
+    session = secrets.token_urlsafe(32)
+
+    @app.middleware("http")
+    async def protect(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        known = secrets.compare_digest(request.cookies.get(COOKIE, "").encode(), session.encode())
+        if not known and request.url.path not in _OPEN:
+            response: Response = JSONResponse({"detail": "Open JobCopilot again."}, 401)
+        elif request.method not in ("GET", "HEAD") and not _is_own_page(request):
+            response = JSONResponse({"detail": "This request came from another page."}, 403)
+        else:
+            request.state.known = known
+            response = await call_next(request)
+        response.headers.update(_HEADERS)
+        if response.headers.get("content-type") == "application/pdf":
+            # The browser's own viewer needs what the policy forbids.
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        return response
+
+    # Added last, so it runs first. Rejects other hostnames, so a website cannot reach this server
+    # by DNS rebinding.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[HOST, "localhost"])
+
+    @app.get("/")
+    def page(request: Request, token: str = "") -> Response:
+        expected = app.state.launch_token
+        if token and expected and secrets.compare_digest(token.encode(), expected.encode()):
+            app.state.launch_token = None
+            # The redirect removes the token from the address bar.
+            response: Response = RedirectResponse("/", 303)
+            response.set_cookie(COOKIE, session, httponly=True, samesite="strict")
+            return response
+        if not request.state.known:
+            return HTMLResponse(_CLOSED, 401)
+        return FileResponse(STATIC / "index.html")
 
     @app.get("/api/health")
     def health() -> HealthReport:
         return run_health_checks()
 
+    app.include_router(router)
+    app.mount("/static", StaticFiles(directory=STATIC))
+
+    async def show(_: Request, error: Exception) -> Response:
+        if isinstance(error, ValidationError | RequestValidationError):
+            first = error.errors()[0]
+            place = " > ".join(str(part) for part in first["loc"] if part != "body")
+            return JSONResponse({"detail": f"{place or 'Settings'}: {first['msg']}"}, 422)
+        return JSONResponse({"detail": str(error)}, 422)
+
+    async def missing(_: Request, __: Exception) -> Response:
+        return JSONResponse({"detail": "Not found."}, 404)
+
+    for kind in (*SHOWN_ERRORS, RequestValidationError):
+        app.add_exception_handler(kind, show)
+    app.add_exception_handler(KeyError, missing)
     return app
+
+
+def _is_own_page(request: Request) -> bool:
+    origin = urlsplit(request.headers.get("origin", ""))
+    return origin.scheme == "http" and origin.netloc == request.headers.get("host")
+
+
+def serve() -> int:
+    """Run the dashboard until the user stops it, and open it in their browser."""
+    token = secrets.token_urlsafe(32)
+    # The access log would contain the token.
+    config = uvicorn.Config(
+        create_app(token), host=HOST, port=PORT, log_level="warning", access_log=False
+    )
+    server = uvicorn.Server(config)
+
+    def open_when_ready() -> None:
+        while not server.started:
+            if server.should_exit or finished.wait(0.1):
+                return
+        webbrowser.open(f"http://{HOST}:{PORT}/?token={token}")
+
+    finished = threading.Event()
+    threading.Thread(target=open_when_ready, daemon=True).start()
+    try:
+        server.run()
+    except SystemExit:
+        return 1
+    finally:
+        finished.set()
+    return 0

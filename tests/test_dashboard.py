@@ -1,0 +1,331 @@
+"""The dashboard's server: who may use it, what it does, and the page in a real browser."""
+
+import json
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+import uvicorn
+from fastapi.testclient import TestClient
+from playwright.sync_api import Browser, expect
+
+from job_copilot.console import ask_user, say
+from job_copilot.core.answers import AnswerBook
+from job_copilot.core.database import DATABASE_NAME, open_database
+from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
+from job_copilot.core.resume import load_resume
+from job_copilot.core.settings import Config, load_settings, save_settings
+from job_copilot.ui import api
+from job_copilot.ui.runs import Runner
+from job_copilot.ui.server import create_app
+from tests.resume_data import RESUME
+from tests.test_answers import CONTACT, PROFILE
+
+SITE = "http://127.0.0.1"
+ATTACK = "<img src=x onerror='window.hacked = 1'><script>window.hacked = 1</script>"
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("JOB_COPILOT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("GMAIL_APP_PASSWORD", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    draft = RESUME.model_copy(deep=True, update={"contact": CONTACT})
+    draft.experience[0].confirmed = False
+    (tmp_path / "base_resumes").mkdir()
+    (tmp_path / "base_resumes" / "main.json").write_text(draft.model_dump_json(), encoding="utf-8")
+    save_settings(tmp_path / "config.json", Config(job_titles=["AI Engineer"]))
+    save_settings(tmp_path / "profile.json", PROFILE)
+    with closing(open_database(tmp_path / DATABASE_NAME)) as conn:
+        store = JobStore(conn)
+        for number, title in enumerate(["AI Engineer", "=cmd()", ATTACK], start=1):
+            url = f"https://www.linkedin.com/jobs/view/{number}/"
+            store.record(JobPosting(portal="linkedin", url=url, title=title, company="Acme"))
+        store.set_status(2, JobStatus.AWAITING_REVIEW)
+        conn.execute("UPDATE jobs SET jd_text = ? WHERE id = 3", (ATTACK,))
+    return tmp_path
+
+
+@pytest.fixture
+def client(data_dir: Path) -> TestClient:
+    client = TestClient(create_app("launch"), base_url=SITE, headers={"Origin": SITE})
+    assert client.get("/", params={"token": "launch"}).status_code == 200
+    return client
+
+
+def runner(client: TestClient) -> Runner:
+    found: Runner = client.app.state.runner  # type: ignore[attr-defined]
+    return found
+
+
+def test_only_the_window_that_was_opened_gets_in(data_dir: Path) -> None:
+    app = create_app("launch")
+    stranger = TestClient(app, base_url=SITE, headers={"Origin": SITE})
+    assert stranger.get("/").status_code == 401
+    assert stranger.get("/", params={"token": "guess"}).status_code == 401
+    assert stranger.get("/api/overview").status_code == 401
+    assert stranger.post("/api/run", json={"task": "search"}).status_code == 401
+    assert stranger.get("/static/app.js").status_code == 401
+
+    opened = TestClient(app, base_url=SITE)
+    first = opened.get("/", params={"token": "launch"}, follow_redirects=False)
+    assert first.headers["location"] == "/"
+    cookie = first.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+    assert "samesite=strict" in cookie
+    assert opened.get("/api/overview").status_code == 200
+    # The link in the browser's history is worthless afterwards.
+    assert stranger.get("/", params={"token": "launch"}).status_code == 401
+
+
+@pytest.mark.parametrize("origin", ["http://evil.example", "http://127.0.0.1:9999", "null", ""])
+def test_other_pages_cannot_press_buttons(client: TestClient, origin: str) -> None:
+    response = client.post("/api/run", json={"task": "search"}, headers={"Origin": origin})
+    assert response.status_code == 403
+    assert runner(client).snapshot()["state"] == "IDLE"
+
+
+def test_nothing_foreign_may_load(client: TestClient) -> None:
+    headers = client.get("/").headers
+    assert "default-src 'self'" in headers["content-security-policy"]
+    assert "unsafe" not in headers["content-security-policy"]
+    assert headers["cache-control"] == "no-store"
+    assert client.get("/docs").status_code == 404
+
+
+def test_secrets_are_never_returned(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "abcdefghijklmnop")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-secret")
+    response = client.get("/api/overview")
+    assert (response.json()["gmail"], response.json()["ai_ready"]) == (True, True)
+    assert "abcdefgh" not in response.text
+    assert "gsk-secret" not in response.text
+
+
+def wait_for(client: TestClient, state: str) -> dict[str, Any]:
+    for _ in range(100):
+        snapshot: dict[str, Any] = client.get("/api/run").json()
+        if snapshot["state"] == state:
+            return snapshot
+        time.sleep(0.02)
+    raise AssertionError(f"never became {state}: {snapshot}")
+
+
+def test_a_run_asks_its_questions_on_the_page(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers: list[str] = []
+
+    def work() -> int:
+        say("\nAI Engineer, Acme")
+        say("PROCEED")
+        say("\nPAUSED_REVIEW\n  filled in: Email")
+        answers.append(ask_user(None, "\nApply?", ("yes", "no")))
+        answers.append(ask_user(None, "Press Apply."))
+        say("Not logged in. Run: job-copilot --login naukri")
+        return 0
+
+    monkeypatch.setattr(api, "apply_to_next", work)
+    assert client.post("/api/run", json={"task": "next"}).status_code == 200
+    asked = wait_for(client, "WAITING")
+    assert asked["question"]["choices"] == ["yes", "no"]
+    assert asked["question"]["text"] == "Apply?"
+    assert "This job suits you." in asked["lines"]
+    assert not any("PAUSED" in line for line in asked["lines"])
+    # One run at a time.
+    assert client.post("/api/run", json={"task": "search"}).status_code == 409
+
+    number = asked["question"]["id"]
+    wrong = client.post("/api/run/answer", json={"question": number, "answer": "maybe"})
+    assert wrong.status_code == 409
+    client.post("/api/run/answer", json={"question": number, "answer": "yes"})
+    late = client.post("/api/run/answer", json={"question": number, "answer": "no"})
+    assert late.status_code == 409
+
+    client.post("/api/run/answer", json={"question": wait_for(client, "WAITING")["question"]["id"]})
+    ended = wait_for(client, "IDLE")
+    assert answers == ["yes", ""]
+    # The page has buttons where the terminal has commands.
+    assert ended["lines"][-1] == "Not logged in. Log in to naukri on the Accounts page."
+    assert client.get("/api/run", params={"after": ended["next"]}).json()["lines"] == []
+
+
+def test_a_run_can_be_stopped_and_a_crash_is_reported(client: TestClient) -> None:
+    def endless() -> int:
+        ask_user(None, "Wait?")
+        raise AssertionError("must not go on")
+
+    runner(client).start("next", endless)
+    wait_for(client, "WAITING")
+    client.post("/api/run/stop")
+    assert "Stopped." in wait_for(client, "IDLE")["lines"][-1]
+
+    def crash() -> int:
+        raise RuntimeError("secret detail")
+
+    runner(client).start("next", crash)
+    lines = wait_for(client, "IDLE")["lines"]
+    assert "Something went wrong" in lines[-1]
+    assert "secret detail" not in "".join(lines)
+
+
+def test_a_run_needs_a_real_link_or_site(client: TestClient) -> None:
+    for start in ({"task": "apply", "target": "javascript:alert(1)"}, {"task": "login"}):
+        assert client.post("/api/run", json=start).status_code == 422
+    assert client.post("/api/run", json={"task": "submit"}).status_code == 422
+
+
+def test_jobs_are_listed_searched_and_decided(client: TestClient, data_dir: Path) -> None:
+    waiting = client.get("/api/jobs", params={"view": "waiting"}).json()
+    assert waiting["total"] == 2
+    assert client.get("/api/jobs", params={"q": "engineer"}).json()["jobs"][0]["id"] == 1
+    assert client.get("/api/jobs", params={"q": "%"}).json()["total"] == 0
+    assert client.get("/api/jobs/1").json()["portals"] == ["linkedin"]
+    assert client.get("/api/jobs/99").status_code == 404
+
+    def decide(job: int, decision: str) -> int:
+        return client.post(f"/api/jobs/{job}/decision", json={"decision": decision}).status_code
+
+    assert decide(1, "skip") == 200
+    assert client.get("/api/jobs", params={"view": "skipped"}).json()["total"] == 1
+    assert decide(1, "retry") == 200
+    assert decide(2, "applied") == 200
+    assert decide(2, "skip") == 422  # applied is final
+    assert client.get("/api/overview").json()["counts"] == {"APPLIED": 1, "DISCOVERED": 2}
+
+
+def test_the_export_cannot_carry_formulas(client: TestClient) -> None:
+    text = client.get("/api/jobs/export").text
+    assert "'=cmd()" in text
+    assert ",=cmd()" not in text
+
+
+def test_only_resumes_in_their_folder_are_served(client: TestClient, data_dir: Path) -> None:
+    folder = data_dir / "tailored_resumes"
+    folder.mkdir()
+    (folder / "good.pdf").write_bytes(b"%PDF-1.4")
+    (data_dir / "secret.pdf").write_bytes(b"secret")
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        for path in (folder / "good.pdf", folder / ".." / "secret.pdf"):
+            JobStore(conn).add_resume(1, "main", "{}", str(path), "model")
+    assert client.get("/api/resumes/1.pdf").content == b"%PDF-1.4"
+    assert client.get("/api/resumes/2.pdf").status_code == 404
+    assert client.get("/api/resumes/3.pdf").status_code == 404
+
+
+def test_settings_are_checked_before_they_are_saved(client: TestClient, data_dir: Path) -> None:
+    config = client.get("/api/config").json()
+    response = client.put("/api/config", json=config | {"posted_within_hours": 12})
+    assert response.status_code == 200
+    assert load_settings(data_dir / "config.json", Config).posted_within_hours == 12
+    wrong = client.put("/api/config", json=config | {"posted_within_hours": 0})
+    assert wrong.status_code == 422
+    assert "posted_within_hours" in wrong.json()["detail"]
+    assert load_settings(data_dir / "config.json", Config).posted_within_hours == 12
+
+    profile = client.get("/api/profile").json()
+    assert client.put("/api/profile", json=profile | {"skills": ["Go"]}).json()["skills"] == ["Go"]
+
+
+def test_resume_points_are_corrected_and_confirmed(client: TestClient, data_dir: Path) -> None:
+    entry = client.get("/api/resume").json()["experience"][0]
+    points = {"company": entry["company"], "bullets": [" Cleaned\n data. ", ""], "confirmed": True}
+    path = "/api/resume/experience/0"
+    assert client.put(path, json=points | {"company": "Other"}).status_code == 409
+    assert client.put(path, json=points | {"bullets": [" "]}).status_code == 422
+    assert client.put(path, json=points).status_code == 200
+    saved = load_resume(data_dir).experience[0]
+    assert (saved.bullets, saved.confirmed) == (["Cleaned data."], True)
+    assert client.get("/api/overview").json()["unconfirmed"] == []
+
+
+def test_answers_can_be_changed_and_forgotten(client: TestClient, data_dir: Path) -> None:
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        AnswerBook(conn, CONTACT, PROFILE).remember("Open to relocating?", "No")
+    [saved] = client.get("/api/answers").json()
+    changed = client.put(f"/api/answers/{saved['id']}", json={"answer": "Yes"}).json()
+    assert changed[0]["answer"] == "Yes"
+    assert client.delete(f"/api/answers/{saved['id']}").json() == []
+
+
+@pytest.fixture
+def address(data_dir: Path) -> Iterator[tuple[str, Runner]]:
+    app = create_app("launch")
+    with closing(socket.socket()) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    while not server.started:
+        time.sleep(0.02)
+    yield f"http://127.0.0.1:{port}", app.state.runner
+    server.should_exit = True
+    thread.join(5)
+
+
+def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Browser) -> None:
+    url, running = address
+    context = browser.new_context()
+    page = context.new_page()
+    problems: list[str] = []
+    page.on("pageerror", lambda error: problems.append(str(error)))
+    page.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
+
+    page.goto(f"{url}/?token=launch")
+    assert page.url == f"{url}/"
+    expect(page.get_by_role("heading", name="2 new jobs are waiting for you")).to_be_visible()
+
+    answers: list[str] = []
+
+    def work() -> int:
+        answers.append(ask_user(None, "Apply to this job?", ("yes", "no")))
+        return 0
+
+    running.start("next", work)
+    expect(page.get_by_text("Apply to this job?")).to_be_visible()
+    page.get_by_role("button", name="No", exact=True).click()
+    expect(page.get_by_role("button", name="Start applying")).to_be_visible()
+    assert answers == ["no"]
+
+    texts = {"answers": "No answers yet", "accounts": "Gmail drafts", "settings": "Jobs you want"}
+    for name, text in ({"resume": "Please check"} | texts).items():
+        page.goto(f"{url}/#{name}")
+        expect(page.get_by_text(text, exact=True)).to_be_visible()
+        body = page.locator("main").inner_text()
+        assert not any(leak in body for leak in ("[object", "null", "undefined", "false", "NaN"))
+
+    # A job from a stranger is shown as text and never runs.
+    page.goto(f"{url}/#jobs")
+    page.get_by_role("button", name="onerror").click()
+    page.get_by_text("Full description").click()
+    expect(page.locator(".jd")).to_have_text(ATTACK)
+    assert page.evaluate("window.hacked") is None
+    assert "[object" not in page.locator("main").inner_text()
+    assert problems == []
+    context.close()
+
+
+def test_the_page_saves_what_the_user_types(
+    address: tuple[str, Runner], browser: Browser, data_dir: Path
+) -> None:
+    url, _ = address
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(f"{url}/?token=launch")
+    page.goto(f"{url}/#settings")
+    page.get_by_label("Add to Roles").fill("Data Analyst")
+    page.get_by_label("Add to Roles").press("Enter")
+    page.get_by_label("Remove AI Engineer").click()
+    page.get_by_label("Skills you must have").fill("55")
+    page.get_by_role("button", name="Save settings").click()
+    expect(page.locator("#toast")).to_contain_text("Saved")
+    config = json.loads((data_dir / "config.json").read_text(encoding="utf-8"))
+    assert config["job_titles"] == ["Data Analyst"]
+    assert config["min_skill_match"] == 0.55
+    context.close()

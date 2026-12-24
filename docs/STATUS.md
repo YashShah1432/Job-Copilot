@@ -4,10 +4,11 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 7 is complete: `--search` finds jobs on LinkedIn and Naukri, and `--next` goes through them.
-Still to do with the user: confirm the resume points, connect Gmail (`--gmail`), then make a first real
-application. Next: step 8 in [SPEC.md](SPEC.md), the dashboard, then step 9, the other 11 portals. The
-user wants all 13 portals supported, not only LinkedIn and Naukri.
+Build step 8 is complete: `uv run job-copilot` opens the dashboard, which does everything the commands do.
+Still to do with the user: confirm the resume points (Resume page), connect Gmail (Accounts page), then
+make a first real application. Next: step 9 in [SPEC.md](SPEC.md), the other 11 portals one at a time, then
+Greenhouse links, Workday and Keka. The user wants all 13 portals supported, and the build order followed
+without skipping steps.
 
 ## Architecture Decisions
 
@@ -40,6 +41,8 @@ user wants all 13 portals supported, not only LinkedIn and Naukri.
 | 2026-12-23 | One search per job title, a few per run, no paging | Few visits; Naukri ignores its filters for combined titles |
 | 2026-12-23 | Search saves only jobs that pass the free checks; `--next` reads each description | Few visits, and AI is paid only for likely jobs |
 | 2026-12-23 | The Gmail app password is saved encrypted by `--gmail` | Safer than plain text in `.env` |
+| 2026-12-24 | The dashboard asks for news every second instead of using an event stream | Simpler, survives reloads |
+| 2026-12-24 | The dashboard opens in the system browser until packaging | No new dependency yet |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -67,7 +70,9 @@ user wants all 13 portals supported, not only LinkedIn and Naukri.
 - Not tested: `--gmail` and saving a draft with a real Gmail account.
 - LinkedIn's search is read in its new "AI-powered" layout only. If the user is moved back to the old
   one, or a site changes its cards, the search reports "no results".
-- `priority_urls` in the config are not used yet; use `--apply` for them.
+- The dashboard cannot yet change education, work permits, projects, skills in the resume, AI models or the
+  Groq key. Those are still edited in the files in the data folder.
+- A run that is reading a slow page stops only when that page has loaded.
 - LinkedIn does not show the needed experience in its results, so such jobs are ruled out by `--next`.
 - The email check compares words, so it cannot notice a project described as work for an employer. The
   AI is told not to, and the user reads each email.
@@ -82,10 +87,13 @@ user wants all 13 portals supported, not only LinkedIn and Naukri.
 - Model prices are fixed in `core/budget.py`; update them if Groq changes its prices.
 - Portal terms restrict automation, so accounts carry some risk of restriction.
 - `.env` deny rules cover Claude's file tools, not every script that could open the file.
-- The API has no token yet. Add it before any endpoint beyond health.
 
 ## Latest Changes
 
+- 2026-12-24: Added the dashboard: Today, Jobs, Resume, Answers, Accounts and Settings, with live messages
+  and buttons for every question. The local API is protected by a one-time launch token, a cookie and an
+  Origin check. `priority_urls` are now done first by `--next`. Tried in a real browser with made-up data,
+  including the practice form from start to stop.
 - 2026-12-24: The age limit is now in hours (`posted_within_hours`, 24 for the user) and posting times are
   stored exactly. Added Indeed to the portals. An experience requirement without a number is ignored, and
   titles such as "Data Scientist 2" count as senior. Tried with a real search on both sites.

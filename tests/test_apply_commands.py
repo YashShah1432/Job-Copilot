@@ -3,7 +3,7 @@
 import contextlib
 import json
 import webbrowser
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from datetime import date, timedelta
 from email import message_from_bytes
@@ -36,7 +36,7 @@ class User:
         self.replies: dict[str, Reply] = {}
         self.asked: list[str] = []
 
-    def __call__(self, page: Page | None, question: str) -> str:
+    def __call__(self, page: Page | None, question: str, choices: Sequence[str] = ()) -> str:
         self.asked.append(question)
         for part, reply in self.replies.items():
             if part in question:
@@ -252,7 +252,7 @@ def test_an_email_named_in_the_description_is_offered(
     monkeypatch.setenv("GMAIL_APP_PASSWORD", "test")
     drafts: list[Any] = []
     monkeypatch.setattr(apply_commands, "save_gmail_draft", lambda *a: drafts.append(a))
-    world.user.replies = {"Type email": "email", "send the email": "no"}
+    world.user.replies = {"Choose email": "email", "send the email": "no"}
     assert launch_app(["--apply", NAUKRI]) == 0
     [(account, email)] = drafts
     assert (account.address, email["To"]) == ("asha@example.com", "hr@acme.com")

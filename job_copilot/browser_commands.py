@@ -1,8 +1,6 @@
 """Command-line options that open the visible browser, or prepare a resume for it."""
 
-import contextlib
 import sqlite3
-import threading
 import time
 from contextlib import closing
 from pathlib import Path
@@ -18,6 +16,7 @@ from job_copilot.automation.browser import (
     open_browser,
 )
 from job_copilot.automation.job_page import needs_login
+from job_copilot.console import ask_user, console, say
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
@@ -48,28 +47,7 @@ _ADVICE = {
 
 
 def wait_for_enter(page: Page, message: str) -> None:
-    ask_user(page, f"{message}\n  Then press Enter here. ")
-
-
-def ask_user(page: Page | None, question: str) -> str:
-    """Ask in the terminal while keeping the browser responsive. `page` is None if it is closed."""
-    reply = ""
-
-    def read() -> None:
-        nonlocal reply
-        with contextlib.suppress(EOFError):
-            reply = input().strip()
-
-    print(question, end="", flush=True)
-    if page is None:
-        read()
-        return reply
-    waiting = threading.Thread(target=read, daemon=True)
-    waiting.start()
-    while waiting.is_alive():
-        # Ends the wait with an error if the user closes the window.
-        current_page(page.context).wait_for_timeout(200)
-    return reply
+    ask_user(page, message)
 
 
 def log_in(site: str) -> int:
@@ -80,20 +58,20 @@ def log_in(site: str) -> int:
         with open_browser() as context:
             page = context.new_page()
             page.goto(url, wait_until="domcontentloaded")
-            print("Log in in the browser window, with your email and password.")
+            say("Log in in the browser window, with your email and password.")
             if site not in PORTAL_LOGINS:
                 wait_for_enter(page, "This site is not known, so JobCopilot cannot see when.")
             elif not _wait_for_login(context, url):
-                print("You did not log in within 10 minutes, so nothing was saved. Try again.")
+                say("You did not log in within 10 minutes, so nothing was saved. Try again.")
                 return 1
             SessionVault(get_user_data_dir()).save(key, dict(context.storage_state()))
     except (BrowserError, VaultError, OSError, ValueError) as error:
-        print(error)
+        say(error)
         return 1
     except Error as error:
-        print(browser_problem(error))
+        say(browser_problem(error))
         return 1
-    print(f"Login saved for {key}, encrypted for this Windows user.")
+    say(f"Login saved for {key}, encrypted for this Windows user.")
     return 0
 
 
@@ -102,6 +80,7 @@ def _wait_for_login(context: BrowserContext, url: str) -> bool:
     deadline = time.monotonic() + LOGIN_WAIT_SECONDS
     since: float | None = None
     while time.monotonic() < deadline:
+        console().check()
         page = current_page(context)
         page.wait_for_timeout(500)
         try:
@@ -119,13 +98,13 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
     data_dir = get_user_data_dir()
     resume_pdf = Path(resume_file).resolve() if resume_file else None
     if resume_pdf and resume_pdf.name.startswith(DRAFT_PREFIX):
-        print("This resume is a draft. Run: job-copilot --confirm-points, then make it again.")
+        say("This resume is a draft. Run: job-copilot --confirm-points, then make it again.")
         return 1
     if resume_pdf and not resume_pdf.is_file():
-        print(f"No such file: {resume_pdf}")
+        say(f"No such file: {resume_pdf}")
         return 1
     if not (data_dir / DATABASE_NAME).exists():
-        print("No database yet. Run: job-copilot --init")
+        say("No database yet. Run: job-copilot --init")
         return 1
 
     try:
@@ -147,7 +126,7 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
                 on_login=lambda: vault.save(key, dict(context.storage_state())),
             )
             if state is not RunState.PAUSED_REVIEW:
-                print(f"Stopped: {state}. Nothing was submitted.")
+                say(f"Stopped: {state}. Nothing was submitted.")
                 return 1
             if login:
                 # Sites renew their login cookies, so keep the newest ones.
@@ -157,12 +136,12 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
                 "Your answers are remembered. Submit in the browser window when you are ready.",
             )
     except (BrowserError, VaultError, OSError, ValueError) as error:
-        print(error)
+        say(error)
         return 1
     except Error as error:
-        print(browser_problem(error))
+        say(browser_problem(error))
         return 1
-    print("Done. JobCopilot did not submit anything itself.")
+    say("Done. JobCopilot did not submit anything itself.")
     return 0
 
 
@@ -170,7 +149,7 @@ def practise(resume_file: str | None) -> int:
     """Fill the practice form. Nothing leaves the computer and no answers are remembered."""
     data_dir = get_user_data_dir()
     if not (data_dir / DATABASE_NAME).exists():
-        print("No database yet. Run: job-copilot --init")
+        say("No database yet. Run: job-copilot --init")
         return 1
     pdfs = (data_dir / "tailored_resumes").glob("*.pdf")
     newest = max(pdfs, key=lambda path: path.stat().st_mtime, default=None)
@@ -191,12 +170,12 @@ def practise(resume_file: str | None) -> int:
             assist(context, PRACTICE_URL, book, show_report, resume=resume)
             wait_for_enter(current_page(context), "Now submit it yourself, to see how it ends.")
     except (BrowserError, OSError, ValueError) as error:
-        print(error)
+        say(error)
         return 1
     except Error as error:
-        print(browser_problem(error))
+        say(browser_problem(error))
         return 1
-    print("Practice finished. Nothing was sent.")
+    say("Practice finished. Nothing was sent.")
     return 0
 
 
@@ -206,20 +185,20 @@ def confirm_points() -> int:
     try:
         resume = load_resume(data_dir)
         for job in resume.unconfirmed:
-            print(f"\n{job.role}, {job.company}")
+            say(f"\n{job.role}, {job.company}")
             for bullet in job.bullets:
-                print(f"  - {bullet}")
+                say(f"  - {bullet}")
             if input("Is every point true? Type yes or no: ").strip().casefold() == "yes":
                 job.confirmed = True
                 save_resume(data_dir, resume)
             else:
-                print(f"Not confirmed. Correct it in {data_dir / 'base_resumes' / 'main.json'}")
+                say(f"Not confirmed. Correct it in {data_dir / 'base_resumes' / 'main.json'}")
     except (EOFError, OSError, ValueError) as error:
-        print(error)
+        say(error)
         return 1
     if resume.unconfirmed:
         return 1
-    print("\nEvery point is confirmed. New resumes are no longer marked as drafts.")
+    say("\nEvery point is confirmed. New resumes are no longer marked as drafts.")
     return 0
 
 
@@ -240,14 +219,14 @@ def company_from_url(url: str) -> str:
 
 
 def show_report(page: Page, report: Report) -> None:
-    print(f"\n{report.state}")
+    say(f"\n{report.state}")
     if report.filled:
-        print("  filled in: " + ", ".join(f.question for f in report.filled))
+        say("  filled in: " + ", ".join(f.question for f in report.filled))
     for field in report.left:
         required = " (required)" if field.required else ""
-        print(f"  left for you{required}: {field.question or 'a field without a label'}")
+        say(f"  left for you{required}: {field.question or 'a field without a label'}")
     if report.state is RunState.PAUSED_UNKNOWN_FIELD and not report.left:
-        print("  No form found. Open the application form in the browser window.")
+        say("  No form found. Open the application form in the browser window.")
     wait_for_enter(page, _ADVICE[report.state])
 
 
