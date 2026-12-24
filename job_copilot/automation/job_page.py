@@ -18,12 +18,14 @@ from job_copilot.core.job_url import PORTAL_DOMAINS, external_id_from_url, ident
 from job_copilot.core.jobs import JobPosting
 
 # Only shown to visitors who are not logged in.
-_INVITATIONS = {"linkedin": "Join now", "naukri": "Register"}
+_INVITATIONS = {"linkedin": "Join now", "naukri": "Register", "hirist": "Login"}
 _LOGIN_STEP = re.compile(r"/(?:n?login|log-in|sign-?in|authwall|checkpoint|uas)\b", re.I)
 # "1 day ago" means yesterday here. Elsewhere it means 24 to 48 hours ago.
-_COUNTS_CALENDAR_DAYS = {"naukri"}
+_COUNTS_CALENDAR_DAYS = {"naukri", "hirist"}
 # Pages often load the description after everything else.
 JOB_WAIT_SECONDS = 10
+# Hirist first shows every page as it does to visitors.
+LOGIN_CHECK_SECONDS = 5
 
 _CLOSED = re.compile(
     r"no longer accepting applications|this job (?:has expired|is no longer available)", re.I
@@ -65,6 +67,16 @@ def is_logged_out(page: Page, link: str) -> bool:
     return any(element.is_visible() for element in links.element_handles())
 
 
+def stays_logged_out(page: Page, link: str) -> bool:
+    """Like `is_logged_out`, but gives a page the time to notice that the user is logged in."""
+    deadline = time.monotonic() + LOGIN_CHECK_SECONDS
+    while is_logged_out(page, link):
+        if time.monotonic() > deadline:
+            return True
+        page.wait_for_timeout(250)
+    return False
+
+
 def needs_login(page: Page, link: str) -> bool:
     """Whether the user still has to log in, including a code or a check the site asks for."""
     if _LOGIN_STEP.search(urlsplit(page.url).path) or is_logged_out(page, link):
@@ -103,17 +115,21 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
     shown = _NAUKRI_YEARS.search(page.title()) if site == "naukri" else None
     if shown and not _YEARS.search(description):
         description += f"\n\nExperience: {shown[1]}"
+    if site == "hirist" and not _YEARS.search(description):
+        description += _years_needed(data.get("experienceRequirements"))
     if pay := _pay(data.get("baseSalary")):
         description += f"\n\nPay: {pay}"
     employer = data.get("hiringOrganization")
-    name = employer.get("name") if isinstance(employer, dict) else employer
+    name = _to_text(str((employer.get("name") if isinstance(employer, dict) else employer) or ""))
+    if name:
+        title = title.removeprefix(f"{name} - ")
     return JobPage(
         # The expiry date is left out: every portal makes up its own, which would hide duplicates.
         JobPosting(
             portal=site,
             url=link,
             title=title,
-            company=_to_text(str(name or "")),
+            company=name,
             location=", ".join(_cities(data.get("jobLocation"))),
             work_mode="Remote" if data.get("jobLocationType") == "TELECOMMUTE" else None,
             # Only a portal's date shows how fresh the listing is. Company sites often keep the
@@ -141,6 +157,13 @@ def _job_postings(script: str) -> Iterator[dict[str, Any]]:
             waiting += [item["@graph"]] if "@graph" in item else []
 
 
+def _years_needed(needs: object) -> str:
+    months = needs.get("monthsOfExperience") if isinstance(needs, dict) else None
+    if not isinstance(months, int | float) or months < 12:
+        return ""
+    return f"\n\nExperience: {months / 12:g}+ years"
+
+
 def _pay(salary: object) -> str:
     """Such as "300000 to 600000 INR per year". Empty if the site gives no numbers."""
     value = salary.get("value") if isinstance(salary, dict) else None
@@ -161,8 +184,9 @@ def _cities(places: object) -> list[str]:
     for place in places if isinstance(places, list) else [places]:
         address = place.get("address") if isinstance(place, dict) else None
         city = address.get("addressLocality") if isinstance(address, dict) else address
-        found += [str(c).strip() for c in (city if isinstance(city, list) else [city]) if c]
-    return list(dict.fromkeys(found))
+        names = city if isinstance(city, list) else [city]
+        found += [part.strip() for name in names if name for part in str(name).split("/")]
+    return [name for name in dict.fromkeys(found) if name.lower() not in ("", "other", "others")]
 
 
 def posted_time(shown: str, portal: str, now: datetime) -> datetime | None:
@@ -180,8 +204,10 @@ def posted_time(shown: str, portal: str, now: datetime) -> datetime | None:
 
 
 def _published(value: object) -> datetime | None:
+    # Hirist writes the day first: 23-12-2026.
+    text = re.sub(r"^(\d\d)-(\d\d)-(\d{4})$", r"\3-\2-\1", str(value))
     try:
-        moment = datetime.fromisoformat(str(value))
+        moment = datetime.fromisoformat(text)
     except ValueError:
         return None
     return moment if moment.tzinfo else _end_of(moment.date(), datetime.now(UTC))

@@ -23,7 +23,8 @@ from job_copilot.automation.assistant import (
 )
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
 from job_copilot.automation.form_filler import upload_file
-from job_copilot.automation.job_page import JobPageError, is_logged_out, page_address, read_job
+from job_copilot.automation.job_page import JobPageError, page_address, read_job, stays_logged_out
+from job_copilot.automation.job_search import SEARCH_PAGES
 from job_copilot.automation.naukri import replace_profile_resume
 from job_copilot.browser_commands import browser_problem, match_answers, show_report
 from job_copilot.commands import print_requirements, write_resume_pdf
@@ -56,7 +57,13 @@ _PRESS_APPLY = {
     "naukri": "Naukri can send your application as soon as you press Apply, with the resume saved "
     "in your\nNaukri profile.\n"
     "When you are ready, press Apply in the browser window and answer Naukri's questions.",
+    "hirist": "Hirist can send your application as soon as you press Apply, with the resume saved "
+    "in your\nHirist profile. To use the one made for this job, put it in your profile first.\n"
+    "When you are ready, press Apply in the browser window and answer Hirist's questions.",
 }
+# These send the resume in the user's profile and ask their questions in their own way, which is
+# left to the user.
+_SENDS_PROFILE = ("naukri", "hirist")
 GMAIL_DRAFTS = "https://mail.google.com/mail/#drafts"
 _OPEN_FORM = "Open the application form in the browser window."
 CONFIRM_FIRST = "To apply, first confirm your resume points: job-copilot --confirm-points"
@@ -182,7 +189,9 @@ def _go_through(
     with _browser_for(links[0]) as context:
         for number, link in enumerate(links):
             if number:
-                current_page(context).wait_for_timeout(PAUSE_MS)
+                search = SEARCH_PAGES.get(identify_site(link))
+                factor = search.pause_factor if search else 1
+                current_page(context).wait_for_timeout(PAUSE_MS * factor)
             try:
                 outcome = _apply(context, link, from_list=True, is_priority=is_priority)
             except JobPageError as error:
@@ -212,7 +221,7 @@ def _apply(
     if problem is RunState.PAUSED_BLOCKED:
         say("The site is limiting visits or checking for robots. Try again much later.")
         return Outcome.STOPPED
-    if problem is RunState.PAUSED_LOGIN or is_logged_out(current_page(context), link):
+    if problem is RunState.PAUSED_LOGIN or stays_logged_out(current_page(context), link):
         say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
         return Outcome.STOPPED
     job = read_job(current_page(context), link)
@@ -225,7 +234,7 @@ def _apply(
     ):
         store = JobStore(conn, config.repost_window_days)
         job_id = store.record(posting).job_id
-        if _already_handled(context, store, job_id):
+        if _already_handled(context, store, job_id, from_list=from_list):
             return Outcome.SKIPPED
 
         started, limit = store.started_today(posting.portal), config.max_applications_per_day
@@ -290,9 +299,8 @@ def _apply(
                     f"Choose email to have it prepared, or use the form: {question}"
                 )
             by_email = ask_user(current_page(context), question, choices).casefold() == "email"
-            # Naukri asks its questions in a chat, which is left to the user.
-            on_naukri = identify_site(current_page(context).url) == "naukri"
-            if not by_email and not on_naukri and (found := email_instead_of_form(context)):
+            on_portal = identify_site(current_page(context).url) in _SENDS_PROFILE
+            if not by_email and not on_portal and (found := email_instead_of_form(context)):
                 address = found
                 by_email = _yes(
                     context,
@@ -304,7 +312,7 @@ def _apply(
                     client, resume, job.description, needs, posting.title, posting.company
                 )
                 _prepare_email(data_dir, resume.contact, address, posting.title, body, pdf)
-            elif not on_naukri:
+            elif not on_portal:
                 book = AnswerBook(conn, resume.contact, profile, match_answers(client))
                 fill_open_form(context, book, show_report, company=posting.company, resume=pdf)
         except (BrowserError, Error, ValueError) as error:
@@ -368,13 +376,18 @@ def _prepare_email(
         say("To get it in your Gmail drafts, run: job-copilot --gmail")
 
 
-def _already_handled(context: BrowserContext, store: JobStore, job_id: int) -> bool:
+def _already_handled(
+    context: BrowserContext, store: JobStore, job_id: int, *, from_list: bool
+) -> bool:
     status = store.get(job_id)["status"]
     if status == JobStatus.AWAITING_REVIEW and _yes(
         context, "You opened this application earlier. Did you submit it?"
     ):
         store.set_status(job_id, JobStatus.APPLIED)
         status = JobStatus.APPLIED
+    if status == JobStatus.SKIPPED_BY_USER and from_list:
+        say("You skipped this job earlier.")  # found on another site
+        return True
     if status == JobStatus.APPLIED:
         say("You already applied to this job.")
     return bool(status == JobStatus.APPLIED)

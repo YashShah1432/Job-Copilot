@@ -48,6 +48,16 @@ def naukri_card(number: int, title: str, place: str, posted: str) -> str:
     )
 
 
+def hirist_card(number: int, title: str, place: str, posted: str) -> str:
+    return (
+        f"<div class='x joblist-card-v2'><a href='/j/some-job-{number}?ref=sp&jobPos=1'>"
+        f"<p data-testid=job_title>{title}<span class=save-icon><svg><title>Save</title></svg>"
+        f"</span></p><span data-testid=job_experience>0 - 1 yrs</span>"
+        f"<p data-testid=job_location>{place}</p><span data-testid=date_posted_mobile>x</span>"
+        f"<span data-testid=date_posted>Posted {posted}</span></a></div>"
+    )
+
+
 def address(portal: str, title: str = "AI Engineer") -> str:
     return SEARCH_PAGES[portal].address(title, CONFIG, PROFILE)
 
@@ -73,6 +83,11 @@ def test_the_addresses_ask_for_new_jobs_only() -> None:
     assert address("naukri") == (
         "https://www.naukri.com/ai-engineer-jobs?k=ai%20engineer&experience=1&jobAge=1"
     )
+    # Hirist can only be asked for the last 3 days. Its cards show the rest.
+    assert address("hirist") == (
+        "https://www.hirist.com/search/ai-engineer"
+        "?query=ai-engineer&minexp=0&maxexp=1&posting=3&page=0"
+    )
 
 
 def test_cards_are_read(site: Callable[..., Page]) -> None:
@@ -90,6 +105,16 @@ def test_cards_are_read(site: Callable[..., Page]) -> None:
     assert job.url == "https://www.naukri.com/job-listings-8"
     assert (job.title, job.company, job.location) == ("ML Engineer", "Beta", "Pune, Mumbai")
     assert (job.work_mode, job.posted_at) == ("Hybrid", NOW)
+
+    cards = hirist_card(5, "Acme - AI Engineer", "Pune/Others", "today")
+    cards += hirist_card(6, "ML Engineer", "Remote", "2 days ago")
+    first, second = read_results(site({address("hirist"): cards}), "hirist", NOW)
+    assert first.url == "https://www.hirist.com/j/some-job-5"
+    assert (first.title, first.company, first.location) == ("Acme - AI Engineer", "", "Pune")
+    assert first.posted_at == NOW
+    assert second.work_mode == "Remote"
+    assert second.posted_at is not None
+    assert second.posted_at.astimezone().date() == TODAY - timedelta(days=2)
 
 
 def test_only_suitable_new_jobs_are_kept(
@@ -179,6 +204,39 @@ def test_the_list_is_worked_through_with_the_users_consent(
         JobStatus.READY,
     ]
     assert search.ai_calls.count("tailor") == 1
+
+
+def test_hirist_from_search_to_the_users_own_apply(
+    search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    link = "https://www.hirist.com/j/some-job-5"
+    posted = f"{TODAY:%d-%m-%Y}"
+    elsewhere = "https://www.naukri.com/job-listings-0"
+    found_on_naukri(site, "AI Engineer")
+    search.user.replies = {"Make a resume": "no"}
+    save_settings(search.data_dir / "config.json", CONFIG)
+    assert launch_app(["--next"]) == 0
+
+    config = CONFIG.model_copy(update={"enabled_portals": ["hirist"]})
+    save_settings(search.data_dir / "config.json", config)
+    cards = hirist_card(5, "Beta - AI Engineer", "Pune", "today")
+    cards += hirist_card(6, "Beta - AI Engineer, Chat", "Pune", "today")
+    beta = {"datePosted": posted, "hiringOrganization": {"name": "Beta"}}
+    same = job_data(title="Beta - AI Engineer", **beta)
+    chat = job_data(title="Beta - AI Engineer, Chat", **beta)
+    site({address("hirist"): cards, link: same, link.replace("-5", "-6"): chat, elsewhere: ""})
+    assert launch_app(["--search"]) == 0
+    search.user.asked.clear()
+    search.user.replies = {"Make a resume": "yes", "Did you submit": "yes", "next job": "yes"}
+    assert launch_app(["--next"]) == 0
+    # The first is the one from Naukri that the user did not want.
+    assert "You skipped this job earlier." in capsys.readouterr().out
+    assert jobs(search) == {
+        "AI Engineer": JobStatus.SKIPPED_BY_USER,
+        "AI Engineer, Chat": JobStatus.APPLIED,
+    }
+    assert any("Hirist can send" in question for question in search.user.asked)
+    assert not any("answers are needed" in question for question in search.user.asked)
 
 
 def test_unsuitable_and_closed_jobs_are_passed_over(

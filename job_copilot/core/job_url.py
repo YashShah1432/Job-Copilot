@@ -4,7 +4,7 @@ import re
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 PORTAL_DOMAINS = {
-    "hirist": ("hirist.tech",),
+    "hirist": ("hirist.com", "hirist.tech"),
     "instahyre": ("instahyre.com",),
     "cutshort": ("cutshort.io",),
     "weekday": ("weekday.works",),
@@ -40,7 +40,15 @@ _TRACKING_PARAMS = {
     "trk",
     "trkinfo",
 }
-_LINKEDIN_PATH = re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)/?")
+# Where each site keeps the job's number. The words before it can change.
+_JOB_PATHS = {
+    "linkedin": re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)/?"),
+    "hirist": re.compile(r"/j/(?:[^/]*-)?(\d+)(?:\.html)?/?"),
+}
+_JOB_LINKS = {
+    "linkedin": "https://linkedin.com/jobs/view/{}",
+    "hirist": "https://hirist.com/j/{}",
+}
 
 
 def _host(url: str) -> str:
@@ -69,19 +77,19 @@ def employer_host(url: str) -> str:
 
 def external_id_from_url(url: str) -> str | None:
     """The site's own job ID, where the link format is known."""
-    if identify_site(url) != "linkedin":
-        return None
+    site = identify_site(url)
     parts = urlsplit(url.strip())
-    if match := _LINKEDIN_PATH.fullmatch(parts.path):
+    if site in _JOB_PATHS and (match := _JOB_PATHS[site].fullmatch(parts.path)):
         return match[1]
-    return parse_qs(parts.query).get("currentJobId", [None])[0]
+    # A LinkedIn search has the selected job in its address.
+    return parse_qs(parts.query).get("currentJobId", [None])[0] if site == "linkedin" else None
 
 
 def canonical_url(url: str) -> str:
     """One stable form per job link, for comparing. Open the original link instead."""
     host = _host(url)
-    if identify_site(url) == "linkedin" and (job_id := external_id_from_url(url)):
-        return f"https://linkedin.com/jobs/view/{job_id}"
+    if job_id := external_id_from_url(url):
+        return _JOB_LINKS[identify_site(url)].format(job_id)
 
     parts = urlsplit(url.strip())
     params = sorted(

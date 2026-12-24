@@ -7,7 +7,14 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page
 
-from job_copilot.automation.job_page import JobPageError, page_address, posted_time, read_job
+from job_copilot.automation import job_page
+from job_copilot.automation.job_page import (
+    JobPageError,
+    page_address,
+    posted_time,
+    read_job,
+    stays_logged_out,
+)
 
 LINKEDIN = "https://www.linkedin.com/jobs/view/123/"
 NAUKRI = "https://www.naukri.com/job-listings-ai-engineer-acme-pune-0-to-3-years-171226930212"
@@ -103,6 +110,35 @@ def test_naukri_shows_the_experience_only_beside_the_description(site: Callable[
     stated = job_data(description="<p>Needs 5+ years.</p>")
     job = read_job(site({NAUKRI: title + stated}), NAUKRI)
     assert job.description == "Needs 5+ years."
+
+
+def test_hirist_writes_dates_places_and_experience_in_its_own_way(
+    site: Callable[..., Page],
+) -> None:
+    link = "https://www.hirist.com/j/acme-ai-engineer-7"
+    data = job_data(
+        title="Acme - AI Engineer",
+        datePosted="17-12-2026",
+        jobLocation=[{"address": {"addressLocality": "Gurgaon/Pune/Others"}}],
+        experienceRequirements={"monthsOfExperience": 36},
+    )
+    job = read_job(site({link: data}), link)
+    assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme")
+    assert job.posting.location == "Gurgaon, Pune"
+    assert job.posting.posted_at is not None
+    assert job.posting.posted_at.astimezone().date() == date(2026, 12, 17)
+    assert job.description.endswith("Experience: 3+ years")
+
+
+def test_a_page_may_need_a_moment_to_notice_the_login(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = "https://www.hirist.com/j/ai-engineer-7"
+    button = "<button id=b>Login</button>"
+    late = "<script>setTimeout(() => document.getElementById('b').remove(), 600)</script>"
+    assert not stays_logged_out(site({link: button + late}), link)
+    monkeypatch.setattr(job_page, "LOGIN_CHECK_SECONDS", 0.3)
+    assert stays_logged_out(site({link: button}), link)
 
 
 @pytest.mark.parametrize(

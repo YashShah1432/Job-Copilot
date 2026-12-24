@@ -4,10 +4,10 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 8 is complete: `uv run job-copilot` opens the dashboard, which does everything the commands do.
-Still to do with the user: confirm the resume points (Resume page), connect Gmail (Accounts page), then
-make a first real application. Next: step 9 in [SPEC.md](SPEC.md), the other 11 portals one at a time, then
-Greenhouse links, Workday and Keka. The user wants all 13 portals supported, and the build order followed
+Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist is done; next
+is Instahyre, then Cutshort, Weekday, Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
+Y Combinator, and after them Greenhouse links, Workday and Keka. Still to do with the user: confirm the
+resume points (Resume page), log in to Hirist (Accounts page), and make a first real application. The user wants all 13 portals supported, and the build order followed
 without skipping steps.
 
 ## Architecture Decisions
@@ -49,7 +49,7 @@ without skipping steps.
 
 ## Known Issues / Tech Debt
 
-- Naukri shows only the day of posting, so there a job from yesterday counts as within 24 hours. It can
+- Naukri and Hirist show only the day of posting, so there a job from yesterday counts as within 24 hours. It can
   be up to 47 hours old. LinkedIn shows hours, so there the limit is exact.
 - Indeed is in the list of portals, but its search is not built yet. It may block automated visits.
 - Some base resume points are drafts waiting for the user to confirm them (`confirmed: false`).
@@ -86,6 +86,9 @@ without skipping steps.
 - Not tested: a site's own "Are you sure?" box while the user submits.
 - `gpt-oss-20b` answered about half of all requests with nothing once the JD schema got one more field.
   Test any change to `Requirements` or its instructions with repeated real requests.
+- **Hirist was only tried without an account.** Not tested: its login, and what its Apply button does. It
+  is assumed to send the resume saved in the user's Hirist profile, so the user is told to check that.
+- Hirist can only be asked for the last 3 days, so most of its results are then dropped by the age limit.
 - Saved logins work on Windows only.
 - Model prices are fixed in `core/budget.py`; update them if Groq changes its prices.
 - Portal terms restrict automation, so accounts carry some risk of restriction.
@@ -93,6 +96,9 @@ without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-24: Added Hirist, now at `hirist.com`: search, job pages, login and duplicates that only show once
+  the company is known. A job skipped on one site is not offered again from another. Tried on its real
+  public pages without an account.
 - 2026-12-24: Closed the gaps in steps 1 to 8 before starting step 9: minimum pay, saved answers found by
   meaning, everything in the resume and profile editable in the dashboard, the Groq key on the Accounts
   page, short titles such as "ML", and a clear message when JobCopilot is already open. Tried with real AI

@@ -226,7 +226,7 @@ async function todayPage() {
       !info.ai_ready && todo("Add your Groq key", "It is needed to read job descriptions.", "Add it", "#accounts"),
       info.unconfirmed.length > 0 && todo("Check your resume points",
         `Some points for ${info.unconfirmed.join(" and ")} were drafted for you. Applying starts once you confirm them.`, "Check them", "#resume"),
-      info.portals.some((p) => p.enabled && p.has_search && !p.logged_in)
+      !info.portals.some((p) => p.enabled && p.has_search && p.logged_in)
         && todo("Log in to your job sites", "Once per site. You log in yourself, in a browser window.", "Log in", "#accounts"),
     ].filter(Boolean);
     fill(setup, h("h2", {}, "Before you can apply"), ...steps);
@@ -445,7 +445,7 @@ async function accountsPage() {
     h("div", { class: "row spread" }, h("h2", {}, portal(p.key)),
       h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, !p.has_search ? "Coming later" : p.logged_in ? "Logged in" : "Not logged in")),
     p.has_search && h("p", { class: "soft small" }, p.logged_in ? "Log in again only if the site logged you out."
-      : "A browser window opens. You type your password there, and JobCopilot never sees it."),
+      : "A browser window opens. You log in there yourself, and JobCopilot never sees your password."),
     p.has_search && h("div", {}, button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in ? "" : "go")));
   const ready = info.portals.filter((p) => p.has_search);
   const later = info.portals.filter((p) => !p.has_search);

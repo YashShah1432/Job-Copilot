@@ -34,6 +34,7 @@ DRAFT_PREFIX = "DRAFT_"
 PORTAL_LOGINS = {
     "linkedin": "https://www.linkedin.com/login",
     "naukri": "https://www.naukri.com/nlogin/login",
+    "hirist": "https://www.hirist.com/",
 }
 PRACTICE_FORM = Path(__file__).parent / "templates" / "practice_form.html"
 # Answered by JobCopilot itself, so no request leaves the computer.
@@ -63,7 +64,7 @@ def log_in(site: str) -> int:
         with open_browser() as context:
             page = context.new_page()
             page.goto(url, wait_until="domcontentloaded")
-            say("Log in in the browser window, with your email and password.")
+            say("Log in in the browser window with your email, not with Google.")
             if site not in PORTAL_LOGINS:
                 wait_for_enter(page, "This site is not known, so JobCopilot cannot see when.")
             elif not _wait_for_login(context, url):

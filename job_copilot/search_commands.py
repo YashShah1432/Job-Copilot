@@ -8,7 +8,7 @@ from playwright.sync_api import BrowserContext, Error
 
 from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
-from job_copilot.automation.job_page import is_logged_out
+from job_copilot.automation.job_page import stays_logged_out
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
 from job_copilot.browser_commands import browser_problem
 from job_copilot.console import say
@@ -50,7 +50,8 @@ def find_jobs(site: str) -> int:
                 try:
                     login = vault.load(portal)
                     if login is None:
-                        say(f"\nLog in first. Run: job-copilot --login {portal}")
+                        say(f"\nNot logged in to {portal}. Log in, or turn it off in the settings.")
+                        say(f"Run: job-copilot --login {portal}")
                         problems += 1
                         continue
                     with open_browser(login) as context:
@@ -86,13 +87,13 @@ def _search(
     chosen = store.titles_to_search(portal, titles, config.max_searches_per_run)
     for number, title in enumerate(chosen):
         if number:
-            current_page(context).wait_for_timeout(PAUSE_MS)
+            current_page(context).wait_for_timeout(PAUSE_MS * SEARCH_PAGES[portal].pause_factor)
         address = SEARCH_PAGES[portal].address(title, config, profile)
         problem = open_page(context, address)
         if problem is RunState.PAUSED_BLOCKED:
             say("  The site is limiting visits or checking for robots. Try again much later.")
             return False
-        if problem is RunState.PAUSED_LOGIN or is_logged_out(current_page(context), address):
+        if problem is RunState.PAUSED_LOGIN or stays_logged_out(current_page(context), address):
             say(f"  You are not logged in. Run: job-copilot --login {portal}")
             return False
         results = read_results(current_page(context), portal, now)

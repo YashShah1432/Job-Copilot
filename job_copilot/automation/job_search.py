@@ -25,6 +25,8 @@ class SearchPage:
     card: str
     # JavaScript that turns one card into {url, title, company, location, posted}.
     read: str
+    # How much longer than usual to wait between pages, if the site asks for it.
+    pause_factor: int = 1
 
 
 def _linkedin_address(title: str, config: Config, _: Profile) -> str:
@@ -44,6 +46,18 @@ def _naukri_address(title: str, config: Config, profile: Profile) -> str:
     if limit is not None and (age := next((a for a in _NAUKRI_AGES if a * 24 >= limit), None)):
         query["jobAge"] = str(age)
     return f"https://www.naukri.com/{path}-jobs?{urlencode(query, quote_via=quote)}"
+
+
+def _hirist_address(title: str, config: Config, profile: Profile) -> str:
+    words = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    query = {"query": words}
+    if profile.years_experience is not None:
+        # Jobs that ask for at most this many years.
+        query |= {"minexp": "0", "maxexp": str(int(profile.years_experience))}
+    limit = config.posted_within_hours
+    if limit is not None and limit <= 72:
+        query["posting"] = "3"  # days, the shortest choice
+    return f"https://www.hirist.com/search/{words}?{urlencode(query)}&page=0"
 
 
 SEARCH_PAGES = {
@@ -73,6 +87,23 @@ SEARCH_PAGES = {
             posted: text('.job-post-day'),
           };
         }""",
+    ),
+    "hirist": SearchPage(
+        _hirist_address,
+        ".joblist-card-v2",
+        # No company is shown. The title holds a save icon after its text.
+        """card => {
+          const part = name => card.querySelector(`[data-testid=${name}]`);
+          const link = card.querySelector("a[href*='/j/']");
+          const places = part('job_location')?.textContent.split('/') ?? [];
+          return {
+            url: link && link.origin + link.pathname,
+            title: part('job_title')?.firstChild?.textContent,
+            location: places.filter(place => !/^others?$/i.test(place.trim())).join(', '),
+            posted: part('date_posted')?.textContent,
+          };
+        }""",
+        pause_factor=2,  # its robots.txt asks for 10 seconds
     ),
 }
 

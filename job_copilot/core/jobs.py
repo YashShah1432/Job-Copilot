@@ -119,7 +119,7 @@ class JobStore:
             if job_id is None:
                 job_id = self._insert(posting, status, now)
             else:
-                self._fill_blanks(job_id, posting, now)
+                job_id = self._complete(job_id, posting, now)
             self._conn.execute(
                 """INSERT INTO job_sources
                      (job_id, portal, ats_type, external_id,
@@ -246,9 +246,10 @@ class JobStore:
                WHERE canonical_url = ? OR (portal = ? AND external_id = ?)""",
             (canonical, posting.portal, external_id),
         ).fetchone()
-        if row:
-            return int(row["job_id"])
+        return int(row["job_id"]) if row else self._same_identity(posting)
 
+    def _same_identity(self, posting: JobPosting, but_not: int = 0) -> int | None:
+        """A job with the same company, title and city."""
         identity = (
             normalise_company(posting.company),
             normalise(posting.title),
@@ -258,11 +259,42 @@ class JobStore:
             return None
         candidates = self._conn.execute(
             """SELECT id, posted_at, deadline_at FROM jobs
-               WHERE company_norm = ? AND title_norm = ? AND location_norm = ?
+               WHERE company_norm = ? AND title_norm = ? AND location_norm = ? AND id != ?
                ORDER BY id DESC""",
-            identity,
+            (*identity, but_not),
         )
         return next((int(c["id"]) for c in candidates if not self._is_repost(c, posting)), None)
+
+    def _complete(self, job_id: int, posting: JobPosting, now: str) -> int:
+        """Add what was not known yet. If that shows it is another known job, return that one."""
+        job = self.get(job_id)
+        if posting.company and not job["company"]:
+            # Some search results show no company, so a duplicate only shows now.
+            other = self._same_identity(posting, but_not=job_id)
+            if other is not None and job["status"] in (
+                JobStatus.DISCOVERED,
+                JobStatus.READY,
+                JobStatus.SKIPPED_FILTER,
+            ):
+                self._merge(job_id, other)
+                job_id = other
+            elif job["title"] == f"{posting.company} - {posting.title}":
+                self._conn.execute(
+                    "UPDATE jobs SET title = ?, title_norm = ? WHERE id = ?",
+                    (posting.title, normalise(posting.title), job_id),
+                )
+        self._fill_blanks(job_id, posting, now)
+        return job_id
+
+    def _merge(self, job_id: int, other: int) -> None:
+        """Make one job out of two. Nobody has worked on the first one yet."""
+        for table in ("job_sources", "tailored_resumes"):
+            self._conn.execute(
+                f"UPDATE {table} SET job_id = ? WHERE job_id = ?",  # noqa: S608 - fixed names
+                (other, job_id),
+            )
+        self._conn.execute("DELETE FROM job_events WHERE job_id = ?", (job_id,))
+        self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
 
     def _is_repost(self, job: sqlite3.Row, posting: JobPosting) -> bool:
         """Whether the dates show a separate opening. Missing dates prove nothing."""

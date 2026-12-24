@@ -66,6 +66,47 @@ def test_blank_details_never_match_each_other(db: sqlite3.Connection) -> None:
     assert store.record(elsewhere(**blank)).is_new
 
 
+def found_without_company(**changes: Any) -> JobPosting:
+    values = {"portal": "hirist", "url": "https://www.hirist.com/j/acme-x-5", "external_id": None}
+    return posting(**(values | {"title": "Acme - Software Engineer", "company": ""} | changes))
+
+
+def test_a_duplicate_is_noticed_once_the_company_is_known(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    first = store.record(posting())
+    store.set_status(first.job_id, JobStatus.APPLIED)
+    found = store.record(found_without_company())
+    assert found.is_new
+
+    known = found_without_company(title=posting().title, company=posting().company)
+    assert store.record(known).job_id == first.job_id
+    assert store.count_by_status() == {"APPLIED": 1}
+    assert store.find(known.url) == first.job_id
+    # Reading it again changes nothing.
+    assert store.record(known).job_id == first.job_id
+
+
+def test_the_page_corrects_a_title_that_was_found_with_the_company_in_it(
+    db: sqlite3.Connection,
+) -> None:
+    store = JobStore(db)
+    job_id = store.record(found_without_company()).job_id
+    store.record(found_without_company(title="Software Engineer", company="Acme"))
+    assert (store.get(job_id)["title"], store.get(job_id)["company"]) == (
+        "Software Engineer",
+        "Acme",
+    )
+
+
+def test_a_job_the_user_works_on_is_never_merged(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    store.record(posting())
+    started = store.record(found_without_company()).job_id
+    store.set_status(started, JobStatus.AWAITING_REVIEW)
+    known = found_without_company(title=posting().title, company=posting().company)
+    assert store.record(known).job_id == started
+
+
 def test_symbols_in_titles_matter(db: sqlite3.Connection) -> None:
     store = JobStore(db)
     store.record(posting(title="C++ Developer"))
