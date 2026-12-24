@@ -4,11 +4,11 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist and
-Instahyre are done; next is Cutshort, then Weekday, Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
-Y Combinator, and after them Greenhouse links, Workday and Keka. Still to do with the user: confirm the
-resume points (Resume page), log in to Hirist and Instahyre (Accounts page), and make a first real application. The user wants all 13 portals supported, and the build order followed
-without skipping steps.
+Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist and Instahyre
+are done; next is Cutshort, then Weekday, Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
+Y Combinator, and after them Greenhouse links, Workday and Keka. Still to do with the user: log in to Hirist
+and Instahyre (Accounts page), and make a first real application. The user wants all 13 portals supported,
+and the build order followed without skipping steps.
 
 ## Architecture Decisions
 
@@ -54,7 +54,6 @@ without skipping steps.
 - Naukri and Hirist show only the day of posting, so there a job from yesterday counts as within 24 hours. It can
   be up to 47 hours old. LinkedIn shows hours, so there the limit is exact.
 - Indeed is in the list of portals, but its search is not built yet. It may block automated visits.
-- Some base resume points are drafts waiting for the user to confirm them (`confirmed: false`).
 - The grounding check compares words, not meaning. Users must read each resume before sending it. One of ten
   trial summaries claimed "product deployments and scalability" and passed.
 - In those ten real requests the AI rewrote only the summary. It copied every point and just reordered them.
@@ -106,6 +105,7 @@ without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-24: The user confirmed all resume points, so applications are no longer held back by them.
 - 2026-12-24: The dashboard notices when JobCopilot was updated while it was open, and offers a Restart button.
   A second start had only reopened the old page. Starting is 3.5 seconds faster, and Ctrl+C no longer
   prints an error. Tried with a real update and restart on a separate copy.
