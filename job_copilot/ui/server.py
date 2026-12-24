@@ -1,7 +1,10 @@
 """The dashboard's local server: who may use it, and the page itself."""
 
+import contextlib
 import secrets
 import socket
+import subprocess
+import sys
 import threading
 import webbrowser
 from collections.abc import Awaitable, Callable
@@ -20,7 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from job_copilot import __version__
 from job_copilot.console import say
-from job_copilot.core.health import HealthReport, run_health_checks
+from job_copilot.core.health import HealthReport, code_state, run_health_checks
 from job_copilot.ui.api import SHOWN_ERRORS, router
 from job_copilot.ui.runs import Runner
 
@@ -50,6 +53,7 @@ def create_app(launch_token: str | None = None) -> FastAPI:
         title="JobCopilot", version=__version__, docs_url=None, redoc_url=None, openapi_url=None
     )
     app.state.runner = Runner()
+    app.state.code = code_state()
     app.state.launch_token = launch_token
     session = secrets.token_urlsafe(32)
 
@@ -126,28 +130,41 @@ def _is_running() -> bool:
 
 
 def _is_taken() -> bool:
+    # Trying to connect would take Windows two seconds if nothing is there.
     with closing(socket.socket()) as probe:
-        probe.settimeout(1)
-        return probe.connect_ex((HOST, PORT)) == 0
+        try:
+            probe.bind((HOST, PORT))
+        except OSError:
+            return True
+    return False
 
 
 def serve() -> int:
     """Run the dashboard until the user stops it, and open it in their browser."""
-    if _is_running():
+    if _is_taken():
+        if not _is_running():
+            say(
+                f"Another program uses port {PORT}, which JobCopilot needs. Close it and try again."
+            )
+            return 1
         say("JobCopilot is already open, so its page was opened again.")
-        say("To start it anew, press Ctrl+C in the window where it runs.")
+        say("If it was updated since then, press Restart on that page.")
         webbrowser.open(f"http://{HOST}:{PORT}/")
         return 0
-    if _is_taken():
-        say(f"Another program uses port {PORT}, which JobCopilot needs. Close it and try again.")
-        return 1
     say("The dashboard opens in your browser. Keep this window open, and press Ctrl+C to end it.")
     token = secrets.token_urlsafe(32)
     # The access log would contain the token.
-    config = uvicorn.Config(
-        create_app(token), host=HOST, port=PORT, log_level="warning", access_log=False
+    app = create_app(token)
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=HOST, port=PORT, log_level="warning", access_log=False)
     )
-    server = uvicorn.Server(config)
+    must_restart = threading.Event()
+
+    def restart() -> None:
+        must_restart.set()
+        server.should_exit = True
+
+    app.state.restart = restart
 
     def open_when_ready() -> None:
         while not server.started:
@@ -159,8 +176,20 @@ def serve() -> int:
     threading.Thread(target=open_when_ready, daemon=True).start()
     try:
         server.run()
+    except KeyboardInterrupt:  # Ctrl+C, once everything is closed
+        return 0
     except SystemExit:
         return 1
     finally:
         finished.set()
-    return 0
+    return _run_updated_program() if must_restart.is_set() else 0
+
+
+def _run_updated_program() -> int:
+    """Run the dashboard with the new code in this same window, until the user ends it."""
+    command = [sys.executable, "-P", "-m", "job_copilot.main"]
+    process = subprocess.Popen(command)  # noqa: S603 - fixed arguments
+    while True:
+        # Ctrl+C reaches both programs, and the new one then ends by itself.
+        with contextlib.suppress(KeyboardInterrupt):
+            return process.wait()

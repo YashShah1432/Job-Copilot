@@ -22,6 +22,7 @@ from job_copilot.compiler.latex import LatexError, build_one_page_pdf
 from job_copilot.core.application_email import EmailError, load_gmail_account
 from job_copilot.core.budget import AiBudget
 from job_copilot.core.database import DATABASE_NAME, open_database, transaction, utc_text
+from job_copilot.core.health import code_state
 from job_copilot.core.job_list import VIEWS, export_csv, job_details, list_jobs
 from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
@@ -144,6 +145,20 @@ def _works(load: Callable[[], object]) -> bool:
         return load() is not None
     except (AiError, EmailError, ValueError):
         return False
+
+
+@router.get("/update")
+def update(request: Request) -> dict[str, bool]:
+    """Whether the program was updated after this copy of it was started."""
+    return {"outdated": code_state() != request.app.state.code}
+
+
+@router.post("/restart")
+def restart(request: Request) -> dict[str, bool]:
+    if _runner(request).snapshot()["state"] != "IDLE":
+        raise HTTPException(409, "JobCopilot is still working. Stop that first, then restart.")
+    request.app.state.restart()
+    return {"restarting": True}
 
 
 @router.get("/run")

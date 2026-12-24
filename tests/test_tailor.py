@@ -37,6 +37,7 @@ def test_a_truthful_rewrite_is_used_and_moved_first() -> None:
         "Led a team that cleaned 10,000+ records using Python.",
         "",
         "Cleaned 10,000+ records.",
+        "Cleaned many records using Python.",
         "Cleaned 10,000+ records using Python " + "very carefully " * 20,
     ],
 )

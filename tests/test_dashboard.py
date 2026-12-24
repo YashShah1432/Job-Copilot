@@ -2,6 +2,7 @@
 
 import json
 import socket
+import subprocess
 import threading
 import time
 import webbrowser
@@ -18,6 +19,7 @@ from playwright.sync_api import Browser, expect
 
 from job_copilot.ai.groq_client import load_ai_settings
 from job_copilot.console import ask_user, say
+from job_copilot.core import health
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
@@ -303,6 +305,64 @@ def test_a_second_start_opens_the_page_of_the_first(
     assert "Another program" in capsys.readouterr().out
 
 
+def test_a_running_copy_notices_an_update_and_restarts_when_idle(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    restarts: list[bool] = []
+    client.app.state.restart = lambda: restarts.append(True)  # type: ignore[attr-defined]
+    assert client.get("/api/update").json() == {"outdated": False}
+    monkeypatch.setattr(api, "code_state", lambda: "new code")
+    assert client.get("/api/update").json() == {"outdated": True}
+
+    runner(client).start("next", lambda: len(ask_user(None, "Wait?")))
+    wait_for(client, "WAITING")
+    assert client.post("/api/restart").status_code == 409
+    assert restarts == []
+    client.post("/api/run/stop")
+    wait_for(client, "IDLE")
+    assert client.post("/api/restart").status_code == 200
+    assert restarts == [True]
+
+
+def test_code_state_follows_the_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(health, "get_bundle_dir", lambda: tmp_path)
+    (tmp_path / "a.py").write_text("x = 1", encoding="utf-8")
+    before = health.code_state()
+    assert health.code_state() == before
+    (tmp_path / "a.py").write_text("x = 2", encoding="utf-8")
+    assert health.code_state() != before
+
+
+def test_restart_runs_the_new_program_in_the_same_window(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Program:
+        waits = 0
+
+        def __init__(self, command: list[str]) -> None:
+            assert command[-1] == "job_copilot.main"
+            with closing(socket.socket()) as probe:  # the old copy has let go of the port
+                assert probe.connect_ex(("127.0.0.1", server.PORT)) != 0
+
+        def wait(self) -> int:
+            Program.waits += 1
+            if Program.waits == 1:
+                raise KeyboardInterrupt  # Ctrl+C reaches both, so wait for the new one to end
+            return 5
+
+    def press_restart(link: str) -> None:
+        with httpx2.Client(headers={"Origin": link.partition("/?")[0]}, trust_env=False) as page:
+            page.get(link, follow_redirects=True)
+            page.post(f"{link.partition('/?')[0]}/api/restart").raise_for_status()
+
+    with closing(socket.socket()) as probe:
+        probe.bind(("127.0.0.1", 0))
+        monkeypatch.setattr(server, "PORT", probe.getsockname()[1])
+    monkeypatch.setattr(subprocess, "Popen", Program)
+    monkeypatch.setattr(webbrowser, "open", press_restart)
+    assert server.serve() == 5
+
+
 def test_answers_can_be_changed_and_forgotten(client: TestClient, data_dir: Path) -> None:
     with closing(open_database(data_dir / DATABASE_NAME)) as conn:
         AnswerBook(conn, CONTACT, PROFILE).remember("Open to relocating?", "No")
@@ -368,6 +428,30 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
     assert "[object" not in page.locator("main").inner_text()
     assert problems == []
     context.close()
+
+
+def test_the_page_offers_a_restart_after_an_update(
+    address: tuple[str, Runner], browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, _ = address
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    expect(page.get_by_role("heading", name="waiting for you")).to_be_visible()
+    expect(page.locator("#update")).to_be_hidden()
+
+    # A copy from before there was a Restart button.
+    page.route("**/api/update", lambda route: route.fulfill(status=404, json={}))
+    page.goto(f"{url}/#accounts")
+    expect(page.locator("#update")).to_contain_text("Press Ctrl+C")
+    expect(page.get_by_role("button", name="Restart")).to_have_count(0)
+    page.unroute("**/api/update")
+
+    monkeypatch.setattr(api, "code_state", lambda: "new code")
+    page.route("**/api/restart", lambda route: route.fulfill(json={"restarting": True}))
+    page.goto(f"{url}/#settings")
+    page.get_by_role("button", name="Restart").click()
+    expect(page.get_by_role("heading", name="opens again in a new tab")).to_be_visible()
+    page.close()
 
 
 def test_the_page_saves_what_the_user_types(

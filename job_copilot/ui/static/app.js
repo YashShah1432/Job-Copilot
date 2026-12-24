@@ -445,7 +445,7 @@ async function accountsPage() {
     h("div", { class: "row spread" }, h("h2", {}, portal(p.key)),
       h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, !p.has_search ? "Coming later" : p.logged_in ? "Logged in" : "Not logged in")),
     p.has_search && h("p", { class: "soft small" }, p.logged_in ? "Log in again only if the site logged you out."
-      : "A browser window opens. You log in there yourself, and JobCopilot never sees your password."),
+      : "A browser window opens with the site's own login page. Log in there with your email, not with Google. JobCopilot never sees your password."),
     p.has_search && h("div", {}, button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in ? "" : "go")));
   const ready = info.portals.filter((p) => p.has_search);
   const later = info.portals.filter((p) => !p.has_search);
@@ -549,6 +549,23 @@ async function settingsPage() {
   h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings"))));
 }
 
+/** After an update, the copy that is running still has the old code until it is started again. */
+async function showUpdate() {
+  const response = await fetch("/api/update").catch(() => null);
+  const cannotRestart = response?.status === 404; // started before there was a Restart button
+  const outdated = cannotRestart || (response?.ok && (await response.json()).outdated);
+  const box = document.getElementById("update");
+  box.hidden = !outdated;
+  if (!outdated) return;
+  fill(box, h("p", {}, h("b", {}, "JobCopilot was updated. "), cannotRestart
+    ? "Press Ctrl+C in the PowerShell window where it runs, then start it again there." : "Restart it to use the new version."),
+  !cannotRestart && button("Restart", async () => {
+    await api("POST", "/restart");
+    box.hidden = true;
+    fill(view, h("section", { class: "card empty" }, h("h2", {}, "JobCopilot opens again in a new tab"), h("p", {}, "This takes a few seconds. You can then close this one.")));
+  }));
+}
+
 const PAGES = { today: todayPage, jobs: jobsPage, resume: resumePage, answers: answersPage, accounts: accountsPage, settings: settingsPage };
 let leave;
 let visit = 0;
@@ -563,6 +580,7 @@ async function open() {
     if (link.hash === `#${page}`) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   });
   scrollTo(0, 0);
+  showUpdate();
   try {
     const end = await PAGES[page](detail);
     if (mine === visit) leave = end; else end?.();

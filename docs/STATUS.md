@@ -46,6 +46,7 @@ without skipping steps.
 | 2026-12-24 | Pay is read by code, not AI | One more AI field made half of the requests fail |
 | 2026-12-24 | AI only links a form question to a saved one; code checks the details | A wrong match would give a wrong answer |
 | 2026-12-24 | Sites that show their search to visitors are searched without the login | Spares the user's account; same page for everyone |
+| 2026-12-24 | After an update the user presses Restart; it never happens by itself | It could lose unsaved text or a run |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -101,6 +102,10 @@ without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-24: The dashboard notices when JobCopilot was updated while it was open, and offers a Restart button.
+  A second start had only reopened the old page. Starting is 3.5 seconds faster, and Ctrl+C no longer
+  prints an error. Tried with a real update and restart on a separate copy.
+- 2026-12-24: A tailored point must now keep every number of the original.
 - 2026-12-24: Added Instahyre, with posting dates worked out from job numbers. Hirist and Instahyre are now
   searched without a login. Tried with real searches on both sites.
 - 2026-12-24: Added Hirist, now at `hirist.com`: search, job pages, login and duplicates that only show once

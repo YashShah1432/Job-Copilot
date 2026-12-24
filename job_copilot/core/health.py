@@ -1,5 +1,7 @@
 """Environment checks shared by `--check` and the health endpoint. Read-only."""
 
+import contextlib
+import hashlib
 import os
 import shutil
 from importlib.util import find_spec
@@ -30,6 +32,15 @@ def _can_write(path: Path) -> bool:
     while not path.exists() and path != path.parent:
         path = path.parent
     return path.is_dir() and os.access(path, os.W_OK)
+
+
+def code_state() -> str:
+    """Changes when the program's files do, so that a running copy can tell it is out of date."""
+    digest = hashlib.sha256()
+    for path in sorted(get_bundle_dir().rglob("*.py")):
+        with contextlib.suppress(OSError):  # being replaced right now
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
 def run_health_checks() -> HealthReport:

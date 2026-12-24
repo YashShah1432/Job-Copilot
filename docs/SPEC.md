@@ -185,7 +185,7 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
    skills. Name, phone, email and links are never sent.
 3. **Grounding check in code.** The original text is kept wherever a proposal has a number, tool,
    name or level of responsibility that its own source entry lacks, or claims the job's title.
-   A rewritten point must keep its opening verb ("Contributed to" cannot become "Built") and about
+   A rewritten point must keep every number, its opening verb ("Contributed to" cannot become "Built") and about
    the same length. The summary is at most three lines.
    Employers, roles, dates, degrees and the list of skills can never change. The check works on words,
    so subtle changes of meaning can pass; the user reviews every resume.
@@ -313,6 +313,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | --- | --- |
 | `GET /api/health` | `{status, version, checks[]}` |
 | `GET /api/overview` | Counts, today's applications and AI cost, and what is still to set up |
+| `GET /api/update`; `POST /api/restart` | Whether the program changed since it was started; start it again in the same window, 409 during a run |
 | `GET /api/run?after=n` | State, open question, and messages from number n; asked every second in a run |
 | `POST /api/run` | Start `search`, `next`, `apply`, `login` or `practice`; 409 if one is running |
 | `POST /api/run/{answer,stop}` | Answer the open question; stop the run |

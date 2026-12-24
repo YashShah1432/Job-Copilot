@@ -137,8 +137,9 @@ def apply_draft(
             fits = len(original) * 0.8 <= len(text) <= len(original) * 1.1 + 10
             # The opening verb says how much the user did: "Contributed to" must not become "Built".
             same_start = normalise(text).split()[:1] == normalise(original).split()[:1]
-            # Numbers must come from the same point, not just the same job.
-            same_numbers = _numbers(text) <= _numbers(original)
+            # Numbers must come from the same point, not just the same job, and none may be lost:
+            # they are what a recruiter notices first.
+            same_numbers = _numbers(text) == _numbers(original)
             truthful = fits and same_start and same_numbers and is_supported(text, facts, terms)
             chosen[source] = text if truthful else original
         rest = [text for n, text in enumerate(entry.bullets) if n not in chosen]
