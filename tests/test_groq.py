@@ -45,7 +45,8 @@ class Groq:
         self.budget = AiBudget(db, Decimal(1))
         settings = AiSettings(api_key=SecretStr(KEY))
         http = httpx2.Client(transport=httpx2.MockTransport(self._reply))
-        self.read = JobReader(GroqClient(settings, self.budget, http, self.waits.append))
+        self.client = GroqClient(settings, self.budget, http, self.waits.append)
+        self.read = JobReader(self.client)
 
     def _reply(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -12,8 +13,11 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from job_copilot.core.budget import AiBudget
+from job_copilot.core.vault import VaultError, read_encrypted, write_encrypted
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
+MODELS_URL = "https://api.groq.com/openai/v1/models"
+KEY_FILE = "groq.secret"
 ATTEMPTS = 3
 MAX_WAIT_SECONDS = 60
 
@@ -29,7 +33,10 @@ class AiSettings(BaseModel):
 
 
 def load_ai_settings(data_dir: Path) -> AiSettings:
-    """Read settings from environment variables, then `.env` in the data folder."""
+    """Read settings from environment variables, then `.env` in the data folder.
+
+    A key saved in the dashboard is the newest choice of the user, so it comes first.
+    """
     values = dotenv_values(data_dir / ".env") | os.environ
     names = {
         "api_key": "GROQ_API_KEY",
@@ -37,9 +44,28 @@ def load_ai_settings(data_dir: Path) -> AiSettings:
         "tailor_model": "GROQ_TAILOR_MODEL",
     }
     found = {field: value for field, name in names.items() if (value := values.get(name))}
+    if (data_dir / KEY_FILE).exists():
+        try:
+            found["api_key"] = read_encrypted(data_dir / KEY_FILE, KEY_FILE).decode()
+        except (OSError, VaultError) as error:
+            raise AiError("The saved Groq key cannot be read. Enter it again.") from error
     if "api_key" not in found:
         raise AiError(f"GROQ_API_KEY is missing. Add it to {data_dir / '.env'}")
     return AiSettings.model_validate(found)
+
+
+def save_api_key(data_dir: Path, typed: str, http: httpx2.Client) -> None:
+    """Test a key with a free request and save it in encrypted form. It is never shown again."""
+    key = re.sub(r"\s", "", typed).removeprefix("GROQ_API_KEY=").strip("\"'")
+    if not re.fullmatch(r"gsk_[A-Za-z0-9]{20,}", key):
+        raise AiError("That is not a Groq key. It starts with gsk_. Nothing was saved.")
+    try:
+        status = http.get(MODELS_URL, headers={"Authorization": f"Bearer {key}"}).status_code
+    except httpx2.RequestError as error:
+        raise AiError("Could not connect to Groq. Nothing was saved.") from error
+    if status != 200:
+        raise AiError(f"Groq did not accept the key (error {status}). Nothing was saved.")
+    write_encrypted(data_dir / KEY_FILE, KEY_FILE, key.encode())
 
 
 def strict_schema(model: type[BaseModel]) -> dict[str, Any]:
@@ -142,7 +168,9 @@ class GroqClient:
                 elif response.status_code >= 500:
                     problem = f"Groq is unavailable (error {response.status_code})."
                 elif response.status_code == 401:
-                    raise AiError("Groq rejected the API key. Check GROQ_API_KEY.")
+                    raise AiError(
+                        "Groq rejected the API key. Check GROQ_API_KEY, or enter a new one."
+                    )
                 else:
                     code, message = _error_details(response)
                     if code != "json_validate_failed":

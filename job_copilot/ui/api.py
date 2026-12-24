@@ -7,11 +7,12 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx2
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, SecretStr
 
-from job_copilot.ai.groq_client import AiError, load_ai_settings
+from job_copilot.ai.groq_client import AiError, load_ai_settings, save_api_key
 from job_copilot.ai.resume_tailor import MAX_PROJECTS
 from job_copilot.apply_commands import apply_to_job, apply_to_next
 from job_copilot.automation.job_search import SEARCH_PAGES
@@ -56,6 +57,10 @@ class Points(BaseModel):
 
 class AnswerText(BaseModel):
     answer: str = Field(min_length=1)
+
+
+class GroqKey(BaseModel):
+    key: SecretStr
 
 
 class GmailPassword(BaseModel):
@@ -254,6 +259,15 @@ def read_resume() -> Resume | None:
     return _resume()
 
 
+@router.put("/resume")
+def write_resume(changed: Resume) -> Resume:
+    """Save everything but the points of jobs, which `write_points` saves with a confirmation."""
+    data_dir = get_user_data_dir()
+    changed.experience = load_resume(data_dir).experience
+    save_resume(data_dir, changed)
+    return changed
+
+
 @router.get("/resume.pdf")
 def general_resume() -> Response:
     """The base resume as one page, made on request and not saved."""
@@ -316,5 +330,12 @@ def connect_gmail(gmail: GmailPassword) -> dict[str, bool]:
     return {"gmail": True}
 
 
+@router.post("/groq")
+def connect_groq(groq: GroqKey) -> dict[str, bool]:
+    with httpx2.Client(timeout=30) as http:
+        save_api_key(get_user_data_dir(), groq.key.get_secret_value(), http)
+    return {"ai_ready": True}
+
+
 # Their messages are written for the user and never contain secrets.
-SHOWN_ERRORS = (EmailError, LatexError, VaultError, ValueError)
+SHOWN_ERRORS = (AiError, EmailError, LatexError, VaultError, ValueError)

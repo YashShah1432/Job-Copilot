@@ -6,7 +6,7 @@ const PORTALS = {
   internshala: "Internshala", unstop: "Unstop", ycombinator: "Y Combinator",
 };
 const STATUSES = {
-  DISCOVERED: "Found", READY: "Checked, suits you", IN_PROGRESS: "In progress", AWAITING_REVIEW: "To confirm",
+  DISCOVERED: "Found", READY: "Checked, suits you", AWAITING_REVIEW: "To confirm",
   FAILED: "Could not be read", SKIPPED_FILTER: "Does not suit you", SKIPPED_BY_USER: "You skipped it",
   APPLIED: "Applied",
 };
@@ -14,7 +14,7 @@ const REASONS = {
   BLACKLISTED_COMPANY: "Company you excluded", SENIORITY_TAG: "Senior role", TITLE_MISMATCH: "Different role",
   TOO_OLD: "Posted too long ago", EXCLUDED_KEYWORD: "Has a word you excluded", EXPERIENCE_MISMATCH: "Experience",
   EDUCATION_MISMATCH: "Education", WORK_MODE_MISMATCH: "Work mode", LOCATION_MISMATCH: "Location",
-  AUTHORISATION_MISMATCH: "Work permit", NOTICE_MISMATCH: "Notice period", SKILLS_MISMATCH: "Missing skills",
+  AUTHORISATION_MISMATCH: "Work permit", NOTICE_MISMATCH: "Notice period", PAY_MISMATCH: "Pay too low", SKILLS_MISMATCH: "Missing skills",
 };
 const TASKS = {
   search: "Looking for new jobs", next: "Going through your jobs", apply: "Working on your link",
@@ -223,7 +223,7 @@ async function todayPage() {
     const steps = [
       !info.has_resume && todo("Add your resume", "Without it, no application can be made.", "Show how", "#resume"),
       !info.has_titles && todo("Choose the roles you want", "The search needs at least one job title.", "Choose", "#settings"),
-      !info.ai_ready && todo("Add your Groq key", "It is read from the .env file in your data folder.", "Show how", "#accounts"),
+      !info.ai_ready && todo("Add your Groq key", "It is needed to read job descriptions.", "Add it", "#accounts"),
       info.unconfirmed.length > 0 && todo("Check your resume points",
         `Some points for ${info.unconfirmed.join(" and ")} were drafted for you. Applying starts once you confirm them.`, "Check them", "#resume"),
       info.portals.some((p) => p.enabled && p.has_search && !p.logged_in)
@@ -343,6 +343,31 @@ async function jobsPage(chosen) {
   await load();
 }
 
+/** Edits a list of similar things, such as projects. `row` makes the fields of one of them. */
+function listEditor(items, noun, blank, row) {
+  const box = h("div", { class: "stack" });
+  function draw() {
+    fill(box, items.map((item, index) => h("div", { class: "item" }, h("div", { class: "fields" }, row(item)),
+      h("button", { type: "button", class: "quiet", onclick: () => { items.splice(index, 1); draw(); } }, `Remove this ${noun}`))),
+    h("div", {}, h("button", { type: "button", onclick: () => { items.push(blank()); draw(); } }, `Add a ${noun}`)));
+  }
+  draw();
+  return box;
+}
+
+const textField = (data, key, label, props = {}) => h("label", { class: props.wide ? "wide" : undefined }, h("b", {}, label),
+  h("input", { value: data[key] ?? "", type: props.type, required: props.required, onchange: (event) => {
+    const text = event.target.value.trim();
+    data[key] = props.type === "number" ? (text ? Number(text) : null) : text;
+  } }));
+
+const pointsField = (data, label) => h("label", { class: "wide" }, h("b", {}, label), h("textarea", {
+  rows: "3", value: data.bullets.join("\n\n"),
+  onchange: (event) => { data.bullets = splitPoints(event.target.value); },
+}), h("p", { class: "hint" }, "Leave an empty line between two points."));
+
+const splitPoints = (text) => text.split(/\n\s*\n/).map((point) => point.replace(/\s+/g, " ").trim()).filter(Boolean);
+
 async function resumePage() {
   const resume = await api("GET", "/resume");
   if (!resume) {
@@ -354,8 +379,7 @@ async function resumePage() {
   const experience = resume.experience.map((job, index) => {
     const text = h("textarea", { "aria-label": `Points for ${job.company}`, rows: "4", value: job.bullets.join("\n\n") });
     const save = (confirmed) => async () => {
-      const bullets = text.value.split(/\n\s*\n/).map((bullet) => bullet.trim()).filter(Boolean);
-      await api("PUT", `/resume/experience/${index}`, { company: job.company, bullets, confirmed });
+      await api("PUT", `/resume/experience/${index}`, { company: job.company, bullets: splitPoints(text.value), confirmed });
       toast(confirmed ? "Saved. Every point is confirmed." : "Saved.");
       await resumePage();
     };
@@ -370,13 +394,32 @@ async function resumePage() {
   fill(view, 
     head("Resume", "Each application gets its own one-page version. It only rewords what is written here.",
       h("a", { class: "button", href: "/api/resume.pdf", target: "_blank" }, "See it as a page")),
-    h("section", { class: "card stack" }, h("div", {}, h("h2", {}, contact.name),
-      h("p", { class: "soft" }, [contact.email, contact.phone, contact.city].join(", "))), h("p", {}, resume.summary)),
     ...experience,
-    h("section", { class: "card stack" }, h("h2", {}, "Projects"), resume.projects.map((project) =>
-      h("details", {}, h("summary", {}, project.name), h("ul", {}, project.bullets.map((bullet) => h("li", {}, bullet)))))),
-    h("section", { class: "card stack" }, h("h2", {}, "Skills"), h("dl", { class: "facts" },
-      resume.skills.map((group) => [h("dt", {}, group.name), h("dd", {}, group.skills.join(", "))]))));
+    h("form", { class: "stack", onsubmit: press(async () => {
+      document.activeElement?.blur();
+      await api("PUT", "/resume", resume);
+      toast("Saved. New resumes use this.");
+    }) },
+    h("section", { class: "card stack" }, h("h2", {}, "About you"), h("div", { class: "fields" },
+      textField(contact, "name", "Name", { required: true }), textField(contact, "email", "Email", { required: true, type: "email" }),
+      textField(contact, "phone", "Phone", { required: true }), textField(contact, "city", "City"),
+      h("label", { class: "wide" }, h("b", {}, "Summary"), h("textarea", { rows: "3", value: resume.summary,
+        onchange: (event) => { resume.summary = event.target.value.replace(/\s+/g, " ").trim(); } })))),
+    h("section", { class: "card stack" }, h("h2", {}, "Projects"),
+      h("p", { class: "soft" }, "The two that suit a job best are used for it."),
+      listEditor(resume.projects, "project", () => ({ name: "", link: null, technologies: [], bullets: [] }), (project) => [
+        textField(project, "name", "Name", { required: true, wide: true }),
+        h("div", { class: "wide" }, h("div", { class: "label" }, "Technologies"), tagEditor(project.technologies, "technologies")),
+        pointsField(project, "Points")])),
+    h("section", { class: "card stack" }, h("h2", {}, "Skills"),
+      listEditor(resume.skills, "group", () => ({ name: "", skills: [] }), (group) => [
+        textField(group, "name", "Group", { required: true, wide: true }),
+        h("div", { class: "wide" }, h("div", { class: "label" }, "Skills"), tagEditor(group.skills, "skills"))])),
+    h("section", { class: "card stack" }, h("h2", {}, "Education"),
+      listEditor(resume.education, "school", () => ({ institution: "", degree: "", dates: "", location: "" }), (school) => [
+        textField(school, "institution", "School", { required: true }), textField(school, "degree", "Degree", { required: true }),
+        textField(school, "dates", "Dates"), textField(school, "location", "Place")])),
+    h("div", { class: "save" }, h("span", {}, "Write only what is true."), h("button", { class: "go" }, "Save resume"))));
 }
 
 async function answersPage(answers) {
@@ -397,6 +440,7 @@ async function answersPage(answers) {
 async function accountsPage() {
   const info = await api("GET", "/overview");
   const password = h("input", { type: "password", autocomplete: "off", "aria-label": "Gmail app password", required: true });
+  const groqKey = h("input", { type: "password", autocomplete: "off", "aria-label": "Groq API key", required: true });
   const site = (p) => h("section", { class: "card stack" },
     h("div", { class: "row spread" }, h("h2", {}, portal(p.key)),
       h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, !p.has_search ? "Coming later" : p.logged_in ? "Logged in" : "Not logged in")),
@@ -417,9 +461,17 @@ async function accountsPage() {
       }) },
       h("label", {}, h("b", {}, "App password for ", info.email), password),
       h("p", { class: "hint" }, "16 letters from ", h("a", { href: "https://myaccount.google.com/apppasswords", target: "_blank", rel: "noopener noreferrer" }, "Google's app password page"), ". Not your normal password."),
-      h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect"))))),
-    !info.ai_ready && h("section", { class: "card stack" }, h("h2", {}, "Groq key is missing"),
-      h("p", {}, "Add a line GROQ_API_KEY=... to the .env file in your data folder, then reload this page.")),
+      h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect")))),
+      h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Groq (AI)"),
+        h("span", { class: `badge ${info.ai_ready ? "" : "wait"}` }, info.ai_ready ? "Key saved" : "Needed")),
+      h("p", { class: "soft small" }, "Reads job descriptions and rewords your resume, within your daily limit."),
+      h("form", { class: "stack", onsubmit: press(async () => {
+        await api("POST", "/groq", { key: groqKey.value });
+        toast("The key works."); await accountsPage();
+      }) },
+      h("label", {}, h("b", {}, info.ai_ready ? "New API key" : "API key"), groqKey),
+      h("p", { class: "hint" }, "Starts with gsk_. Make one on ", h("a", { href: "https://console.groq.com/keys", target: "_blank", rel: "noopener noreferrer" }, "Groq's key page"), "."),
+      h("div", {}, h("button", {}, info.ai_ready ? "Replace" : "Save"))))),
     h("section", { class: "card stack" }, h("h2", {}, "Coming later"),
       h("p", { class: "soft" }, `${later.map((p) => portal(p.key)).join(", ")}. They are added one at a time.`)));
 }
@@ -466,10 +518,14 @@ async function settingsPage() {
     h("div", { class: "wide" }, h("div", { class: "label" }, "Work mode"), h("div", { class: "row checks" },
       ["Remote", "Hybrid", "Onsite"].map((mode) => check(mode, config.work_modes.includes(mode), toggle(config.work_modes, mode))))),
     number(config, "posted_within_hours", "Posted within (hours)", "Older jobs are always skipped.", { min: "1" }),
+    number(config, "min_pay_lakhs", "Minimum pay (lakhs a year)", "Leave empty for any. Jobs that do not state pay are kept.", { step: "0.1" }),
+    number(config, "min_experience", "Minimum experience (years)", "Jobs for people with less are skipped.", { step: "0.5", required: true }),
     number(config, "max_experience", "Maximum experience (years)", "Jobs that ask for more are skipped.", { step: "0.5" }),
     number(config, "min_skill_match", "Skills you must have (%)", "Share of the required skills.", { scale: 100, step: "5", required: true }),
     h("div", { class: "wide" }, check("I am a fresher: skip senior, lead and manager roles", config.fresher_mode, (on) => { config.fresher_mode = on; }),
-      h("p", { class: "hint" }, "Jobs that do not mention experience are never skipped for that."))),
+      h("p", { class: "hint" }, "Jobs that do not mention experience are never skipped for that.")),
+    h("details", { class: "wide" }, h("summary", {}, "Words that make a role senior"), h("div", { class: "stack" },
+      tags(config, "seniority_tags", "Senior words"), tags(config, "seniority_exceptions", "Allowed anyway")))),
   group("Jobs you do not want",
     tags(config, "blacklisted_companies", "Companies"), tags(config, "excluded_keywords", "Words in the description")),
   group("Links to do first", tags(config, "priority_urls", "Job links", "They are opened before the jobs from the search, in this order.")),
@@ -478,7 +534,12 @@ async function settingsPage() {
     number(profile, "full_time_years", "Full-time experience (years)", "Without internships.", { step: "0.5" }),
     number(profile, "notice_period_days", "Notice period (days)"),
     h("label", {}, h("b", {}, "City you live in"), h("input", { value: profile.current_location, onchange: (event) => { profile.current_location = event.target.value.trim(); } })),
-    tags(profile, "skills", "Skills", "Only skills you really have. Jobs are compared with these.")),
+    tags(profile, "skills", "Skills", "Only skills you really have. Jobs are compared with these."),
+    tags(profile, "work_authorised_countries", "Countries you may work in"),
+    h("div", { class: "wide" }, h("div", { class: "label" }, "Education, newest first"),
+      listEditor(profile.education, "degree", () => ({ degree: "", field: "", institution: "", graduation_year: null }), (school) => [
+        textField(school, "degree", "Degree", { required: true }), textField(school, "field", "Subject"),
+        textField(school, "institution", "College"), textField(school, "graduation_year", "Graduation year", { type: "number" })]))),
   group("Pace and cost",
     number(config, "max_applications_per_day", "Applications per site and day", "More can get your account restricted.", required),
     number(config, "max_searches_per_run", "Roles searched each time", "The others follow next time.", required),

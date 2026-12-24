@@ -25,7 +25,7 @@ from job_copilot.automation.browser import BrowserError, current_page, open_brow
 from job_copilot.automation.form_filler import upload_file
 from job_copilot.automation.job_page import JobPageError, is_logged_out, page_address, read_job
 from job_copilot.automation.naukri import replace_profile_resume
-from job_copilot.browser_commands import browser_problem, show_report
+from job_copilot.browser_commands import browser_problem, match_answers, show_report
 from job_copilot.commands import print_requirements, write_resume_pdf
 from job_copilot.compiler.latex import LatexError
 from job_copilot.console import YES_NO, ask_user, say
@@ -305,7 +305,7 @@ def _apply(
                 )
                 _prepare_email(data_dir, resume.contact, address, posting.title, body, pdf)
             elif not on_naukri:
-                book = AnswerBook(conn, resume.contact, profile)
+                book = AnswerBook(conn, resume.contact, profile, match_answers(client))
                 fill_open_form(context, book, show_report, company=posting.company, resume=pdf)
         except (BrowserError, Error, ValueError) as error:
             say(browser_problem(error) if isinstance(error, Error) else error)

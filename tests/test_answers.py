@@ -100,6 +100,29 @@ def test_long_answers_stay_with_the_company(book: AnswerBook) -> None:
     assert book.find("Tell us about yourself", company="Other") == []
 
 
+def test_answers_are_found_by_meaning(db: sqlite3.Connection) -> None:
+    asked: list[tuple[list[str], list[str]]] = []
+
+    def match(new: list[str], saved: list[str]) -> dict[str, str]:
+        asked.append((new, saved))
+        return {"Willing to relocate?": "Are you open to relocating?"}
+
+    book = AnswerBook(db, CONTACT, PROFILE, match)
+    questions = ["Willing to relocate?", "Shift timing?", "Full name", "Gender", ""]
+    book.prepare(questions, "Acme")
+    assert asked == []  # nothing saved yet, so nothing to compare
+    book.remember("Are you open to relocating?", "Yes")
+    book.remember("Why us?", "The team.", company="Other")
+
+    book.prepare(questions, "Acme")
+    # Only unknown questions are sent, never personal ones or those of other companies.
+    assert asked == [(["Willing to relocate?", "Shift timing?"], ["Are you open to relocating?"])]
+    assert book.find("Willing to relocate?", "Acme") == ["Yes"]
+    assert book.find("Shift timing?", "Acme") == []
+    book.prepare(questions, "Acme")
+    assert len(asked) == 1  # each question is paid for once
+
+
 PERSONAL = [
     "Gender",
     "What is your race/ethnicity?",

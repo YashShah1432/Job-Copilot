@@ -2,6 +2,7 @@
 
 import re
 import sqlite3
+from collections.abc import Callable
 
 from job_copilot.core.database import transaction, utc_text
 from job_copilot.core.jobs import normalise_company
@@ -45,33 +46,70 @@ _FACTS = {
 }
 
 
+# Finds, for new questions, the saved questions that mean the same.
+type Match = Callable[[list[str], list[str]], dict[str, str]]
+
+
 def is_personal(question: str) -> bool:
     """Whether only the user may answer this."""
     return bool(_PERSONAL.search(normalise(question)))
 
 
 class AnswerBook:
-    def __init__(self, conn: sqlite3.Connection, contact: Contact, profile: Profile) -> None:
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        contact: Contact,
+        profile: Profile,
+        match: Match | None = None,
+    ) -> None:
         self._conn = conn
         self._facts = _facts(contact, profile)
         self.full_name = contact.name
+        self._match = match
+        # New question to the saved one with the same meaning, or None if there is none.
+        self._same: dict[tuple[str, str], str | None] = {}
+
+    def prepare(self, questions: list[str], company: str = "") -> None:
+        """Compare the questions that are not known with the saved ones, all in one go."""
+        employer = normalise_company(company)
+        new = {
+            normalise(q): q
+            for q in questions
+            if not is_personal(q) and (normalise(q), employer) not in self._same
+        }
+        new = {text: q for text, q in new.items() if text and not self.find(q, company)}
+        rows = self._conn.execute(
+            "SELECT question FROM qa_memory WHERE company_norm IN ('', ?) ORDER BY updated_at DESC",
+            (employer,),
+        )
+        saved = [row["question"] for row in rows]
+        if not (self._match and new and saved):
+            return
+        found = self._match(list(new.values()), saved)
+        for text, question in new.items():
+            self._same[text, employer] = found.get(question)
 
     def find(self, question: str, company: str = "") -> list[str]:
         """Possible wordings of the answer, best first. Empty if it is not known for certain."""
-        text = normalise(question)
+        text, employer = normalise(question), normalise_company(company)
         if not text or is_personal(question):
             return []
-        row = self._conn.execute(
-            "SELECT answer FROM qa_memory WHERE question_norm = ? AND company_norm IN ('', ?)"
-            " ORDER BY company_norm DESC LIMIT 1",
-            (text, normalise_company(company)),
-        ).fetchone()
-        if row:
-            return [row["answer"]]
+        if saved := self._saved(text, employer):
+            return saved
         for fact, pattern in _FACTS.items():
             if re.fullmatch(pattern, text):
                 return self._facts.get(fact, [])
-        return []
+        same = self._same.get((text, employer))
+        return self._saved(normalise(same), employer) if same else []
+
+    def _saved(self, text: str, employer: str) -> list[str]:
+        row = self._conn.execute(
+            "SELECT answer FROM qa_memory WHERE question_norm = ? AND company_norm IN ('', ?)"
+            " ORDER BY company_norm DESC LIMIT 1",
+            (text, employer),
+        ).fetchone()
+        return [row["answer"]] if row else []
 
     def remember(
         self, question: str, answer: str, company: str = "", *, long_text: bool = False

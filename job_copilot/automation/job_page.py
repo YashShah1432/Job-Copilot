@@ -103,6 +103,8 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
     shown = _NAUKRI_YEARS.search(page.title()) if site == "naukri" else None
     if shown and not _YEARS.search(description):
         description += f"\n\nExperience: {shown[1]}"
+    if pay := _pay(data.get("baseSalary")):
+        description += f"\n\nPay: {pay}"
     employer = data.get("hiringOrganization")
     name = employer.get("name") if isinstance(employer, dict) else employer
     return JobPage(
@@ -137,6 +139,21 @@ def _job_postings(script: str) -> Iterator[dict[str, Any]]:
             if item.get("@type") in ("JobPosting", ["JobPosting"]):
                 yield item
             waiting += [item["@graph"]] if "@graph" in item else []
+
+
+def _pay(salary: object) -> str:
+    """Such as "300000 to 600000 INR per year". Empty if the site gives no numbers."""
+    value = salary.get("value") if isinstance(salary, dict) else None
+    if not isinstance(salary, dict) or not isinstance(value, dict):
+        return ""
+    amounts = []
+    for name in ("minValue", "maxValue", "value"):
+        text = str(value.get(name) or "").replace(",", "")
+        if re.fullmatch(r"\d+(?:\.\d+)?", text) and float(text) > 0:
+            amounts.append(f"{float(text):.0f}")
+    unit = str(value.get("unitText") or salary.get("unitText") or "year").lower()
+    currency = salary.get("currency") or ""
+    return f"{' to '.join(dict.fromkeys(amounts))} {currency} per {unit}" if amounts else ""
 
 
 def _cities(places: object) -> list[str]:

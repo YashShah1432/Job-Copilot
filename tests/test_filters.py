@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 
 from job_copilot.core.filters import Listing, Reason, check_listing, check_requirements
+from job_copilot.core.pay import find_pay
 from job_copilot.core.requirements import (
     AnyOfSkills,
     Authorisation,
@@ -192,6 +193,54 @@ def test_authorisation_and_notice() -> None:
     assert jd_reason(authorisation=Authorisation(countries=["India"], quote="q")) is None
     assert jd_reason(notice=Notice(max_days=15, quote="q")) == Reason.NOTICE_MISMATCH
     assert jd_reason(notice=Notice(max_days=30, quote="q")) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "lakhs"),
+    [
+        ("CTC: 3 - 4 LPA", 4),
+        ("CTC: 3.5 - 6 LPA plus bonus up to 9 lakh. We raised 40 crore.", 6),
+        ("Salary: 8 to 12 lakhs per annum", 12),
+        ("Salary up to 4.5L", 4.5),
+        ("Package ₹4,50,000 p.a. Know Selenium.", 4.5),
+        ("Pay: 300000 to 600000 INR per year", 6),
+        ("Salary Rs. 25,000 per month", 3),
+        ("Stipend 15k-20k p.m.", 2.4),
+        ("Stipend of 10k per month for 3 months. Then a CTC of 6 LPA.", 6),
+        ("Salary 90k to 1.2 lakh per year", 1.2),
+        ("Pay is Rs. 500 per hour", None),
+        ("Salary Rs. 50,000", None),
+        ("Salary: $60,000 per year", None),
+        ("Salary: best in the industry", None),
+        ("We serve 5 lakh customers in 2026.\nPackage design skills.", None),
+        ("3 years of experience. 12 months contract.", None),
+        ("", None),
+    ],
+)
+def test_pay_is_read_from_the_description(text: str, lakhs: float | None) -> None:
+    pay = find_pay(f"We build apps.\n{text}\nApply now.")
+    assert (pay and pay.lakhs_per_year) == (None if lakhs is None else pytest.approx(lakhs))
+
+
+def test_only_a_stated_lower_pay_is_skipped() -> None:
+    picky = CONFIG.model_copy(update={"min_pay_lakhs": 5})
+    assert listing_reason(picky, "CTC: 3 - 4 LPA") == Reason.PAY_MISMATCH
+    assert listing_reason(picky, "CTC: 4 - 6 LPA") is None
+    assert listing_reason(picky, "Python and SQL.") is None
+    assert listing_reason(CONFIG, "CTC: 3 - 4 LPA") is None  # no minimum set
+
+
+@pytest.mark.parametrize(
+    ("wanted", "title"),
+    [
+        ("Machine Learning Engineer", "AI/ML Engineer"),
+        ("ML Engineer", "Machine Learning Developer"),
+        ("Generative AI Engineer", "GenAI Engineer"),
+        ("Gen AI Developer", "Generative AI Engineer"),
+    ],
+)
+def test_short_and_long_titles_are_the_same(wanted: str, title: str) -> None:
+    assert listing_reason(Config(job_titles=[wanted]), title=title) is None
 
 
 def test_unknowns_never_cause_a_skip_but_are_noted() -> None:

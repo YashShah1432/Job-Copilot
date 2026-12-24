@@ -105,6 +105,25 @@ def test_naukri_shows_the_experience_only_beside_the_description(site: Callable[
     assert job.description == "Needs 5+ years."
 
 
+@pytest.mark.parametrize(
+    ("salary", "shown"),
+    [
+        (
+            {"currency": "INR", "value": {"minValue": 300000, "maxValue": "6,00,000"}},
+            "Pay: 300000 to 600000 INR per year",
+        ),
+        ({"currency": "INR", "value": {"value": "Not disclosed"}}, None),
+        ({"currency": "INR", "value": {"minValue": 0, "maxValue": 0}}, None),
+        ("hidden", None),
+    ],
+)
+def test_published_pay_becomes_part_of_the_description(
+    site: Callable[..., Page], salary: object, shown: str | None
+) -> None:
+    lines = read_job(site({NAUKRI: job_data(baseSalary=salary)}), NAUKRI).description.splitlines()
+    assert (lines[-1] == shown) if shown else not any("Pay" in line for line in lines)
+
+
 def test_the_more_link_is_not_part_of_the_description(site: Callable[..., Page]) -> None:
     html = (
         "<title>ML Engineer | Acme | LinkedIn</title><p>About the job</p><p>Python</p><p>… more</p>"

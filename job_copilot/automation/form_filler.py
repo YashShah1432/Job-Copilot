@@ -37,7 +37,10 @@ def fill_form(page: Page, book: AnswerBook, company: str, resume: Path | None) -
 
         left = []
         done = {field.question for field in filled}
-        for field in read_form(page):
+        fields = read_form(page)
+        typed = [f for f in fields if not f.value and f.kind not in ("file", "checkbox")]
+        book.prepare([f.question for f in typed], company)
+        for field in fields:
             if field.value or (field.kind == "file" and field.question in done):
                 continue
             answers = [] if is_personal(field.question) else book.find(field.question, company)

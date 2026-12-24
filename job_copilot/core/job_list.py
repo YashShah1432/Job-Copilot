@@ -11,7 +11,7 @@ from job_copilot.core.jobs import JobStatus
 
 PAGE_SIZE = 50
 VIEWS: dict[str, tuple[JobStatus, ...]] = {
-    "review": (JobStatus.AWAITING_REVIEW, JobStatus.IN_PROGRESS),
+    "review": (JobStatus.AWAITING_REVIEW,),
     "applied": (JobStatus.APPLIED,),
     "skipped": (JobStatus.SKIPPED_FILTER, JobStatus.SKIPPED_BY_USER),
     "failed": (JobStatus.FAILED,),

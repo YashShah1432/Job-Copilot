@@ -51,6 +51,8 @@ class Config(_Settings):
     fresher_mode: bool = False
     seniority_tags: list[str] = Field(default_factory=lambda: list(SENIORITY_TAGS))
     seniority_exceptions: list[str] = ["lead generation", "management trainee"]
+    # In lakhs of rupees per year. Only jobs that state a lower pay are skipped.
+    min_pay_lakhs: float | None = Field(default=None, ge=0)
     # Share of a job's required skills the user must have.
     min_skill_match: float = Field(default=0.5, ge=0, le=1)
     repost_window_days: int = Field(default=45, ge=0)

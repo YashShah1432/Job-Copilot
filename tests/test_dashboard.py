@@ -4,23 +4,26 @@ import json
 import socket
 import threading
 import time
+import webbrowser
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 from playwright.sync_api import Browser, expect
 
+from job_copilot.ai.groq_client import load_ai_settings
 from job_copilot.console import ask_user, say
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.resume import load_resume
 from job_copilot.core.settings import Config, load_settings, save_settings
-from job_copilot.ui import api
+from job_copilot.ui import api, server
 from job_copilot.ui.runs import Runner
 from job_copilot.ui.server import create_app
 from tests.resume_data import RESUME
@@ -244,6 +247,62 @@ def test_resume_points_are_corrected_and_confirmed(client: TestClient, data_dir:
     assert client.get("/api/overview").json()["unconfirmed"] == []
 
 
+def test_the_rest_of_the_resume_can_be_edited(client: TestClient, data_dir: Path) -> None:
+    resume = client.get("/api/resume").json()
+    resume["summary"] = "New summary."
+    resume["projects"][0]["technologies"] = ["Go"]
+    # Points of jobs need their own confirmation, so they cannot slip in here.
+    resume["experience"][0] |= {"bullets": ["Led 40 people."], "confirmed": True}
+    assert client.put("/api/resume", json=resume).status_code == 200
+    saved = load_resume(data_dir)
+    assert (saved.summary, saved.projects[0].technologies) == ("New summary.", ["Go"])
+    assert not saved.experience[0].confirmed
+    assert saved.experience[0].bullets == RESUME.experience[0].bullets
+
+
+def test_a_groq_key_is_tested_saved_encrypted_and_never_returned(
+    client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status = 401
+    real = httpx2.Client
+
+    def fake(**_: object) -> httpx2.Client:
+        return real(transport=httpx2.MockTransport(lambda _: httpx2.Response(status)))
+
+    monkeypatch.setattr(httpx2, "Client", fake)
+    key = "gsk_" + "a1" * 15
+    for wrong in ("hello", key):
+        response = client.post("/api/groq", json={"key": wrong})
+        assert response.status_code == 422
+        assert wrong not in response.text
+    assert not client.get("/api/overview").json()["ai_ready"]
+
+    status = 200
+    response = client.post("/api/groq", json={"key": f" GROQ_API_KEY={key} "})
+    assert response.json() == {"ai_ready": True}
+    assert load_ai_settings(data_dir).api_key.get_secret_value() == key
+    assert key.encode() not in (data_dir / "groq.secret").read_bytes()
+
+
+def test_a_second_start_opens_the_page_of_the_first(
+    address: tuple[str, Runner], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", opened.append)
+    monkeypatch.setattr(server, "PORT", int(address[0].rpartition(":")[2]))
+    assert server.serve() == 0
+    assert opened == [f"{address[0]}/"]
+    assert "already open" in capsys.readouterr().out
+
+    with closing(socket.socket()) as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        monkeypatch.setattr(server, "PORT", other.getsockname()[1])
+        monkeypatch.setattr(server, "_is_running", lambda: False)
+        assert server.serve() == 1
+    assert "Another program" in capsys.readouterr().out
+
+
 def test_answers_can_be_changed_and_forgotten(client: TestClient, data_dir: Path) -> None:
     with closing(open_database(data_dir / DATABASE_NAME)) as conn:
         AnswerBook(conn, CONTACT, PROFILE).remember("Open to relocating?", "No")
@@ -323,9 +382,21 @@ def test_the_page_saves_what_the_user_types(
     page.get_by_label("Add to Roles").press("Enter")
     page.get_by_label("Remove AI Engineer").click()
     page.get_by_label("Skills you must have").fill("55")
+    page.get_by_label("Minimum pay").fill("4.5")
+    page.get_by_role("button", name="Add a degree").click()
+    page.get_by_label("Degree", exact=True).last.fill("Diploma")
     page.get_by_role("button", name="Save settings").click()
     expect(page.locator("#toast")).to_contain_text("Saved")
+    profile = json.loads((data_dir / "profile.json").read_text(encoding="utf-8"))
+    assert [school["degree"] for school in profile["education"]] == ["B.Tech", "Diploma"]
     config = json.loads((data_dir / "config.json").read_text(encoding="utf-8"))
     assert config["job_titles"] == ["Data Analyst"]
     assert config["min_skill_match"] == 0.55
+    assert config["min_pay_lakhs"] == 4.5
+
+    page.goto(f"{url}/#resume")
+    page.get_by_label("Points", exact=False).last.fill("First\npoint.\n\nSecond point.")
+    page.get_by_role("button", name="Save resume").click()
+    expect(page.locator("#toast")).to_contain_text("New resumes use this")
+    assert load_resume(data_dir).projects[-1].bullets == ["First point.", "Second point."]
     context.close()

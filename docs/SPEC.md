@@ -97,7 +97,7 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 
 ## 3. Verification
 
-Free rules (company, title, age, keywords) run first. Only then does the LLM extract structured
+Free rules (company, title, age, keywords, pay) run first. Only then does the LLM extract structured
 requirements from the JD; code, not the LLM, makes the decision. Every skip stores a reason code and
 the JD text that caused it. The LLM must quote the JD for each requirement; anything it cannot support
 with real JD text is dropped. An unchanged JD is read, and paid for, once.
@@ -117,13 +117,14 @@ skills, education, graduation year, location, notice period, work authorisation)
 | Work authorisation | JD requires a status the user lacks | `AUTHORISATION_MISMATCH` |
 | Excluded keywords | JD contains a dealbreaker | `EXCLUDED_KEYWORD` |
 | Notice period, age of post | Outside the user's limits, if set | `NOTICE_MISMATCH`, `TOO_OLD` |
-| Pay (not built yet) | Below the user's minimum, if set | `PAY_MISMATCH` |
+| Pay | The highest pay the JD states, in rupees, is below `min_pay_lakhs`, if set | `PAY_MISMATCH` |
 
 - **The JD wins over portal metadata.** If the card says 0-2 years and the JD says 3+, use 3+.
 - **Experience example:** 1 year against "3 years required" is skipped; 1 year against "0-2" proceeds.
 - **Internships** count towards a minimum, unless the JD excludes them. They never make someone too
   experienced: with 1 year of internships and `full_time_years` 0, a "0 years" fresher job proceeds.
 - **Required vs preferred:** only required conditions can cause a skip.
+- **Pay** is read by plain code, before any AI. An unclear amount, or one in another currency, never skips.
 - **Not stated:** proceed and note it on the job. A missing value is never a mismatch. A job that does
   not mention experience is skipped only for another reason, such as a senior title in fresher mode.
 - **Priority links** are verified too. The user can choose "Process anyway" on any skipped job.
@@ -148,7 +149,7 @@ Filter skips store a hash of the config and profile. If either changes, those jo
 
 | Setting | Default | Used for | Price per 1M tokens (in / out) |
 | --- | --- | --- | --- |
-| `GROQ_MODEL` | `openai/gpt-oss-20b` | JD extraction, title and answer matching | $0.17 / $0.36 |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` | JD extraction, matching form questions | $0.17 / $0.36 |
 | `GROQ_TAILOR_MODEL` | `openai/gpt-oss-120b` | Resume tailoring | $0.33 / $0.71 |
 
 Checked against Groq's documentation on 2026-12-22. Both support strict JSON-schema output.
@@ -164,7 +165,8 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
   on tokens, plus the maximum output. If that could pass the limit, the request is not sent.
 - Afterwards the real token usage replaces the reservation. Unfinished requests stay counted.
 - Models without a known price are refused.
-- At the limit the run stops at `PAUSED_BUDGET` and tells the user the amount used and the reset time.
+- At the limit the run stops and tells the user the amount used and when it resets.
+- The key comes from `.env`, or from the Accounts page, which tests it and saves it encrypted.
 - Only JobCopilot's own usage is counted, not other apps using the same Groq key.
 
 ### Tailored resume, one per application
@@ -202,8 +204,10 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
   the user submits. So a form is only opened after the job has been verified.
 
 ### Answer memory
-- Exact match of the question, ignoring case and punctuation. Matching by meaning with AI, at
-  confidence >= 0.85, is not built yet.
+- First an exact match of the question, ignoring case and punctuation. The rest are compared by meaning
+  in one AI request per form step, at confidence >= 0.85. Only questions are sent, never answers.
+- Code then checks each AI match: numbers, "current" or "expected", "not", and the skill in a question
+  about experience must be the same in both. Without AI, unknown questions are left to the user.
 - What the user types into a field that was left blank is remembered.
 - Company-specific answers ("Why us?") and long texts are reused only for that company.
 - Legal, consent, diversity and declaration questions are never auto-filled or stored.
@@ -219,7 +223,6 @@ reason for a pause is `PAUSED_LOGIN`, `PAUSED_UNKNOWN_FIELD`, `PAUSED_BLOCKED` (
 | Status | Processed again? |
 | --- | --- |
 | `DISCOVERED`, `READY` | Yes, next in the pipeline |
-| `IN_PROGRESS` | Becomes `FAILED` if the app restarts |
 | `AWAITING_REVIEW` | After a restart, ask the user whether they submitted it |
 | `FAILED` | Yes, when the user retries |
 | `SKIPPED_FILTER` | Only if config or profile changed, or the user overrides |
@@ -227,7 +230,7 @@ reason for a pause is `PAUSED_LOGIN`, `PAUSED_UNKNOWN_FIELD`, `PAUSED_BLOCKED` (
 
 ## 6. Database (SQLite, `job_copilot.db`)
 
-SQLite is the source of truth; JSON and CSV are exports. Times are UTC ISO-8601.
+SQLite is the source of truth; CSV is an export. Times are UTC ISO-8601.
 
 ```sql
 CREATE TABLE jobs (
@@ -310,9 +313,10 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/jobs/export` | CSV; cells that Excel would run as formulas are defused |
 | `GET /api/resumes/{id}.pdf` | A tailored resume |
 | `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
-| `GET /api/resume`, `/api/resume.pdf`; `PUT /api/resume/experience/{n}` | Base resume; correct and confirm points |
+| `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |
+| `PUT /api/resume/experience/{n}` | Correct and confirm the points of one job |
 | `GET /api/answers`; `PUT, DELETE /api/answers/{id}` | Answer memory |
-| `POST /api/gmail` | Test and save the app password; it is never returned |
+| `POST /api/gmail`, `/api/groq` | Test and save the app password or the AI key; they are never returned |
 
 ## 8. v1 non-goals
 

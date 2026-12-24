@@ -43,6 +43,8 @@ without skipping steps.
 | 2026-12-23 | The Gmail app password is saved encrypted by `--gmail` | Safer than plain text in `.env` |
 | 2026-12-24 | The dashboard asks for news every second instead of using an event stream | Simpler, survives reloads |
 | 2026-12-24 | The dashboard opens in the system browser until packaging | No new dependency yet |
+| 2026-12-24 | Pay is read by code, not AI | One more AI field made half of the requests fail |
+| 2026-12-24 | AI only links a form question to a saved one; code checks the details | A wrong match would give a wrong answer |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -58,7 +60,7 @@ without skipping steps.
 - Groq's docs conflict on limits for paid accounts (one table: 100 requests/day, 8K tokens/minute).
 - The $1 limit cannot see spending by other apps on the same Groq key.
 - Title matching is by words only; there is no AI check for equivalent titles.
-- There is no minimum-pay filter yet.
+- Pay is found by wording, so an unusual way of writing it is missed. Such jobs are kept.
 - Existing data in `~/.job-copilot` predates this repo. Import only reads it.
   The 40 imported entries are failed LinkedIn links with no company or title.
 - Cookies saved there by the earlier tool are not encrypted, and this app does not use them.
@@ -70,8 +72,8 @@ without skipping steps.
 - Not tested: `--gmail` and saving a draft with a real Gmail account.
 - LinkedIn's search is read in its new "AI-powered" layout only. If the user is moved back to the old
   one, or a site changes its cards, the search reports "no results".
-- The dashboard cannot yet change education, work permits, projects, skills in the resume, AI models or the
-  Groq key. Those are still edited in the files in the data folder.
+- A first resume must still be made as a file, and job entries can only be added there. The AI models are
+  set in `.env`.
 - A run that is reading a slow page stops only when that page has loaded.
 - LinkedIn does not show the needed experience in its results, so such jobs are ruled out by `--next`.
 - The email check compares words, so it cannot notice a project described as work for an employer. The
@@ -82,7 +84,8 @@ without skipping steps.
   guard. None is known.
 - Google may refuse sign-in in an automated browser. Log in with email and password instead.
 - Not tested: a site's own "Are you sure?" box while the user submits.
-- Questions are matched word for word; matching by meaning is not built yet.
+- `gpt-oss-20b` answered about half of all requests with nothing once the JD schema got one more field.
+  Test any change to `Requirements` or its instructions with repeated real requests.
 - Saved logins work on Windows only.
 - Model prices are fixed in `core/budget.py`; update them if Groq changes its prices.
 - Portal terms restrict automation, so accounts carry some risk of restriction.
@@ -90,6 +93,10 @@ without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-24: Closed the gaps in steps 1 to 8 before starting step 9: minimum pay, saved answers found by
+  meaning, everything in the resume and profile editable in the dashboard, the Groq key on the Accounts
+  page, short titles such as "ML", and a clear message when JobCopilot is already open. Tried with real AI
+  requests on made-up text.
 - 2026-12-24: Added the dashboard: Today, Jobs, Resume, Answers, Accounts and Settings, with live messages
   and buttons for every question. The local API is protected by a one-time launch token, a cookie and an
   Origin check. `priority_urls` are now done first by `--next`. Tried in a real browser with made-up data,

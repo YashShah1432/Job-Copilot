@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 
 from job_copilot.core.jobs import CITY_ALIASES, normalise_company, normalise_location
+from job_copilot.core.pay import find_pay
 from job_copilot.core.requirements import (
     AnyOfSkills,
     Authorisation,
@@ -31,6 +32,7 @@ class Reason(StrEnum):
     LOCATION_MISMATCH = "LOCATION_MISMATCH"
     AUTHORISATION_MISMATCH = "AUTHORISATION_MISMATCH"
     NOTICE_MISMATCH = "NOTICE_MISMATCH"
+    PAY_MISMATCH = "PAY_MISMATCH"
     SKILLS_MISMATCH = "SKILLS_MISMATCH"
 
 
@@ -68,6 +70,9 @@ _TITLE_WORDS = {
     "developer": "engineer",
     "engineering": "engineer",
     "frontend": "front end",
+    "genai": "generative ai",
+    "gen": "generative",
+    "ml": "machine learning",
     "fullstack": "full stack",
     "programmer": "engineer",
     "sde": "software engineer",
@@ -118,6 +123,7 @@ def check_listing(listing: Listing, jd_text: str, config: Config, now: datetime)
         _check_title(listing.title, config)
         _check_age(listing.posted_at, config, now)
         _check_keywords(f"{listing.title}\n{jd_text}", config)
+        _check_pay(jd_text, config)
     except _Mismatch as mismatch:
         return Verdict(mismatch.reason, mismatch.detail)
     return Verdict()
@@ -329,6 +335,17 @@ def _check_notice(needs: Notice, profile: Profile, notes: list[str]) -> None:
             Reason.NOTICE_MISMATCH,
             f"Needs notice within {needs.max_days} days; yours is {profile.notice_period_days}.",
             needs.quote,
+        )
+
+
+def _check_pay(jd_text: str, config: Config) -> None:
+    wanted = config.min_pay_lakhs
+    pay = find_pay(jd_text) if wanted else None
+    if wanted and pay and pay.lakhs_per_year < wanted:
+        raise _Mismatch(
+            Reason.PAY_MISMATCH,
+            f"Pays up to {pay.lakhs_per_year:.3g} lakhs a year; you want {wanted:g}.",
+            pay.quote,
         )
 
 

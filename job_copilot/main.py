@@ -13,6 +13,9 @@ from job_copilot.ui.server import serve
 
 
 def launch_app(argv: Sequence[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")  # an old console may not know every character
     parser = argparse.ArgumentParser(prog="job-copilot")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="check the environment")
@@ -89,7 +92,6 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
 
     if not (get_user_data_dir() / DATABASE_NAME).exists():
         commands.initialise()
-    print("The dashboard opens in your browser. Keep this window open, and press Ctrl+C to end it.")  # noqa: T201
     return serve()
 
 

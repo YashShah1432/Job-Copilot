@@ -1,12 +1,15 @@
 """The dashboard's local server: who may use it, and the page itself."""
 
 import secrets
+import socket
 import threading
 import webbrowser
 from collections.abc import Awaitable, Callable
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx2
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +19,7 @@ from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from job_copilot import __version__
+from job_copilot.console import say
 from job_copilot.core.health import HealthReport, run_health_checks
 from job_copilot.ui.api import SHOWN_ERRORS, router
 from job_copilot.ui.runs import Runner
@@ -112,8 +116,32 @@ def _is_own_page(request: Request) -> bool:
     return origin.scheme == "http" and origin.netloc == request.headers.get("host")
 
 
+def _is_running() -> bool:
+    """Whether another JobCopilot serves the dashboard already."""
+    try:
+        health = httpx2.get(f"http://{HOST}:{PORT}/api/health", timeout=5, trust_env=False)
+        return bool({"status", "version", "checks"} <= health.json().keys())
+    except (httpx2.HTTPError, ValueError, AttributeError):
+        return False
+
+
+def _is_taken() -> bool:
+    with closing(socket.socket()) as probe:
+        probe.settimeout(1)
+        return probe.connect_ex((HOST, PORT)) == 0
+
+
 def serve() -> int:
     """Run the dashboard until the user stops it, and open it in their browser."""
+    if _is_running():
+        say("JobCopilot is already open, so its page was opened again.")
+        say("To start it anew, press Ctrl+C in the window where it runs.")
+        webbrowser.open(f"http://{HOST}:{PORT}/")
+        return 0
+    if _is_taken():
+        say(f"Another program uses port {PORT}, which JobCopilot needs. Close it and try again.")
+        return 1
+    say("The dashboard opens in your browser. Keep this window open, and press Ctrl+C to end it.")
     token = secrets.token_urlsafe(32)
     # The access log would contain the token.
     config = uvicorn.Config(
