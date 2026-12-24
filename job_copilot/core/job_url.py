@@ -44,10 +44,12 @@ _TRACKING_PARAMS = {
 _JOB_PATHS = {
     "linkedin": re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)/?"),
     "hirist": re.compile(r"/j/(?:[^/]*-)?(\d+)(?:\.html)?/?"),
+    "instahyre": re.compile(r"/job-(\d+)-[^/]*/?"),
 }
 _JOB_LINKS = {
     "linkedin": "https://linkedin.com/jobs/view/{}",
     "hirist": "https://hirist.com/j/{}",
+    "instahyre": "https://instahyre.com/job-{}",
 }
 
 

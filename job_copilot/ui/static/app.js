@@ -493,7 +493,7 @@ function tagEditor(values, label) {
 
 async function settingsPage() {
   const [config, profile, info] = await Promise.all([api("GET", "/config"), api("GET", "/profile"), api("GET", "/overview")]);
-  const searched = info.portals.filter((p) => p.has_search).map((p) => portal(p.key)).join(" and ");
+  const searched = info.portals.filter((p) => p.has_search).map((p) => portal(p.key)).join(", ");
   const tags = (data, key, label, hint) => h("div", { class: "wide" }, h("div", { class: "label" }, label), tagEditor(data[key], label), hint && h("p", { class: "hint" }, hint));
   const number = (data, key, label, hint, options = {}) => h("label", {}, h("b", {}, label), h("input", {
     type: "number", min: options.min ?? "0", step: options.step ?? "1", value: data[key] === null ? "" : Math.round(Number(data[key]) * (options.scale ?? 1) * 100) / 100,

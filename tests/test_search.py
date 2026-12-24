@@ -9,6 +9,7 @@ from playwright.sync_api import Page
 
 from job_copilot import apply_commands, search_commands
 from job_copilot.automation import job_search
+from job_copilot.automation.job_page import JobPage, read_job
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobStatus
@@ -58,6 +59,14 @@ def hirist_card(number: int, title: str, place: str, posted: str) -> str:
     )
 
 
+def instahyre_card(number: int, shown: str, slug: str, place: str = "Pune") -> str:
+    return (
+        f"<a id=employer-profile-opportunity href='/job-{number}-{slug}/'>"
+        f"<h2 class=company-name> {shown} </h2>"
+        f"<span class='chip chip-location'><img>{place}</span></a>"
+    )
+
+
 def address(portal: str, title: str = "AI Engineer") -> str:
     return SEARCH_PAGES[portal].address(title, CONFIG, PROFILE)
 
@@ -88,6 +97,9 @@ def test_the_addresses_ask_for_new_jobs_only() -> None:
         "https://www.hirist.com/search/ai-engineer"
         "?query=ai-engineer&minexp=0&maxexp=1&posting=3&page=0"
     )
+    assert address("instahyre").endswith(
+        "&skills=AI%20Engineer&years=1&location=Pune%2CWork%20From%20Home"
+    )
 
 
 def test_cards_are_read(site: Callable[..., Page]) -> None:
@@ -115,6 +127,19 @@ def test_cards_are_read(site: Callable[..., Page]) -> None:
     assert second.work_mode == "Remote"
     assert second.posted_at is not None
     assert second.posted_at.astimezone().date() == TODAY - timedelta(days=2)
+
+    cards = instahyre_card(1, "Acme - AI Engineer - Vision", "ai-engineer-vision-at-acme-pune")
+    cards += instahyre_card(2, "A - B - AI Engineer", "ai-engineer-at-a-b-pune", "Work From Home")
+    cards += instahyre_card(3, "AI Engineer", "unlike-at-acme-pune")
+    found = read_results(site({address("instahyre"): cards}), "instahyre", NOW)
+    assert [(job.company, job.title) for job in found] == [
+        ("Acme", "AI Engineer - Vision"),
+        ("A - B", "AI Engineer"),
+        ("", "AI Engineer"),
+    ]
+    assert found[0].url == "https://www.instahyre.com/job-1-ai-engineer-vision-at-acme-pune/"
+    assert [job.work_mode for job in found] == [None, "Remote", None]
+    assert {job.posted_at for job in found} == {None}
 
 
 def test_only_suitable_new_jobs_are_kept(
@@ -237,6 +262,48 @@ def test_hirist_from_search_to_the_users_own_apply(
     }
     assert any("Hirist can send" in question for question in search.user.asked)
     assert not any("answers are needed" in question for question in search.user.asked)
+
+
+def test_instahyre_dates_are_found_by_opening_a_few_jobs(
+    search: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = CONFIG.model_copy(update={"job_titles": ["AI Engineer", "Data Analyst"]})
+    save_settings(search.data_dir / "config.json", config)
+    names = {number: f"AI Engineer {chr(64 + number)}" for number in range(1, 21)}
+    links = {n: f"https://www.instahyre.com/job-{n}-x-at-acme-pune/" for n in range(1, 31)}
+    cards = [instahyre_card(n, f"Acme - {name}", "x-at-acme-pune") for n, name in names.items()]
+    cards.append(instahyre_card(30, "Acme - Plumber", "x-at-acme-pune"))
+    # The second search finds two of them again, and newer ones that need not be opened.
+    more = [
+        instahyre_card(n, f"Acme - Data Analyst {n}", "x-at-acme-pune") for n in (3, 15, 21, 22)
+    ]
+    pages = {
+        address("instahyre"): "".join(cards),
+        address("instahyre", "Data Analyst"): "".join(more),
+    }
+    for n, link in links.items():
+        day = TODAY if n > 17 else TODAY - timedelta(days=30 - n)
+        pages[link] = job_data(datePosted=day.isoformat())
+    pages[links[19]] = "This job has expired"
+    site(pages)
+    opened = []
+
+    def count_and_read(page: Page, link: str) -> JobPage:
+        opened.append(link)
+        return read_job(page, link)
+
+    monkeypatch.setattr(search_commands, "read_job", count_and_read)
+    search.logged_in = False  # visitors can search too
+    assert launch_app(["--search", "instahyre"]) == 0
+    assert len(opened) <= 6
+    expected = {names[18], names[19], names[20], "Data Analyst 21", "Data Analyst 22"}
+    assert set(jobs(search)) == expected
+    output = capsys.readouterr().out
+    assert "17 TOO_OLD" in output
+    assert "1 TITLE_MISMATCH" in output
 
 
 def test_unsuitable_and_closed_jobs_are_passed_over(

@@ -57,6 +57,9 @@ cannot be automated, hand it to the user and carry on with the run.
 - Titles that mean the same are searched once. Each run searches `max_searches_per_run` (default 5)
   titles per portal, starting with those searched longest ago, with a 5-second pause between pages (10 on
   Hirist, as its robots.txt asks).
+- Hirist and Instahyre show their search to visitors, so it is done without the user's login there.
+- Instahyre's cards show no dates, but a newer job has a higher number. The search opens a few job pages,
+  each ruling out half of the rest, to find where the age limit lies.
 - Title, seniority, company, age and location are checked on the card. Jobs that fail are only counted,
   not saved. The rest are saved as `DISCOVERED`.
 - `--next` opens waiting jobs, newest first and at most 10 per portal, checks the full description, and
@@ -77,7 +80,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **Naukri:** Apply can send the application at once, with the resume in the user's Naukri profile. If
   the user agrees, JobCopilot first replaces that resume with the tailored one. It leaves Naukri's own
   questions to the user.
-- **Hirist:** treated like Naukri, but the user puts the tailored resume in the profile. Its cards show no
+- **Hirist, Instahyre:** treated like Naukri, but the user puts the tailored resume in the profile.
+- **Hirist's** cards show no
   company, only sometimes in the title, so a duplicate may only be noticed when the job page is read.
 - **Resume name:** always `First_Last_Resume.pdf`. The local name shows the company, so it is not sent.
 - **Age:** a portal listing older than `posted_within_hours` (24 for the user) is always skipped, with no
@@ -344,5 +348,5 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 6. One link from start to finish: LinkedIn and Naukri (done)
 7. Job search on LinkedIn and Naukri (done)
 8. Dashboard (done)
-9. Other portals one at a time (Hirist done), then Greenhouse links, Workday and Keka
+9. Other portals one at a time (Hirist and Instahyre done), then Greenhouse links, Workday and Keka
 10. Windows packaging, with its own window (Chromium downloaded on first run)

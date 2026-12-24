@@ -35,6 +35,7 @@ PORTAL_LOGINS = {
     "linkedin": "https://www.linkedin.com/login",
     "naukri": "https://www.naukri.com/nlogin/login",
     "hirist": "https://www.hirist.com/",
+    "instahyre": "https://www.instahyre.com/login/",
 }
 PRACTICE_FORM = Path(__file__).parent / "templates" / "practice_form.html"
 # Answered by JobCopilot itself, so no request leaves the computer.

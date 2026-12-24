@@ -1,5 +1,6 @@
 """`--search`: collect new jobs from the portals. Opens search pages only, slowly."""
 
+import sys
 from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -8,13 +9,14 @@ from playwright.sync_api import BrowserContext, Error
 
 from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
-from job_copilot.automation.job_page import stays_logged_out
+from job_copilot.automation.job_page import JobPageError, read_job, stays_logged_out
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
 from job_copilot.browser_commands import browser_problem
-from job_copilot.console import say
+from job_copilot.console import console, say
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing, check_search_result, title_words
-from job_copilot.core.jobs import JobStore
+from job_copilot.core.job_url import external_id_from_url
+from job_copilot.core.jobs import JobPosting, JobStore
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings
 from job_copilot.core.vault import SessionVault, VaultError
@@ -48,18 +50,19 @@ def find_jobs(site: str) -> int:
             store = JobStore(conn, config.repost_window_days)
             for portal in portals:
                 try:
-                    login = vault.load(portal)
-                    if login is None:
+                    is_public = SEARCH_PAGES[portal].is_public
+                    login = None if is_public else vault.load(portal)
+                    if login is None and not is_public:
                         say(f"\nNot logged in to {portal}. Log in, or turn it off in the settings.")
                         say(f"Run: job-copilot --login {portal}")
                         problems += 1
                         continue
                     with open_browser(login) as context:
-                        if _search(context, portal, titles, store, config, profile):
+                        if not _search(context, portal, titles, store, config, profile):
+                            problems += 1
+                        elif not is_public:
                             # Sites renew their login cookies, so keep the newest ones.
                             vault.save(portal, dict(context.storage_state()))
-                        else:
-                            problems += 1
                 except (BrowserError, Error, VaultError) as error:
                     say(browser_problem(error) if isinstance(error, Error) else error)
                     problems += 1
@@ -80,6 +83,9 @@ def _search(
 ) -> bool:
     """Search for some of the titles. Returns whether the site cooperated."""
     now = datetime.now(UTC)
+    search = SEARCH_PAGES[portal]
+    pause = PAUSE_MS * search.pause_factor
+    known: dict[int, datetime] = {}
     seen: set[str] = set()
     skipped: Counter[str] = Counter()
     new = 0
@@ -87,38 +93,101 @@ def _search(
     chosen = store.titles_to_search(portal, titles, config.max_searches_per_run)
     for number, title in enumerate(chosen):
         if number:
-            current_page(context).wait_for_timeout(PAUSE_MS * SEARCH_PAGES[portal].pause_factor)
-        address = SEARCH_PAGES[portal].address(title, config, profile)
+            current_page(context).wait_for_timeout(pause)
+        address = search.address(title, config, profile)
         problem = open_page(context, address)
         if problem is RunState.PAUSED_BLOCKED:
             say("  The site is limiting visits or checking for robots. Try again much later.")
             return False
-        if problem is RunState.PAUSED_LOGIN or stays_logged_out(current_page(context), address):
+        if problem is RunState.PAUSED_LOGIN or (
+            not search.is_public and stays_logged_out(current_page(context), address)
+        ):
             say(f"  You are not logged in. Run: job-copilot --login {portal}")
             return False
         results = read_results(current_page(context), portal, now)
         store.mark_searched(portal, title)
         say(f"  {title}: {len(results) or 'no'} results")
+        suitable = []
         for posting in results:
             if posting.url in seen:
                 continue
             seen.add(posting.url)
-            listing = Listing(
-                posting.company,
-                posting.title,
-                posting.location,
-                posting.work_mode,
-                posting.posted_at,
-            )
-            verdict = check_search_result(listing, config, now)
-            if verdict.reason:
-                skipped[verdict.reason] += 1
+            if reason := _check(posting, config, now):
+                skipped[reason] += 1
+            else:
+                suitable.append(posting)
+        if search.dated_by_number and config.posted_within_hours is not None:
+            if not _find_dates(context, suitable, known, config, now, pause):
+                say("  The site is limiting visits or checking for robots. Try again much later.")
+                return False
+            for posting in suitable:
+                posting.posted_at = _latest_date(posting, known, now)
+        for posting in suitable:
+            if reason := _check(posting, config, now):
+                skipped[reason] += 1
             else:
                 new += store.record(posting).is_new
     say(f"  {len(seen)} jobs seen, {new} new and suitable at first sight")
     if skipped:
         say("  skipped: " + ", ".join(f"{total} {why}" for why, total in skipped.most_common()))
     return True
+
+
+def _check(posting: JobPosting, config: Config, now: datetime) -> str | None:
+    listing = Listing(
+        posting.company,
+        posting.title,
+        posting.location,
+        posting.work_mode,
+        posting.posted_at,
+    )
+    return check_search_result(listing, config, now).reason
+
+
+def _find_dates(
+    context: BrowserContext,
+    postings: list[JobPosting],
+    known: dict[int, datetime],
+    config: Config,
+    now: datetime,
+    pause: int,
+) -> bool:
+    """Open as few of the jobs as possible to learn which are too old, and add them to `known`.
+
+    Each page rules out half of the rest, since a job is never older than one with a lower number.
+    Returns False if the site refuses.
+    """
+    limit = now - timedelta(hours=config.posted_within_hours or 0)
+    waiting = sorted((_number(posting), posting.url) for posting in postings)
+    if waiting and not known:
+        say("  Opening a few of them to see how new they are")
+    while True:
+        old = max((number for number, date in known.items() if date <= limit), default=0)
+        new = min((number for number, date in known.items() if date > limit), default=sys.maxsize)
+        waiting = [job for job in waiting if old < job[0] < new]
+        if not waiting:
+            return True
+        console().check()
+        number, url = waiting.pop(len(waiting) // 2)
+        current_page(context).wait_for_timeout(pause)
+        if open_page(context, url) is RunState.PAUSED_BLOCKED:
+            return False
+        try:
+            posted_at = read_job(current_page(context), url).posting.posted_at
+        except JobPageError:  # closed, so its neighbours have to tell
+            continue
+        if posted_at:
+            known[number] = posted_at
+
+
+def _latest_date(posting: JobPosting, known: dict[int, datetime], now: datetime) -> datetime:
+    """The latest time that fits, which is when the next job with a known date was posted."""
+    later = [number for number in known if number >= _number(posting)]
+    return known[min(later)] if later else now
+
+
+def _number(posting: JobPosting) -> int:
+    return int(external_id_from_url(posting.url) or 0)
 
 
 def distinct_titles(titles: list[str]) -> list[str]:

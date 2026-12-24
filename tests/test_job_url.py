@@ -23,6 +23,7 @@ from job_copilot.core.job_url import canonical_url, external_id_from_url, identi
         ("https://acme.com/#/job/7", "https://acme.com/#/job/7"),
         ("https://www.hirist.com/j/acme-ai-engineer-7?ref=sp&jobPos=1", "https://hirist.com/j/7"),
         ("https://www.hirist.tech/j/ai-engineer-7.html", "https://hirist.com/j/7"),
+        ("https://www.instahyre.com/job-7-ml-at-a-2-pune/", "https://instahyre.com/job-7"),
         ("https://www.hirist.com/k/ai-jobs", "https://hirist.com/k/ai-jobs"),
     ],
 )

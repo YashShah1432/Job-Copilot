@@ -4,10 +4,10 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist is done; next
-is Instahyre, then Cutshort, Weekday, Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
+Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist and
+Instahyre are done; next is Cutshort, then Weekday, Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
 Y Combinator, and after them Greenhouse links, Workday and Keka. Still to do with the user: confirm the
-resume points (Resume page), log in to Hirist (Accounts page), and make a first real application. The user wants all 13 portals supported, and the build order followed
+resume points (Resume page), log in to Hirist and Instahyre (Accounts page), and make a first real application. The user wants all 13 portals supported, and the build order followed
 without skipping steps.
 
 ## Architecture Decisions
@@ -45,6 +45,7 @@ without skipping steps.
 | 2026-12-24 | The dashboard opens in the system browser until packaging | No new dependency yet |
 | 2026-12-24 | Pay is read by code, not AI | One more AI field made half of the requests fail |
 | 2026-12-24 | AI only links a form question to a saved one; code checks the details | A wrong match would give a wrong answer |
+| 2026-12-24 | Sites that show their search to visitors are searched without the login | Spares the user's account; same page for everyone |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -86,8 +87,12 @@ without skipping steps.
 - Not tested: a site's own "Are you sure?" box while the user submits.
 - `gpt-oss-20b` answered about half of all requests with nothing once the JD schema got one more field.
   Test any change to `Requirements` or its instructions with repeated real requests.
-- **Hirist was only tried without an account.** Not tested: its login, and what its Apply button does. It
-  is assumed to send the resume saved in the user's Hirist profile, so the user is told to check that.
+- **Hirist and Instahyre were only tried without an account.** Not tested: their logins, and what their
+  Apply buttons do. They are assumed to send the resume saved in the user's profile there, so the user is
+  told to check that.
+- Instahyre's dates rely on job numbers rising with time. That held for all 14 jobs compared. `--next` checks
+  the real date again.
+- Only the first 20 results per title are read on Instahyre, which cannot sort by date.
 - Hirist can only be asked for the last 3 days, so most of its results are then dropped by the age limit.
 - Saved logins work on Windows only.
 - Model prices are fixed in `core/budget.py`; update them if Groq changes its prices.
@@ -96,6 +101,8 @@ without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-24: Added Instahyre, with posting dates worked out from job numbers. Hirist and Instahyre are now
+  searched without a login. Tried with real searches on both sites.
 - 2026-12-24: Added Hirist, now at `hirist.com`: search, job pages, login and duplicates that only show once
   the company is known. A job skipped on one site is not offered again from another. Tried on its real
   public pages without an account.

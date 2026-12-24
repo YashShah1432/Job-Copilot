@@ -18,10 +18,17 @@ from job_copilot.core.job_url import PORTAL_DOMAINS, external_id_from_url, ident
 from job_copilot.core.jobs import JobPosting
 
 # Only shown to visitors who are not logged in.
-_INVITATIONS = {"linkedin": "Join now", "naukri": "Register", "hirist": "Login"}
+_INVITATIONS = {
+    "linkedin": "Join now",
+    "naukri": "Register",
+    "hirist": "Login",
+    "instahyre": "Login",
+}
 _LOGIN_STEP = re.compile(r"/(?:n?login|log-in|sign-?in|authwall|checkpoint|uas)\b", re.I)
 # "1 day ago" means yesterday here. Elsewhere it means 24 to 48 hours ago.
 _COUNTS_CALENDAR_DAYS = {"naukri", "hirist"}
+# These publish the needed experience as a number, which their description may leave out.
+_PUBLISHES_MONTHS = {"hirist", "instahyre"}
 # Pages often load the description after everything else.
 JOB_WAIT_SECONDS = 10
 # Hirist first shows every page as it does to visitors.
@@ -115,7 +122,7 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
     shown = _NAUKRI_YEARS.search(page.title()) if site == "naukri" else None
     if shown and not _YEARS.search(description):
         description += f"\n\nExperience: {shown[1]}"
-    if site == "hirist" and not _YEARS.search(description):
+    if site in _PUBLISHES_MONTHS and not _YEARS.search(description):
         description += _years_needed(data.get("experienceRequirements"))
     if pay := _pay(data.get("baseSalary")):
         description += f"\n\nPay: {pay}"

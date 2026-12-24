@@ -15,6 +15,7 @@ from job_copilot.core.settings import Config, Profile
 
 RESULTS_WAIT_MS = 10_000
 _NAUKRI_AGES = (1, 3, 7, 15, 30)
+_INSTAHYRE_CITIES = {"bengaluru": "Bangalore", "gurugram": "Gurgaon"}
 # As in "Pune (On-site)" and "Hybrid - Pune, Mumbai".
 _MODE = re.compile(r"\s*\((?:remote|hybrid|on-?site)\)$|^(?:remote|hybrid)\s*-\s*", re.I)
 
@@ -27,6 +28,10 @@ class SearchPage:
     read: str
     # How much longer than usual to wait between pages, if the site asks for it.
     pause_factor: int = 1
+    # Visitors can search too. That needs no login and spares the user's account.
+    is_public: bool = False
+    # The cards show no dates, but a newer job always has a higher number.
+    dated_by_number: bool = False
 
 
 def _linkedin_address(title: str, config: Config, _: Profile) -> str:
@@ -58,6 +63,19 @@ def _hirist_address(title: str, config: Config, profile: Profile) -> str:
     if limit is not None and limit <= 72:
         query["posting"] = "3"  # days, the shortest choice
     return f"https://www.hirist.com/search/{words}?{urlencode(query)}&page=0"
+
+
+def _instahyre_address(title: str, config: Config, profile: Profile) -> str:
+    query = {"company_size": "0", "isLandingPage": "true", "job_type": "0", "offset": "0"}
+    query |= {"search": "true", "skills": title}
+    if profile.years_experience is not None:
+        query["years"] = str(int(profile.years_experience))
+    cities = [_INSTAHYRE_CITIES.get(c.lower(), c) for c in config.preferred_locations]
+    if cities:
+        if "Remote" in config.work_modes:
+            cities.append("Work From Home")
+        query["location"] = ",".join(dict.fromkeys(cities))
+    return f"https://www.instahyre.com/search-jobs?{urlencode(query, quote_via=quote)}"
 
 
 SEARCH_PAGES = {
@@ -104,6 +122,28 @@ SEARCH_PAGES = {
           };
         }""",
         pause_factor=2,  # its robots.txt asks for 10 seconds
+        is_public=True,
+    ),
+    "instahyre": SearchPage(
+        _instahyre_address,
+        "a#employer-profile-opportunity[href*='/job-']",
+        # The card says "Company - Title", and either can contain " - ". The address has the title.
+        """card => {
+          const shown = card.querySelector('.company-name')?.textContent.trim() ?? '';
+          const plain = text => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const inLink = card.pathname.replace(/^\\/job-\\d+-/, '').split('-at-')[0];
+          const parts = shown.split(' - ');
+          const matches = n => plain(parts.slice(n).join('')) === plain(inLink);
+          let first = parts.findIndex((_, n) => n > 0 && matches(n));
+          if (first < 0) first = parts.length > 1 ? 1 : 0;
+          return {
+            url: card.origin + card.pathname,
+            title: parts.slice(first).join(' - '), company: parts.slice(0, first).join(' - '),
+            location: card.querySelector('.chip-location')?.textContent,
+          };
+        }""",
+        is_public=True,
+        dated_by_number=True,
     ),
 }
 
