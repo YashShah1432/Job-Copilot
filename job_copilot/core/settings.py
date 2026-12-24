@@ -45,7 +45,7 @@ class Config(_Settings):
     work_modes: list[Literal["Remote", "Hybrid", "Onsite"]] = ["Remote", "Hybrid", "Onsite"]
     min_experience: float = Field(default=0, ge=0)
     max_experience: float | None = Field(default=None, ge=0)
-    posted_within_days: int | None = Field(default=None, ge=0)
+    posted_within_hours: int | None = Field(default=None, ge=1)
     blacklisted_companies: list[str] = []
     excluded_keywords: list[str] = []
     fresher_mode: bool = False
@@ -60,6 +60,17 @@ class Config(_Settings):
     max_searches_per_run: int = Field(default=5, ge=0)
     daily_ai_budget_usd: Decimal = Field(default=Decimal(1), ge=0)
     priority_urls: list[str] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _limit_in_days(cls, data: object) -> object:
+        """Older files give the age limit in days."""
+        if isinstance(data, dict) and "posted_within_days" in data:
+            data = dict(data)
+            days = data.pop("posted_within_days")
+            if isinstance(days, int):
+                data.setdefault("posted_within_hours", max(days, 1) * 24)
+        return data
 
     @field_validator("enabled_portals")
     @classmethod

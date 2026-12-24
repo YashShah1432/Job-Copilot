@@ -26,7 +26,8 @@ def test_loads_the_existing_config_format(tmp_path: Path) -> None:
     config = load_settings(path, Config)
     assert config.max_experience == 3
     assert config.daily_ai_budget_usd == 1
-    assert len(config.enabled_portals) == 12
+    assert len(config.enabled_portals) == 13
+    assert config.posted_within_hours == 7 * 24
 
 
 def test_missing_file_gives_defaults_without_creating_it(tmp_path: Path) -> None:

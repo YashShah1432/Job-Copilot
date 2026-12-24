@@ -40,8 +40,8 @@ Shared              SQLite (WAL, one connection per thread), run-state object, e
 **Pipeline:** discover -> dedupe -> extract JD -> verify -> tailor -> compile -> fill -> user reviews
 and submits -> user marks applied.
 
-### Portals (12)
-Hirist, Instahyre, Cutshort, Weekday, Wellfound, Naukri, LinkedIn Jobs, Glassdoor, FoundIt,
+### Portals (13)
+Hirist, Instahyre, Cutshort, Weekday, Wellfound, Naukri, LinkedIn Jobs, Indeed, Glassdoor, FoundIt,
 Internshala, Unstop, Y Combinator. Each can be switched on or off. Hirect is excluded.
 
 ### External ATS
@@ -50,7 +50,7 @@ pages. Most need no user account. Prefer public job-board APIs over scraping for
 cannot be automated, hand it to the user and carry on with the run.
 
 ### Job search (`--search`, `--next`)
-- One search page per job title, newest first, limited to `posted_within_days`. Each portal is one entry
+- One search page per job title, newest first, limited to `posted_within_hours`. Each portal is one entry
   in `automation/job_search.py`: its search address and how to read a result card. Nothing is clicked.
 - Titles that mean the same are searched once. Each run searches `max_searches_per_run` (default 5)
   titles per portal, starting with those searched longest ago, with a 5-second pause between pages.
@@ -72,7 +72,7 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   the user agrees, JobCopilot first replaces that resume with the tailored one. It leaves Naukri's own
   questions to the user.
 - **Resume name:** always `First_Last_Resume.pdf`. The local name shows the company, so it is not sent.
-- **Age:** a portal listing older than `posted_within_days` (2 for the user) is always skipped, with no
+- **Age:** a portal listing older than `posted_within_hours` (24 for the user) is always skipped, with no
   "Apply anyway". Dates on a company's own site are ignored, since they are often the first posting.
 - **Pace:** at most `max_applications_per_day` (default 5) are started per portal and day.
 - **By email:** if the job has no form but asks for an email, JobCopilot writes one from the resume, with
@@ -119,7 +119,8 @@ skills, education, graduation year, location, notice period, work authorisation)
 - **Internships** count towards a minimum, unless the JD excludes them. They never make someone too
   experienced: with 1 year of internships and `full_time_years` 0, a "0 years" fresher job proceeds.
 - **Required vs preferred:** only required conditions can cause a skip.
-- **Not stated:** proceed and note it on the job. A missing value is never a mismatch.
+- **Not stated:** proceed and note it on the job. A missing value is never a mismatch. A job that does
+  not mention experience is skipped only for another reason, such as a senior title in fresher mode.
 - **Priority links** are verified too. The user can choose "Process anyway" on any skipped job.
 
 ### Fresher mode (`fresher_mode`, optional)

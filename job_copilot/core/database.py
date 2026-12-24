@@ -74,6 +74,10 @@ MIGRATIONS = (
       PRIMARY KEY (portal, title)
     );
     """,
+    # Posting dates became times. The start of the day never makes a job look newer than it is.
+    """
+    UPDATE jobs SET posted_at = posted_at || 'T00:00:00+00:00' WHERE length(posted_at) = 10;
+    """,
 )
 
 

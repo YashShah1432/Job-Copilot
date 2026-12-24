@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from job_copilot.core.database import open_database, transaction
+from job_copilot.core.jobs import JobPosting, JobStore
 
 
 def test_reopening_keeps_data(db_path: Path) -> None:
@@ -33,3 +34,14 @@ def test_refuses_a_database_from_a_newer_version(db_path: Path) -> None:
     conn.close()
     with pytest.raises(RuntimeError, match="newer version"):
         open_database(db_path)
+
+
+def test_saved_posting_dates_become_times(db_path: Path) -> None:
+    conn = open_database(db_path)
+    job_id = JobStore(conn).record(JobPosting(portal="naukri", url="https://naukri.com/1")).job_id
+    conn.execute("UPDATE jobs SET posted_at = '2026-12-23'")
+    conn.execute("PRAGMA user_version = 2")
+    conn.close()
+    conn = open_database(db_path)
+    assert JobStore(conn).get(job_id)["posted_at"] == "2026-12-23T00:00:00+00:00"
+    conn.close()

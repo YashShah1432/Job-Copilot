@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from playwright.sync_api import Page
@@ -18,11 +18,12 @@ from tests.test_apply_commands import World, world  # noqa: F401
 from tests.test_job_page import job_data
 
 TODAY = date.today()
+NOW = datetime.now(UTC)
 CONFIG = Config(
     job_titles=["AI Engineer"],
     preferred_locations=["Pune"],
     enabled_portals=["linkedin", "naukri"],
-    posted_within_days=2,
+    posted_within_hours=24,
     fresher_mode=True,
 )
 PROFILE = Profile(years_experience=1, skills=["Python"])
@@ -68,9 +69,9 @@ def jobs(world: World) -> dict[str, str]:  # noqa: F811
 
 def test_the_addresses_ask_for_new_jobs_only() -> None:
     assert "keywords=AI%20Engineer" in address("linkedin")
-    assert "f_TPR=r172800" in address("linkedin")
+    assert "f_TPR=r86400" in address("linkedin")
     assert address("naukri") == (
-        "https://www.naukri.com/ai-engineer-jobs?k=ai%20engineer&experience=1&jobAge=3"
+        "https://www.naukri.com/ai-engineer-jobs?k=ai%20engineer&experience=1&jobAge=1"
     )
 
 
@@ -78,17 +79,17 @@ def test_cards_are_read(site: Callable[..., Page]) -> None:
     page = site(
         {address("linkedin"): linkedin_card(7, "AI Engineer", "Pune (Hybrid)", "1 day ago")}
     )
-    [job] = read_results(page, "linkedin", TODAY)
+    [job] = read_results(page, "linkedin", NOW)
     assert job.url == "https://www.linkedin.com/jobs/view/7/"
     assert (job.title, job.company, job.location) == ("AI Engineer", "Acme", "Pune")
     assert job.work_mode == "Hybrid"
-    assert job.posted_at == TODAY - timedelta(days=1)
+    assert job.posted_at == NOW - timedelta(hours=24)
 
     cards = naukri_card(8, "ML Engineer", "Hybrid - Pune, Mumbai", "Few hours ago")
-    [job] = read_results(site({address("naukri"): cards}), "naukri", TODAY)
+    [job] = read_results(site({address("naukri"): cards}), "naukri", NOW)
     assert job.url == "https://www.naukri.com/job-listings-8"
     assert (job.title, job.company, job.location) == ("ML Engineer", "Beta", "Pune, Mumbai")
-    assert (job.work_mode, job.posted_at) == ("Hybrid", TODAY)
+    assert (job.work_mode, job.posted_at) == ("Hybrid", NOW)
 
 
 def test_only_suitable_new_jobs_are_kept(
@@ -99,15 +100,17 @@ def test_only_suitable_new_jobs_are_kept(
         linkedin_card(2, "Senior AI Engineer", "Pune", "5 hours ago"),
         linkedin_card(3, "AI Engineer, Vision", "Kochi (On-site)", "5 hours ago"),
         linkedin_card(4, "AI Engineer, Speech", "Kochi (Remote)", "5 hours ago"),
-        linkedin_card(5, "AI Engineer, Search", "Pune", "3 days ago"),
+        linkedin_card(5, "AI Engineer, Search", "Pune", "1 day ago"),
         linkedin_card(6, "Plumber", "Pune", "1 hour ago"),
     ]
-    more = naukri_card(9, "Python AI Developer", "Pune", "Today")
+    # Naukri says "1 day ago" for everything posted yesterday.
+    more = naukri_card(9, "Python AI Developer", "Pune", "1 day ago")
+    more += naukri_card(10, "AI Developer, Chat", "Pune", "2 days ago")
     site({address("linkedin"): "".join(cards), address("naukri"): more})
     assert launch_app(["--search"]) == 0
     assert set(jobs(search)) == {"AI Engineer", "AI Engineer, Speech", "Python AI Developer"}
     output = capsys.readouterr().out
-    assert "1 TOO_OLD" in output
+    assert output.count("1 TOO_OLD") == 2
     assert "3 job(s) waiting" in output
     assert search.ai_calls == []
 

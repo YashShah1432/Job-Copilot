@@ -6,7 +6,8 @@ import re
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as clock
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urlsplit
@@ -19,6 +20,8 @@ from job_copilot.core.jobs import JobPosting
 # Only shown to visitors who are not logged in.
 _INVITATIONS = {"linkedin": "Join now", "naukri": "Register"}
 _LOGIN_STEP = re.compile(r"/(?:n?login|log-in|sign-?in|authwall|checkpoint|uas)\b", re.I)
+# "1 day ago" means yesterday here. Elsewhere it means 24 to 48 hours ago.
+_COUNTS_CALENDAR_DAYS = {"naukri"}
 # Pages often load the description after everything else.
 JOB_WAIT_SECONDS = 10
 
@@ -113,7 +116,7 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
             work_mode="Remote" if data.get("jobLocationType") == "TELECOMMUTE" else None,
             # Only a portal's date shows how fresh the listing is. Company sites often keep the
             # date of the first posting.
-            posted_at=_day(data.get("datePosted")) if site in PORTAL_DOMAINS else None,
+            posted_at=_published(data.get("datePosted")) if site in PORTAL_DOMAINS else None,
             is_priority=True,
         ),
         description,
@@ -145,22 +148,31 @@ def _cities(places: object) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def posted_date(shown: str, today: date) -> date | None:
-    """The date behind a text such as "Reposted 3 days ago"."""
+def posted_time(shown: str, portal: str, now: datetime) -> datetime | None:
+    """The latest time that fits a text such as "Reposted 3 days ago"."""
     if re.search(r"\bjust now\b|\btoday\b|\bfew (?:minutes|hours) ago\b", shown, re.I):
-        return today
+        return now
     age = re.search(r"(\d+)\+?\s*(minute|hour|day|week|month|year)s?\s+ago", shown, re.I)
     if age is None:
         return None
-    unit = {"minute": 0, "hour": 0, "day": 1, "week": 7, "month": 30, "year": 365}
-    return today - timedelta(days=int(age[1]) * unit[age[2].lower()])
+    unit = {"minute": 1, "hour": 60, "day": 1440, "week": 10080, "month": 43200, "year": 525600}
+    posted = now - timedelta(minutes=int(age[1]) * unit[age[2].lower()])
+    if portal in _COUNTS_CALENDAR_DAYS and unit[age[2].lower()] >= unit["day"]:
+        return _end_of(posted.astimezone().date(), now)
+    return posted
 
 
-def _day(value: object) -> date | None:
+def _published(value: object) -> datetime | None:
     try:
-        return date.fromisoformat(str(value)[:10])
+        moment = datetime.fromisoformat(str(value))
     except ValueError:
         return None
+    return moment if moment.tzinfo else _end_of(moment.date(), datetime.now(UTC))
+
+
+def _end_of(day: date, now: datetime) -> datetime:
+    """The last moment of a day, local time, but never in the future."""
+    return min(datetime.combine(day, clock.max).astimezone(), now)
 
 
 def _from_text(page_title: str, text: str, link: str) -> JobPage | None:
@@ -190,7 +202,7 @@ def _from_text(page_title: str, text: str, link: str) -> JobPage | None:
             title=title,
             company=company,
             location=summary.split("·")[0],
-            posted_at=posted_date(summary, date.today()),
+            posted_at=posted_time(summary, identify_site(link), datetime.now(UTC)),
             is_priority=True,
         ),
         description,

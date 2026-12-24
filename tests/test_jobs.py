@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -75,9 +75,17 @@ def test_symbols_in_titles_matter(db: sqlite3.Connection) -> None:
 @pytest.mark.parametrize(
     ("first", "second", "is_new"),
     [
-        ({"posted_at": date(2026, 12, 1)}, {"posted_at": date(2026, 12, 6)}, False),
-        ({"posted_at": date(2026, 9, 1)}, {"posted_at": date(2026, 12, 1)}, True),
-        ({"posted_at": date(2026, 9, 1)}, {}, False),
+        (
+            {"posted_at": datetime(2026, 12, 1, tzinfo=UTC)},
+            {"posted_at": datetime(2026, 12, 6, tzinfo=UTC)},
+            False,
+        ),
+        (
+            {"posted_at": datetime(2026, 9, 1, tzinfo=UTC)},
+            {"posted_at": datetime(2026, 12, 1, tzinfo=UTC)},
+            True,
+        ),
+        ({"posted_at": datetime(2026, 9, 1, tzinfo=UTC)}, {}, False),
         ({"deadline_at": date(2026, 9, 1)}, {"deadline_at": date(2026, 12, 1)}, True),
     ],
 )

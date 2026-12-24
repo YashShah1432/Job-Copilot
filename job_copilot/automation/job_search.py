@@ -3,12 +3,12 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import datetime
 from urllib.parse import quote, urlencode
 
 from playwright.sync_api import Error, Page
 
-from job_copilot.automation.job_page import posted_date
+from job_copilot.automation.job_page import posted_time
 from job_copilot.core.filters import work_mode
 from job_copilot.core.jobs import JobPosting
 from job_copilot.core.settings import Config, Profile
@@ -29,8 +29,8 @@ class SearchPage:
 
 def _linkedin_address(title: str, config: Config, _: Profile) -> str:
     query = {"keywords": title, "location": "India", "sortBy": "DD"}
-    if config.posted_within_days is not None:
-        query["f_TPR"] = f"r{max(config.posted_within_days, 1) * 86400}"
+    if config.posted_within_hours is not None:
+        query["f_TPR"] = f"r{config.posted_within_hours * 3600}"
     return f"https://www.linkedin.com/jobs/search/?{urlencode(query, quote_via=quote)}"
 
 
@@ -40,8 +40,8 @@ def _naukri_address(title: str, config: Config, profile: Profile) -> str:
     query = {"k": title.lower()}
     if profile.years_experience is not None:
         query["experience"] = str(int(profile.years_experience))
-    limit = config.posted_within_days
-    if limit is not None and (age := next((a for a in _NAUKRI_AGES if a >= limit), None)):
+    limit = config.posted_within_hours
+    if limit is not None and (age := next((a for a in _NAUKRI_AGES if a * 24 >= limit), None)):
         query["jobAge"] = str(age)
     return f"https://www.naukri.com/{path}-jobs?{urlencode(query, quote_via=quote)}"
 
@@ -77,7 +77,7 @@ SEARCH_PAGES = {
 }
 
 
-def read_results(page: Page, portal: str, today: date) -> list[JobPosting]:
+def read_results(page: Page, portal: str, now: datetime) -> list[JobPosting]:
     """The jobs on a page of search results. Empty if there are none, or the page has changed."""
     search = SEARCH_PAGES[portal]
     cards = page.locator(search.card)
@@ -86,10 +86,10 @@ def read_results(page: Page, portal: str, today: date) -> list[JobPosting]:
     except Error:
         return []
     found = cards.evaluate_all(f"cards => cards.map({search.read})")
-    return [_posting(portal, card, today) for card in found if card.get("url") and card["title"]]
+    return [_posting(portal, card, now) for card in found if card.get("url") and card["title"]]
 
 
-def _posting(portal: str, card: dict[str, str | None], today: date) -> JobPosting:
+def _posting(portal: str, card: dict[str, str | None], now: datetime) -> JobPosting:
     shown = " ".join((card.get("location") or "").split())
     place = _MODE.sub("", shown)
     return JobPosting(
@@ -99,5 +99,5 @@ def _posting(portal: str, card: dict[str, str | None], today: date) -> JobPostin
         company=card.get("company") or "",
         location=place,
         work_mode=work_mode(shown),
-        posted_at=posted_date(card.get("posted") or "", today),
+        posted_at=posted_time(card.get("posted") or "", portal, now),
     )

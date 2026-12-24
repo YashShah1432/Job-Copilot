@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from job_copilot.core.database import transaction, utc_text
 from job_copilot.core.job_url import (
@@ -64,7 +64,8 @@ class JobPosting(BaseModel):
     title: str = ""
     location: str = ""
     work_mode: str | None = None
-    posted_at: date | None = None
+    # The latest time it can have been posted, as sites often show only a day.
+    posted_at: AwareDatetime | None = None
     deadline_at: date | None = None
     is_priority: bool = False
 
@@ -193,21 +194,21 @@ class JobStore:
         )
         return {row["job_id"] for row in rows}
 
-    def waiting(self, current_filter_hash: str, since: date | None) -> list[sqlite3.Row]:
+    def waiting(self, current_filter_hash: str, since: datetime | None) -> list[sqlite3.Row]:
         """Jobs to work on, newest first: one row with a link per job and portal."""
         return self._conn.execute(
             """SELECT j.id, j.title, j.company, j.location, j.posted_at, s.portal, s.url
                FROM jobs j JOIN job_sources s ON s.job_id = j.id
                WHERE (j.status IN (?, ?) OR (j.status = ? AND j.filter_hash IS NOT ?))
-                 AND COALESCE(j.posted_at, date(j.created_at)) >= ?
+                 AND COALESCE(j.posted_at, j.created_at) > ?
                GROUP BY j.id, s.portal
-               ORDER BY COALESCE(j.posted_at, date(j.created_at)) DESC, j.id""",
+               ORDER BY COALESCE(j.posted_at, j.created_at) DESC, j.id""",
             (
                 JobStatus.DISCOVERED,
                 JobStatus.READY,
                 JobStatus.SKIPPED_FILTER,
                 current_filter_hash,
-                since.isoformat() if since else "",
+                utc_text(since) if since else "",
             ),
         ).fetchall()
 
@@ -263,7 +264,7 @@ class JobStore:
         if job["deadline_at"] and deadline and job["deadline_at"] != deadline.isoformat():
             return True
         if job["posted_at"] and posting.posted_at:
-            gap = abs(date.fromisoformat(job["posted_at"]) - posting.posted_at)
+            gap = abs(datetime.fromisoformat(job["posted_at"]) - posting.posted_at)
             return gap > self._repost_window
         return False
 
@@ -308,7 +309,7 @@ class JobStore:
             normalise(posting.title),
             normalise_location(posting.location),
             posting.work_mode,
-            posting.posted_at.isoformat() if posting.posted_at else None,
+            utc_text(posting.posted_at) if posting.posted_at else None,
             posting.deadline_at.isoformat() if posting.deadline_at else None,
         )
 

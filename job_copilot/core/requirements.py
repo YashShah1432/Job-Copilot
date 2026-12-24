@@ -1,10 +1,13 @@
 """What a job description (JD) asks for, with the JD text that proves it."""
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from job_copilot.core.text import contains_phrase, normalise
+
+_NUMBER = re.compile(r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b", re.I)
 
 
 class _Part(BaseModel):
@@ -62,6 +65,11 @@ def drop_unsupported(needs: Requirements, jd_text: str) -> Requirements:
     def keep[T: _Quoted](part: T) -> T:
         return part if contains_phrase(jd, normalise(part.quote)) else type(part)()
 
+    experience = keep(needs.experience)
+    if experience.min_years and not _NUMBER.search(experience.quote):
+        # "Experience with Python" does not ask for a number of years.
+        experience = Experience()
+
     workplace = keep(needs.workplace)
     if not workplace.locations:
         # A place name found in the JD is its own proof, even without a quote.
@@ -73,7 +81,7 @@ def drop_unsupported(needs: Requirements, jd_text: str) -> Requirements:
         for group in needs.required_skills
     ]
     return Requirements(
-        experience=keep(needs.experience),
+        experience=experience,
         education=keep(needs.education),
         workplace=workplace,
         authorisation=keep(needs.authorisation),

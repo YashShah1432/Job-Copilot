@@ -284,9 +284,9 @@ def test_a_job_older_than_the_limit_is_always_skipped(
     world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:
     save_settings(
-        world.data_dir / "config.json", Config(job_titles=["AI Engineer"], posted_within_days=2)
+        world.data_dir / "config.json", Config(job_titles=["AI Engineer"], posted_within_hours=24)
     )
-    old = date.today() - timedelta(days=3)
+    old = date.today() - timedelta(days=2)
     site({NAUKRI: job_data(datePosted=old.isoformat())})
     assert launch_app(["--apply", NAUKRI]) == 0
     assert "TOO_OLD" in capsys.readouterr().out

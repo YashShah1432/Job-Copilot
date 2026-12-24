@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -15,7 +15,7 @@ from job_copilot.core.requirements import (
 )
 from job_copilot.core.settings import Config, Education, Profile
 
-TODAY = date(2026, 12, 22)
+NOW = datetime(2026, 12, 22, 12, tzinfo=UTC)
 CONFIG = Config(job_titles=["Software Engineer"], preferred_locations=["Pune"], max_experience=3)
 # One year of internships and no full-time work.
 INTERN = Profile(
@@ -34,7 +34,7 @@ def listing(**changes: Any) -> Listing:
 
 
 def listing_reason(config: Config = CONFIG, jd: str = "", **changes: Any) -> Reason | None:
-    return check_listing(listing(**changes), jd, config, TODAY).reason
+    return check_listing(listing(**changes), jd, config, NOW).reason
 
 
 def jd_reason(
@@ -85,14 +85,16 @@ def test_blacklist_keywords_and_age() -> None:
         update={
             "blacklisted_companies": ["Acme Ltd"],
             "excluded_keywords": ["unpaid"],
-            "posted_within_days": 7,
+            "posted_within_hours": 24,
         }
     )
     assert listing_reason(config, company="ACME Pvt. Ltd.") == Reason.BLACKLISTED_COMPANY
     assert listing_reason(config, company="Acmetric") is None
     assert listing_reason(config, "This is an UNPAID role.", company="B") == Reason.EXCLUDED_KEYWORD
-    assert listing_reason(config, company="B", posted_at=date(2026, 12, 10)) == Reason.TOO_OLD
-    assert listing_reason(config, company="B", posted_at=date(2026, 12, 20)) is None
+    assert (
+        listing_reason(config, company="B", posted_at=NOW - timedelta(hours=24)) == Reason.TOO_OLD
+    )
+    assert listing_reason(config, company="B", posted_at=NOW - timedelta(hours=23)) is None
 
 
 @pytest.mark.parametrize(
@@ -114,6 +116,32 @@ def test_experience(
         min_years=low, max_years=high, excludes_internships=no_internships, quote="q"
     )
     assert jd_reason(experience=needs) == (None if passes else Reason.EXPERIENCE_MISMATCH)
+
+
+@pytest.mark.parametrize("title", ["Software Engineer", "Associate Software Engineer"])
+def test_missing_experience_is_never_a_reason_to_skip(title: str) -> None:
+    fresher = CONFIG.model_copy(update={"fresher_mode": True, "max_experience": 0})
+    assert listing_reason(fresher, "Python and SQL.", title=title) is None
+    verdict = check_requirements(
+        listing(title=title, location="Pune"), Requirements(), fresher, INTERN
+    )
+    assert verdict.passed
+    assert "Experience is not stated." in verdict.notes
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Senior Software Engineer",
+        "Lead Software Engineer",
+        "Software Engineer Manager",
+        "Software Engineer / Data Scientist 2",
+    ],
+)
+def test_a_senior_title_is_skipped_for_freshers_only(title: str) -> None:
+    fresher = CONFIG.model_copy(update={"fresher_mode": True})
+    assert listing_reason(fresher, title=title) == Reason.SENIORITY_TAG
+    assert listing_reason(title=title) is None
 
 
 def test_experience_is_limited_by_the_users_own_range() -> None:

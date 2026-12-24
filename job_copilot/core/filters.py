@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import datetime, timedelta
 from enum import StrEnum
 
 from job_copilot.core.jobs import CITY_ALIASES, normalise_company, normalise_location
@@ -42,7 +42,7 @@ class Listing:
     title: str = ""
     location: str = ""
     work_mode: str | None = None
-    posted_at: date | None = None
+    posted_at: datetime | None = None
 
 
 @dataclass
@@ -75,7 +75,8 @@ _TITLE_WORDS = {
 }
 # "SDE 2" or "Engineer 3", but not "Engineer - 2 openings".
 _LEVEL = re.compile(
-    r"\b(?:sde|swe|engineer|developer|level|l) ?[2-9]\b(?! (?:year|yr|opening|position|vacanc))"
+    r"\b(?:sde|swe|engineer|developer|scientist|analyst|level|l) ?[2-9]\b"
+    r"(?! (?:year|yr|opening|position|vacanc))"
 )
 _SKILL_ALIASES = {
     "amazon web services": "aws",
@@ -110,21 +111,21 @@ _DEGREE_WORDS = {
 }
 
 
-def check_listing(listing: Listing, jd_text: str, config: Config, today: date) -> Verdict:
+def check_listing(listing: Listing, jd_text: str, config: Config, now: datetime) -> Verdict:
     """Free checks that need no AI."""
     try:
         _check_company(listing.company, config)
         _check_title(listing.title, config)
-        _check_age(listing.posted_at, config, today)
+        _check_age(listing.posted_at, config, now)
         _check_keywords(f"{listing.title}\n{jd_text}", config)
     except _Mismatch as mismatch:
         return Verdict(mismatch.reason, mismatch.detail)
     return Verdict()
 
 
-def check_search_result(listing: Listing, config: Config, today: date) -> Verdict:
+def check_search_result(listing: Listing, config: Config, now: datetime) -> Verdict:
     """What can be decided from a list of search results, before opening the job."""
-    verdict = check_listing(listing, "", config, today)
+    verdict = check_listing(listing, "", config, now)
     if not verdict.passed:
         return verdict
     return check_requirements(listing, Requirements(), config, Profile())
@@ -179,10 +180,10 @@ def title_words(title: str) -> set[str]:
     return set(" ".join(_TITLE_WORDS.get(word, word) for word in text.split()).split())
 
 
-def _check_age(posted_at: date | None, config: Config, today: date) -> None:
-    limit = config.posted_within_days
-    if posted_at and limit is not None and (today - posted_at).days > limit:
-        raise _Mismatch(Reason.TOO_OLD, f"Posted {posted_at}, over {limit} days ago.")
+def _check_age(posted_at: datetime | None, config: Config, now: datetime) -> None:
+    limit = config.posted_within_hours
+    if posted_at and limit is not None and now - posted_at >= timedelta(hours=limit):
+        raise _Mismatch(Reason.TOO_OLD, f"Posted over {limit} hours ago.")
 
 
 def _check_keywords(text: str, config: Config) -> None:

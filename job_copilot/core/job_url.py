@@ -11,6 +11,7 @@ PORTAL_DOMAINS = {
     "wellfound": ("wellfound.com",),
     "naukri": ("naukri.com",),
     "linkedin": ("linkedin.com",),
+    "indeed": ("indeed.com",),
     "glassdoor": ("glassdoor.com", "glassdoor.co.in"),
     "foundit": ("foundit.in",),
     "internshala": ("internshala.com",),

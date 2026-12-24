@@ -6,8 +6,8 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 Build step 7 is complete: `--search` finds jobs on LinkedIn and Naukri, and `--next` goes through them.
 Still to do with the user: confirm the resume points, connect Gmail (`--gmail`), then make a first real
-application. Next: step 8 in [SPEC.md](SPEC.md), the dashboard, then step 9, the other 10 portals. The
-user wants all 12 portals supported, not only LinkedIn and Naukri.
+application. Next: step 8 in [SPEC.md](SPEC.md), the dashboard, then step 9, the other 11 portals. The
+user wants all 13 portals supported, not only LinkedIn and Naukri.
 
 ## Architecture Decisions
 
@@ -20,7 +20,7 @@ user wants all 12 portals supported, not only LinkedIn and Naukri.
 | 2026-12-22 | Dedupe on company + title + location, with dates telling reposts apart | Dates differ between portals |
 | 2026-12-22 | Sessions encrypted; ATS sessions keyed by exact host | Tenants have separate accounts |
 | 2026-12-22 | `openai/gpt-oss-20b` for matching, `gpt-oss-120b` for tailoring | Cheap, strict JSON output |
-| 2026-12-22 | 12 portals; Hirect dropped | User decision |
+| 2026-12-24 | 13 portals, with Indeed; Hirect dropped | User decision |
 | 2026-12-22 | AI spend capped at $1/day by reserving worst-case cost first | User requirement; safe with parallel calls and crashes |
 | 2026-12-22 | AI must quote the JD; code drops unsupported claims and makes the decision | An AI mistake must not skip a good job |
 | 2026-12-22 | Full-time years are stored apart from total years | Internships meet minimums but still count as fresher |
@@ -34,7 +34,7 @@ user wants all 12 portals supported, not only LinkedIn and Naukri.
 | 2026-12-23 | LinkedIn and Naukri before Greenhouse, Lever and Ashby | User decision; they have accounts there |
 | 2026-12-23 | Jobs are read from schema.org `JobPosting` data first | One reader for many sites; survives redesigns |
 | 2026-12-23 | JobCopilot never presses Apply on a portal | On Naukri it can submit at once |
-| 2026-12-23 | Portal jobs over 2 days old are always skipped; dates on company sites are ignored | User decision |
+| 2026-12-24 | Portal jobs over 24 hours old (2 days before) are always skipped; dates on company sites are ignored | User decision |
 | 2026-12-23 | At most 5 applications started per portal and day | User agreed to go slowly; protects their accounts |
 | 2026-12-23 | Emails go to Gmail's drafts over IMAP, never SMTP | The user sends; drafts can carry the attachment |
 | 2026-12-23 | One search per job title, a few per run, no paging | Few visits; Naukri ignores its filters for combined titles |
@@ -44,6 +44,9 @@ user wants all 12 portals supported, not only LinkedIn and Naukri.
 
 ## Known Issues / Tech Debt
 
+- Naukri shows only the day of posting, so there a job from yesterday counts as within 24 hours. It can
+  be up to 47 hours old. LinkedIn shows hours, so there the limit is exact.
+- Indeed is in the list of portals, but its search is not built yet. It may block automated visits.
 - Some base resume points are drafts waiting for the user to confirm them (`confirmed: false`).
 - The grounding check compares words, not meaning. Users must read each resume before sending it.
 - Only `pdflatex` is supported, not `tectonic`.
@@ -83,6 +86,9 @@ user wants all 12 portals supported, not only LinkedIn and Naukri.
 
 ## Latest Changes
 
+- 2026-12-24: The age limit is now in hours (`posted_within_hours`, 24 for the user) and posting times are
+  stored exactly. Added Indeed to the portals. An experience requirement without a number is ignored, and
+  titles such as "Data Scientist 2" count as senior. Tried with a real search on both sites.
 - 2026-12-23: Added `--search`, `--next` and `--gmail`. A real search read 133 listings on LinkedIn and
   Naukri in about a minute and kept 70; one was then read and checked on Naukri. Nothing was applied to.
 - 2026-12-23: Added the 2-day rule, a daily limit per portal, applications by email, the Naukri profile

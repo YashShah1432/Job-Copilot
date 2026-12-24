@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
@@ -21,7 +21,7 @@ def assess(
     """Run the free checks, then read the JD and check the rest."""
     if not jd_text.strip():
         raise ValueError("The job description is empty.")
-    verdict = check_listing(listing, jd_text, config, date.today())
+    verdict = check_listing(listing, jd_text, config, datetime.now(UTC))
     if not verdict.passed:
         return verdict
     return check_requirements(listing, read_jd(jd_text), config, profile)
@@ -48,7 +48,7 @@ class JobVerifier:
             title=job["title"],
             location=job["location"],
             work_mode=job["work_mode"],
-            posted_at=date.fromisoformat(job["posted_at"]) if job["posted_at"] else None,
+            posted_at=datetime.fromisoformat(job["posted_at"]) if job["posted_at"] else None,
         )
 
         def read_and_save(text: str) -> Requirements:

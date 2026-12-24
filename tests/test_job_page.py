@@ -1,13 +1,13 @@
 import json
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from playwright.sync_api import Page
 
-from job_copilot.automation.job_page import JobPageError, page_address, posted_date, read_job
+from job_copilot.automation.job_page import JobPageError, page_address, posted_time, read_job
 
 LINKEDIN = "https://www.linkedin.com/jobs/view/123/"
 NAUKRI = "https://www.naukri.com/job-listings-ai-engineer-acme-pune-0-to-3-years-171226930212"
@@ -33,7 +33,8 @@ def test_the_published_job_data_is_used(site: Callable[..., Page]) -> None:
     assert job.posting.portal == "naukri"
     assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme")
     assert job.posting.location == "Pune, Bengaluru"
-    assert job.posting.posted_at == date(2026, 12, 17)
+    assert job.posting.posted_at is not None
+    assert job.posting.posted_at.date() == date(2026, 12, 17)
     assert job.description.splitlines() == ["Build agents.", "Python", "SQL & Pandas"]
     # Each portal makes up its own expiry date, which would hide duplicates.
     assert job.posting.deadline_at is None
@@ -47,21 +48,30 @@ def test_the_date_on_a_companys_own_site_does_not_count(site: Callable[..., Page
 
 
 @pytest.mark.parametrize(
-    ("shown", "days"),
+    ("shown", "hours"),
     [
-        ("Reposted 1 day ago", 1),
-        ("3 days ago", 3),
-        ("22 minutes ago", 0),
-        ("5 hours ago", 0),
-        ("2 weeks ago", 14),
-        ("1 month ago", 30),
+        ("Reposted 1 day ago", 24),
+        ("3 days ago", 72),
+        ("30 minutes ago", 0.5),
+        ("5 hours ago", 5),
+        ("2 weeks ago", 14 * 24),
+        ("1 month ago", 30 * 24),
         ("Just now", 0),
         ("Over 100 applicants", None),
     ],
 )
-def test_the_age_shown_on_a_page_becomes_a_date(shown: str, days: int | None) -> None:
-    today = date(2026, 12, 23)
-    assert posted_date(shown, today) == (today - timedelta(days=days) if days is not None else None)
+def test_the_age_shown_on_a_page_becomes_a_time(shown: str, hours: float | None) -> None:
+    now = datetime(2026, 12, 23, 12, tzinfo=UTC)
+    expected = None if hours is None else now - timedelta(hours=hours)
+    assert posted_time(shown, "linkedin", now) == expected
+
+
+def test_a_day_on_naukri_counts_until_its_end() -> None:
+    now = datetime(2026, 12, 23, 12, tzinfo=UTC)
+    posted = posted_time("1 day ago", "naukri", now)
+    assert posted is not None
+    assert posted.astimezone().date() == now.astimezone().date() - timedelta(days=1)
+    assert timedelta(0) < now - posted < timedelta(hours=24)
 
 
 def test_linkedin_descriptions_are_encoded_twice(site: Callable[..., Page]) -> None:
@@ -106,7 +116,8 @@ def test_a_logged_in_linkedin_page_is_read_from_its_text(site: Callable[..., Pag
     job = read_job(site({LINKEDIN: EASY_APPLY}), LINKEDIN)
     assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme")
     assert job.posting.location == "Pune, Maharashtra, India"
-    assert job.posting.posted_at == date.today() - timedelta(weeks=2)
+    assert job.posting.posted_at is not None
+    assert (datetime.now(UTC) - job.posting.posted_at).days == 14
     assert "Python and SQL" in job.description
     assert "0-2 years" in job.description
     assert "anvils" not in job.description

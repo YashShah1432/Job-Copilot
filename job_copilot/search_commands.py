@@ -2,7 +2,7 @@
 
 from collections import Counter
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import UTC, datetime, timedelta
 
 from playwright.sync_api import BrowserContext, Error
 
@@ -77,7 +77,7 @@ def _search(
     profile: Profile,
 ) -> bool:
     """Search for some of the titles. Returns whether the site cooperated."""
-    today = date.today()
+    now = datetime.now(UTC)
     seen: set[str] = set()
     skipped: Counter[str] = Counter()
     new = 0
@@ -94,7 +94,7 @@ def _search(
         if problem is RunState.PAUSED_LOGIN or is_logged_out(current_page(context), address):
             print(f"  You are not logged in. Run: job-copilot --login {portal}")
             return False
-        results = read_results(current_page(context), portal, today)
+        results = read_results(current_page(context), portal, now)
         store.mark_searched(portal, title)
         print(f"  {title}: {len(results) or 'no'} results")
         for posting in results:
@@ -108,7 +108,7 @@ def _search(
                 posting.work_mode,
                 posting.posted_at,
             )
-            verdict = check_search_result(listing, config, today)
+            verdict = check_search_result(listing, config, now)
             if verdict.reason:
                 skipped[verdict.reason] += 1
             else:
@@ -127,9 +127,9 @@ def distinct_titles(titles: list[str]) -> list[str]:
     return list(found.values())
 
 
-def oldest_allowed(config: Config) -> date | None:
-    limit = config.posted_within_days
-    return None if limit is None else date.today() - timedelta(days=limit)
+def oldest_allowed(config: Config) -> datetime | None:
+    limit = config.posted_within_hours
+    return None if limit is None else datetime.now(UTC) - timedelta(hours=limit)
 
 
 def show_waiting(store: JobStore, config: Config, profile: Profile) -> None:

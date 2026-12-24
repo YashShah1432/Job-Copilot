@@ -67,7 +67,7 @@ press Apply. You check everything and submit.
 - **LinkedIn** takes a separate resume for each application, so the tailored one is attached to the form.
 - **Naukri** sends the resume in your profile, as soon as you press Apply. JobCopilot offers to replace it
   with the tailored one first.
-- **Old jobs** are skipped. Set the limit with `posted_within_days` in `~/.job-copilot/config.json`.
+- **Old jobs** are skipped. Set the limit with `posted_within_hours` in `~/.job-copilot/config.json`.
 - **Daily limit:** these sites may restrict accounts that use automation, so only 5 applications per site
   can be started each day (`max_applications_per_day`).
 

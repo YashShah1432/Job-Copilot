@@ -44,7 +44,9 @@ def test_claims_without_support_in_the_jd_are_dropped() -> None:
     assert kept.experience == Experience()
     assert kept.required_skills == [AnyOfSkills(any_of=["Python"])]
     # Dashes and spacing may differ from the original.
-    loose = Requirements(experience=Experience(min_years=3, quote="experience - with  python"))
+    loose = Requirements(
+        experience=Experience(min_years=3, quote="3+ years of experience - with  python")
+    )
     assert drop_unsupported(loose, JD) == loose
 
 
@@ -99,3 +101,8 @@ def test_refuses_empty_jd_and_applied_jobs(db: sqlite3.Connection) -> None:
     with pytest.raises(ValueError, match="already applied"):
         verifier.verify(job_id, JD)
     assert reader.calls == 0
+
+
+def test_experience_without_a_number_is_not_a_number_of_years() -> None:
+    guessed = Requirements(experience=Experience(min_years=3, quote="experience with Python"))
+    assert drop_unsupported(guessed, "Needs experience with Python.").experience == Experience()
