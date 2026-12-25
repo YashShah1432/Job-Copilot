@@ -26,9 +26,6 @@ and the build order followed without skipping steps.
 | 2026-12-22 | AI must quote the JD; code drops unsupported claims and makes the decision | An AI mistake must not skip a good job |
 | 2026-12-22 | Full-time years are stored apart from total years | Internships meet minimums but still count as fresher |
 | 2026-12-22 | Resume header omits the city when the job is in another city | User decision; truthful, and avoids a location mismatch |
-| 2026-12-22 | AI proposes resume wording; code keeps the original where a claim is unsupported | No invented facts |
-| 2026-12-22 | Rewrites are matched to originals by wording, not by the AI's numbering | The AI mixed up numbers, which repeated one point and lost another |
-| 2026-12-23 | A rewritten point keeps its opening verb and length | The AI turned "Contributed to" into "Implemented" |
 | 2026-12-23 | Playwright's sync API in its own thread, not asyncio | Simpler; one application at a time |
 | 2026-12-23 | Buttons are judged by wording and by whether they submit a form | Lever's submit is a plain button; Ashby's upload is a submit button |
 | 2026-12-23 | Playwright pinned to 1.64 | Matches the Chromium already installed |
@@ -47,6 +44,7 @@ and the build order followed without skipping steps.
 | 2026-12-24 | AI only links a form question to a saved one; code checks the details | A wrong match would give a wrong answer |
 | 2026-12-24 | Sites that show their search to visitors are searched without the login | Spares the user's account; same page for everyone |
 | 2026-12-24 | After an update the user presses Restart; it never happens by itself | It could lose unsaved text or a run |
+| 2026-12-25 | For a resume the AI only chooses and sorts; it writes none of the text | A check of words let false claims through, such as "3 backend services" for "3 AI features" |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -54,9 +52,10 @@ and the build order followed without skipping steps.
 - Naukri and Hirist show only the day of posting, so there a job from yesterday counts as within 24 hours. It can
   be up to 47 hours old. LinkedIn shows hours, so there the limit is exact.
 - Indeed is in the list of portals, but its search is not built yet. It may block automated visits.
-- The grounding check compares words, not meaning. Users must read each resume before sending it. One of ten
-  trial summaries claimed "product deployments and scalability" and passed.
-- In those ten real requests the AI rewrote only the summary. It copied every point and just reordered them.
+- Only the order and one sentence of the summary change per job. The other sentences are the same for every
+  job, so for a data analyst job the summary still starts with "AI software engineer".
+- In that sentence, the tools after "using" come from the same job or project as the things built, but not
+  always from the same piece of work.
 - Only `pdflatex` is supported, not `tectonic`.
 - Not confirmed: that Groq counts reasoning tokens within `max_completion_tokens`. If it does not, one
   request could pass the daily limit by a fraction of a cent.
@@ -81,8 +80,9 @@ and the build order followed without skipping steps.
   set in `.env`.
 - A run that is reading a slow page stops only when that page has loaded.
 - LinkedIn does not show the needed experience in its results, so such jobs are ruled out by `--next`.
-- The email check compares words, so it cannot notice a project described as work for an employer. The
-  AI is told not to, and the user reads each email.
+- **Emails are still written by the AI**, and their check compares words, not meaning. It cannot notice a
+  project described as work for an employer, or "3 backend services" for "3 AI features". The AI is told
+  not to, and the user reads each email.
 - `--apply` cannot read Greenhouse pages, which publish no job data.
 - Custom widgets are left to the user: yes/no buttons (Ashby), and Lever's location search.
 - A "Continue" button that sends the application by script, without a form, would pass the click
@@ -105,6 +105,9 @@ and the build order followed without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-25: The AI no longer writes any text for a resume. It sorts points, projects and skills and picks
+  what one sentence of the summary names; code writes that sentence from what the resume says the user made.
+  Before, some false claims passed the check. Tried with 28 real requests for seven kinds of jobs.
 - 2026-12-24: The user confirmed all resume points, so applications are no longer held back by them.
 - 2026-12-24: The dashboard notices when JobCopilot was updated while it was open, and offers a Restart button.
   A second start had only reopened the old page. Starting is 3.5 seconds faster, and Ctrl+C no longer

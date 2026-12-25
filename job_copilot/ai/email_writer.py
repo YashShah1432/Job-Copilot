@@ -6,14 +6,23 @@ from pydantic import BaseModel, ConfigDict
 
 from job_copilot.ai.groq_client import AiError, GroqClient
 from job_copilot.ai.job_reader import MAX_JD_CHARACTERS, without_markers
-from job_copilot.ai.resume_tailor import is_supported, resume_for_ai
+from job_copilot.ai.resume_tailor import resume_for_ai
 from job_copilot.core.budget import DailyBudgetReachedError
 from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import Resume
-from job_copilot.core.text import normalise, plain
+from job_copilot.core.text import contains_phrase, normalise, plain
 
 MAX_OUTPUT_TOKENS = 2_000
 MAX_CHARACTERS = 1_100
+
+# Words that raise the user's level or responsibility.
+_CLAIMS = frozenset(
+    """
+    architected award awarded certified chief directed expert expertise extensive headed led leader
+    leading managed manager managing mentored mentoring owned pioneered principal production
+    seasoned senior spearheaded supervised
+    """.split()  # noqa: SIM905 - easier to read and extend
+)
 
 INSTRUCTIONS = """\
 Write the middle of a short job application email. You get a resume and a job description.
@@ -82,7 +91,30 @@ def _is_truthful(
     # "I" is a capitalised word like the names of tools and companies.
     facts = f"{resume_for_ai(resume)}\n{company}\nI"
     terms = {normalise(skill) for group in needs.required_skills for skill in group.any_of}
-    return 0 < len(text) <= MAX_CHARACTERS and is_supported(text, facts, terms)
+    return 0 < len(text) <= MAX_CHARACTERS and _is_supported(text, facts, terms)
+
+
+def _numbers(text: str) -> set[str]:
+    """Numbers with their sign, because 5+ and 5% say something else than 5."""
+    return set(re.findall(r"\d+(?:[.,]\d+)*[+%]?", text))
+
+
+def _is_supported(text: str, facts: str, terms: set[str]) -> bool:
+    """Whether every number, name, tool and level in the text also appears in the facts."""
+    said, known = normalise(text), normalise(facts)
+    known_words = set(known.split())
+    numbers = _numbers(facts)
+    # "20+" may become "20", but never the other way round.
+    if not _numbers(text) <= numbers | {number.rstrip("+") for number in numbers}:
+        return False
+    if any(contains_phrase(said, t) and not contains_phrase(known, t) for t in terms):
+        return False
+    if (set(said.split()) & _CLAIMS) - known_words:
+        return False
+    # Capitalised words inside a sentence are names of tools, companies or people.
+    names = re.findall(r"(?<![.!?] )(?<!^)\b\w*[A-Z][\w+#]*", text)
+    words = {normalise(name) for name in names}
+    return all(word in known_words or word.removesuffix("s") in known_words for word in words)
 
 
 def _plain_paragraphs(resume: Resume) -> list[str]:

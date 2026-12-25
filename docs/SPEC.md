@@ -181,14 +181,18 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
 ### Tailored resume, one per application
 1. The base resume is `base_resumes/main.json`. It may hold more projects than fit; each tailored
    resume uses the 2 that suit the job best.
-2. `GROQ_TAILOR_MODEL` proposes a summary, rewritten points and an order for points, projects and
-   skills. Name, phone, email and links are never sent.
-3. **Grounding check in code.** The original text is kept wherever a proposal has a number, tool,
-   name or level of responsibility that its own source entry lacks, or claims the job's title.
-   A rewritten point must keep every number as written (5 is not 5+), its opening verb ("Contributed
-   to" cannot become "Built") and about the same length. The summary is at most three lines.
-   Employers, roles, dates, degrees and the list of skills can never change. The check works on words,
-   so subtle changes of meaning can pass; the user reviews every resume.
+2. `GROQ_TAILOR_MODEL` only chooses and sorts. It answers with the order of points, projects and skills,
+   and with what one sentence of the summary names. None of its text goes into the resume. A point that
+   says "these" stays right after the one before it. Name, phone, email and links are never sent.
+3. **Code writes that sentence** from the resume's own words: "Builds A and B using C, with working
+   knowledge of D." It replaces the user's own "Builds ..." sentence, or follows the first sentence.
+   - A and B are things the resume says the user made, such as "Power BI dashboards" in "built 5+ Power BI
+     dashboards on key metrics". Things they only used do not count, such as "AI coding assistants".
+   - C are tools named in the same job or project. D are skills that no job or project names.
+   - It is shortened until the summary fits three lines. If nothing suits the job, the summary stays as it is.
+
+   Points, employers, roles, dates, degrees and the list of skills never change. The user reviews every
+   resume.
 4. Points drafted for the user are marked `confirmed: false`. Until the user confirms them, the file
    name starts with `DRAFT_`, and the application step must refuse to attach it.
 5. Render the [SWE Resume Template](https://www.overleaf.com/latex/templates/swe-resume-template/bznbzdprjfyy)

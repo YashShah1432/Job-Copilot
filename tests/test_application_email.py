@@ -119,6 +119,12 @@ def test_a_true_email_is_used_and_signed() -> None:
     assert "Asha Rao\n5550100\nasha@example.com" in text
 
 
+def test_a_number_may_only_become_more_modest() -> None:
+    assert "I cleaned 10,000 records." in written(["I cleaned 10,000 records."])
+    for more in ("5+", "5%"):
+        assert RESUME.summary in written([f"I built {more} dashboards."])
+
+
 def test_an_exaggerating_word_is_dropped() -> None:
     assert "Built Finder with testing." in written(["Built Finder with extensive testing."])
 

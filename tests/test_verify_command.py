@@ -69,15 +69,17 @@ def test_tailor_makes_a_resume_only_for_suitable_jobs(
 ) -> None:
     needs = Requirements(experience=Experience(min_years=3, quote="3+ years of experience"))
     draft = {
-        "summary": "Python graduate.",
+        "builds": [0],
+        "tools": ["Python"],
         "experience": [],
-        "projects": [{"entry": 1, "bullets": []}],
+        "projects": [{"entry": 1, "points": []}],
         "skills": [],
     }
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         # The stronger model tailors; the cheap one reads the JD.
         tailoring = b"gpt-oss-120b" in request.content
+        assert tailoring == (b"0: dashboards" in request.content)
         content = json.dumps(draft) if tailoring else needs.model_dump_json()
         usage = {"prompt_tokens": 1000, "completion_tokens": 500}
         return httpx2.Response(
@@ -108,7 +110,7 @@ def test_tailor_makes_a_resume_only_for_suitable_jobs(
     save_settings(data_dir / "profile.json", Profile(years_experience=4))
     assert main.launch_app(command) == 0
     resume, show_city = built[0]
-    assert resume.summary == "Python graduate."
+    assert resume.summary == f"{RESUME.summary} Builds dashboards using Python."
     assert resume.projects[0].name == "Chatter"
     assert show_city is False
     output = capsys.readouterr().out

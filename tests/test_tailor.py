@@ -1,127 +1,172 @@
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
-from job_copilot.ai.resume_tailor import Draft, apply_draft, resume_for_ai, shows_city
+from job_copilot.ai.resume_tailor import (
+    MAX_SUMMARY_CHARACTERS,
+    Draft,
+    apply_draft,
+    resume_for_ai,
+    shows_city,
+    things_built,
+)
 from job_copilot.core.filters import Listing
-from job_copilot.core.requirements import AnyOfSkills, Requirements, Workplace
+from job_copilot.core.requirements import Requirements, Workplace
+from job_copilot.core.resume import Resume, SkillGroup
 from tests.resume_data import RESUME
-
-NEEDS = Requirements(required_skills=[AnyOfSkills(any_of=["Tableau"]), AnyOfSkills(any_of=["SQL"])])
-FIRST = RESUME.experience[0].bullets[0]
 
 
 def draft(**changes: Any) -> Draft:
-    empty: dict[str, Any] = {"summary": "", "experience": [], "projects": [], "skills": []}
+    empty: dict[str, Any] = {
+        "builds": [],
+        "tools": [],
+        "experience": [],
+        "projects": [],
+        "skills": [],
+    }
     return Draft.model_validate(empty | changes)
 
 
-def rewrite(text: str, entry: int = 0, source: int = 0) -> Draft:
-    return draft(experience=[{"entry": entry, "bullets": [{"source": source, "text": text}]}])
+def with_text(summary: str, *points: str) -> Resume:
+    """The sample resume with other points in its job, and two skills that it never used."""
+    job = RESUME.experience[0].model_copy(update={"bullets": list(points)})
+    skills = [*RESUME.skills, SkillGroup(name="More", skills=["Excel", "LLMs (OpenAI, Mistral)"])]
+    return RESUME.model_copy(update={"summary": summary, "experience": [job], "skills": skills})
 
 
-def test_a_truthful_rewrite_is_used_and_moved_first() -> None:
-    new = "Built 5 reporting dashboards in Power BI."
-    result = apply_draft(RESUME, rewrite(new, source=1), NEEDS)
-    assert result.experience[0].bullets == [new, FIRST, RESUME.experience[0].bullets[2]]
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Cleaned 50,000+ records using Python.",
-        "Cleaned 10,000+ records using Python and Tableau.",
-        "Cleaned 10,000+ records using Python and tableau.",
-        "Cleaned 10,000+ records using Python and LangChain.",
-        "Cleaned 10,000+ records using Python for Google.",
-        "Led a team that cleaned 10,000+ records using Python.",
-        "",
-        "Cleaned 10,000+ records.",
-        "Cleaned many records using Python.",
-        "Cleaned 10,000+ records using Python " + "very carefully " * 20,
-    ],
-)
-def test_invented_content_falls_back_to_the_original(text: str) -> None:
-    assert apply_draft(RESUME, rewrite(text), NEEDS).experience[0].bullets[0] == FIRST
-
-
-@pytest.mark.parametrize("changed", ["Built 5+ dashboards", "Built 5% more dashboards"])
-def test_a_number_keeps_its_exact_form(changed: str) -> None:
-    result = apply_draft(RESUME, rewrite(f"{changed} in Power BI.", source=1), NEEDS)
-    assert result.experience[0].bullets[0] == "Built 5 dashboards in Power BI."
-
-
-def test_a_rewrite_cannot_overstate_what_the_user_did() -> None:
-    original = "Contributed to risk checks that flag unfair clauses."
-    resume = RESUME.model_copy(deep=True)
-    resume.experience[0].bullets = [original]
-    for text in (
-        "Implemented risk checks that flag unfair clauses in leases.",
-        "Built risk checks that flag unfair clauses.",
-    ):
-        assert apply_draft(resume, rewrite(text), NEEDS).experience[0].bullets == [original]
-    fair = "Contributed to risk checks that flag clauses unfair to customers."
-    assert apply_draft(resume, rewrite(fair), NEEDS).experience[0].bullets == [fair]
-
-
-def test_wrong_references_are_ignored() -> None:
-    for bad in (rewrite(FIRST, entry=9), rewrite("Unrelated text."), rewrite(FIRST, entry=-1)):
-        assert apply_draft(RESUME, bad, NEEDS).experience == RESUME.experience
-
-
-def test_mixed_up_numbers_never_repeat_or_lose_a_point() -> None:
+def test_points_are_sorted_but_never_changed_lost_or_repeated() -> None:
     first, second, third = RESUME.experience[0].bullets
-    swapped = [{"source": 2, "text": second}, {"source": 1, "text": third}]
-    result = apply_draft(RESUME, draft(experience=[{"entry": 0, "bullets": swapped}]), NEEDS)
-    assert result.experience[0].bullets == [second, third, first]
+    wanted = [{"entry": 0, "points": [2, 9, 2, -1, 0]}, {"entry": 5, "points": [0]}]
+    result = apply_draft(RESUME, draft(experience=wanted))
+    before, after = RESUME.experience[0], result.experience[0]
+    assert after == before.model_copy(update={"bullets": [third, first, second]})
 
 
-def test_special_hyphens_become_ordinary_ones() -> None:
-    result = apply_draft(
-        RESUME, rewrite("Cleaned 10,000+ well\u2011kept records in Python."), NEEDS
-    )
-    assert result.experience[0].bullets[0] == "Cleaned 10,000+ well-kept records in Python."
+@pytest.mark.parametrize("wanted", [[2, 1, 0], [1, 2, 0], [2]])
+def test_a_point_that_refers_back_stays_behind_the_one_before_it(wanted: list[int]) -> None:
+    maps, tests, costs = "Built 3 maps.", "Wrote tests for these maps.", "Cut costs."
+    chosen = draft(experience=[{"entry": 0, "points": wanted}])
+    result = apply_draft(with_text("Graduate.", maps, tests, costs), chosen)
+    assert result.experience[0].bullets == [costs, maps, tests]
 
 
-def test_summary_may_use_anything_in_the_resume_but_nothing_else() -> None:
-    good = "Graduate with internship experience in SQL, Python and Power BI."
-    assert apply_draft(RESUME, draft(summary=good), NEEDS).summary == good
-    at_least = "Graduate who cleaned 10,000 records with Python and SQL."
-    assert apply_draft(RESUME, draft(summary=at_least), NEEDS).summary == at_least
-    too_long = "Graduate skilled in Python and SQL. " * 12
-    more = "Graduate who built 5+ dashboards in Power BI."
-    for bad in ("Graduate skilled in Tableau.", "Graduate with 7 years of Python.", more, too_long):
-        assert apply_draft(RESUME, draft(summary=bad), NEEDS).summary == RESUME.summary
-
-
-def test_summary_cannot_claim_the_title_of_the_job() -> None:
-    claim = draft(summary="Data analyst skilled in Python and SQL.")
-    assert apply_draft(RESUME, claim, NEEDS, "Data Analyst").summary == RESUME.summary
-    held = draft(summary="Data intern skilled in Python and SQL.")
-    assert apply_draft(RESUME, held, NEEDS, "Data Intern").summary == held.summary
+def test_projects_are_ranked_and_limited() -> None:
+    ranked = draft(projects=[{"entry": n, "points": [1]} for n in (1, 7, 1, 0)])
+    result = apply_draft(RESUME, ranked)
+    assert [project.name for project in result.projects] == ["Chatter", "Finder"]
+    assert result.projects[1].bullets == ["Wrote 20 tests.", "Built a search tool with Flask."]
+    only_one = apply_draft(RESUME, ranked, max_projects=1)
+    assert [project.name for project in only_one.projects] == ["Chatter"]
 
 
 def test_skills_are_reordered_but_never_added_or_lost() -> None:
-    result = apply_draft(RESUME, draft(skills=["Power BI", "Tableau", "SQL", "SQL"]), NEEDS)
+    result = apply_draft(RESUME, draft(skills=["Power BI", "Tableau", "SQL", "SQL"]))
     assert [(g.name, g.skills) for g in result.skills] == [
         ("Tools", ["Power BI", "Flask", "LangChain"]),
         ("Languages", ["SQL", "Python"]),
     ]
 
 
-def test_projects_are_ranked_and_limited() -> None:
-    ranked = draft(projects=[{"entry": 1, "bullets": []}])
-    assert [p.name for p in apply_draft(RESUME, ranked, NEEDS).projects] == ["Chatter", "Finder"]
-    only_one = apply_draft(RESUME, ranked, NEEDS, max_projects=1)
-    assert [p.name for p in only_one.projects] == ["Chatter"]
+def test_the_ai_cannot_write_into_the_resume() -> None:
+    for text in ({"summary": "Expert."}, {"experience": [{"entry": 0, "points": ["Led a team."]}]}):
+        with pytest.raises(ValidationError):
+            draft(**text)
+    chosen = draft(builds=[0], tools=["Tableau", "Python"], skills=["Tableau"])
+    assert "Tableau" not in apply_draft(RESUME, chosen).model_dump_json()
 
 
-def test_facts_never_change() -> None:
-    result = apply_draft(RESUME, rewrite("Built 5 dashboards.", source=1), NEEDS)
-    assert result.contact == RESUME.contact
-    assert result.education == RESUME.education
-    before, after = RESUME.experience[0], result.experience[0]
-    assert (after.company, after.role, after.dates) == (before.company, before.role, before.dates)
+@pytest.mark.parametrize(
+    ("point", "things"),
+    [
+        ("Built 5+ Power BI dashboards on key trends.", ["Power BI dashboards"]),
+        (
+            "Prepared clean datasets through SQL steps, built 5 maps for sales, and automated "
+            "weekly reports, which saved time.",
+            ["clean datasets", "maps", "weekly reports"],
+        ),
+        ("Designed and tested Node.js services for 3 teams.", ["Node.js services"]),
+        # The user only used, improved or met the other things in these points.
+        (
+            "Developed 3 AI features in Python, connecting language models to forms.",
+            ["AI features"],
+        ),
+        ("Developed AI features, connecting language models to forms.", ["AI features"]),
+        ("Contributed 30+ changes, using coding assistants and testing edge cases.", []),
+        ("Helped with building reports.", []),
+        ("Tested newly created forms.", []),
+        ("Used forms built by other teams.", []),
+        ("Built an app that reads contracts and creates reports.", []),
+        ("Built dashboards and led teams.", ["dashboards"]),
+        # These do not fit after "Builds".
+        ("Built a set of dashboards, created the forms, designed over 20 maps.", []),
+    ],
+)
+def test_only_what_the_user_made_counts_as_built(point: str, things: list[str]) -> None:
+    assert things_built(with_text("Graduate.", point)) == things
+
+
+def test_the_list_in_the_summary_counts_as_built() -> None:
+    summary = "Graduate. Builds web apps, clean reports, and tools using Python. Tests all forms."
+    resume = with_text(summary, "Built clean reports.", "Built 5 maps.")
+    assert things_built(resume) == ["web apps", "clean reports", "tools", "maps"]
+
+
+@pytest.mark.parametrize(
+    ("summary", "tailored"),
+    [
+        ("Graduate. Builds maps using R. Likes data.", "Graduate. {} Likes data."),
+        ("Graduate. Likes data. Builds maps.", "Graduate. Likes data. {}"),
+        ("Graduate. Likes data.", "Graduate. {} Likes data."),
+        ("Graduate.", "Graduate. {}"),
+        ("Builds maps.", "{}"),
+    ],
+)
+def test_one_sentence_of_the_summary_is_put_together_from_the_resume(
+    summary: str, tailored: str
+) -> None:
+    resume = with_text(summary, "Built 5 dashboards using Python.", "Created reports with an LLM.")
+    things = things_built(resume)
+    chosen = draft(
+        builds=[
+            things.index("reports"),
+            things.index("dashboards"),
+            things.index("reports"),
+            7,
+            -1,
+        ],
+        # Flask was used in a project, but not for these things. Docker is not in the resume.
+        tools=["python", "Excel", "Docker", "Flask", "LLMs (OpenAI, Mistral)", "LLMs"],
+    )
+    new = "Builds reports and dashboards using Python and LLMs, with working knowledge of Excel."
+    assert apply_draft(resume, chosen).summary == tailored.format(new)
+
+
+@pytest.mark.parametrize(
+    ("builds", "tools"),
+    [([], ["Python"]), ([1], ["Python"]), ([0], []), ([0], ["Tableau"]), ([0], ["Flask"])],
+)
+def test_the_summary_stays_when_nothing_fits(builds: list[int], tools: list[str]) -> None:
+    result = apply_draft(RESUME, draft(builds=builds, tools=tools))
+    assert result.summary == RESUME.summary
+
+
+def test_the_new_sentence_is_not_too_long() -> None:
+    made = ["Built Power BI maps.", "Built bots in Python.", "Built forms.", "Built charts."]
+    chosen = draft(builds=[0, 1, 2, 3], tools=["Power BI", "Python", "Excel", "LLMs"])
+
+    def added(start: str) -> str:
+        return apply_draft(with_text(start, *made), chosen).summary.removeprefix(start).strip()
+
+    # Three things at most, and not "Power BI maps using Power BI".
+    things = "Builds Power BI maps, bots, and forms using Python"
+    assert added("Graduate.") == f"{things}, with working knowledge of Excel and LLMs."
+    # The longest list gets shorter first.
+    shorter = "Builds Power BI maps and bots using Python, with working knowledge of Excel."
+    space = MAX_SUMMARY_CHARACTERS - len(f" {shorter}")
+    assert added("G" * (space - 1) + ".") == shorter
+    assert added("G" * (MAX_SUMMARY_CHARACTERS - 1) + ".") == ""
+    assert added("") == ""
 
 
 def test_contact_details_are_not_sent_to_the_ai() -> None:
@@ -149,10 +194,3 @@ def test_city_is_shown_only_for_local_or_remote_jobs(
 
 def test_city_uses_the_listing_when_the_jd_is_silent() -> None:
     assert not shows_city("Pune", Requirements(), Listing(location="Chennai"))
-
-
-def test_percent_signs_stay_attached() -> None:
-    result = apply_draft(
-        RESUME, rewrite("Cut manual effort by 30\u202f% overall.", source=2), NEEDS
-    )
-    assert result.experience[0].bullets[0] == "Cut manual effort by 30% overall."

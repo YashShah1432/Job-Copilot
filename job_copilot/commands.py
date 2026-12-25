@@ -189,7 +189,7 @@ def check_job(source: str, listing: Listing, *, make_resume: bool = False) -> in
             for note in verdict.notes:
                 print(f"  note: {note}")
             if make_resume and verdict.passed:
-                resume = tailor(client, load_resume(data_dir), text, needs, listing.title)
+                resume = tailor(client, load_resume(data_dir), text)
                 city = shows_city(resume.contact.city, needs, listing)
                 write_resume_pdf(resume, listing.company, listing.title, show_city=city)
         except (AiError, DailyBudgetReachedError, LatexError, OSError, ValueError) as error:

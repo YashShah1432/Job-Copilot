@@ -277,7 +277,7 @@ def _apply(
                     return Outcome.SKIPPED
                 if answer not in ("yes", "y"):
                     return Outcome.STOPPED
-            resume = tailor(client, base, job.description, needs, posting.title)
+            resume = tailor(client, base, job.description)
             listing = Listing(posting.company, posting.title, posting.location, posting.work_mode)
             city = shows_city(resume.contact.city, needs, listing)
             pdf = write_resume_pdf(resume, posting.company, posting.title, show_city=city)

@@ -65,7 +65,8 @@ tests/                    pytest suite
 - Python 3.12+, typed, `pathlib` for paths. Never rely on the working directory.
 - Tests never touch the network or the real data folder; set `JOB_COPILOT_DATA_DIR` to `tmp_path`.
 - Never overwrite existing user data.
-- Never invent resume content. AI wording must pass the check in `ai/resume_tailor.py`.
+- Never invent resume content. The AI only chooses and sorts; none of its text goes into a resume.
+  Its wording in emails must pass the check in `ai/email_writer.py`.
 - Add a portal adapter only when building it; no empty stubs.
 
 ## Git

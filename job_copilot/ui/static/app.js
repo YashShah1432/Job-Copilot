@@ -392,7 +392,7 @@ async function resumePage() {
         : [button("Everything here is true", save(true), "go"), button("Save, confirm later", save(false))]));
   });
   fill(view, 
-    head("Resume", "Each application gets its own one-page version. It only rewords what is written here.",
+    head("Resume", "Each application gets its own one-page version. The AI picks what suits the job, but writes nothing itself.",
       h("a", { class: "button", href: "/api/resume.pdf", target: "_blank" }, "See it as a page")),
     ...experience,
     h("form", { class: "stack", onsubmit: press(async () => {
@@ -464,7 +464,7 @@ async function accountsPage() {
       h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect")))),
       h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Groq (AI)"),
         h("span", { class: `badge ${info.ai_ready ? "" : "wait"}` }, info.ai_ready ? "Key saved" : "Needed")),
-      h("p", { class: "soft small" }, "Reads job descriptions and rewords your resume, within your daily limit."),
+      h("p", { class: "soft small" }, "Reads job descriptions and picks what suits them from your resume, within your daily limit."),
       h("form", { class: "stack", onsubmit: press(async () => {
         await api("POST", "/groq", { key: groqKey.value });
         toast("The key works."); await accountsPage();
