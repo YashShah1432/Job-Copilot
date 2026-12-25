@@ -25,6 +25,7 @@ from job_copilot.core.answers import AnswerBook
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.resume import load_resume
+from job_copilot.core.resume_versions import PointVersions, Versions, load_versions, save_versions
 from job_copilot.core.settings import Config, load_settings, save_settings
 from job_copilot.ui import api, server
 from job_copilot.ui.runs import Runner
@@ -263,6 +264,39 @@ def test_the_rest_of_the_resume_can_be_edited(client: TestClient, data_dir: Path
     assert saved.experience[0].bullets == RESUME.experience[0].bullets
 
 
+def test_other_wordings_wait_for_a_confirmation(client: TestClient, data_dir: Path) -> None:
+    path, point = "/api/resume/versions", RESUME.experience[0].bullets[0]
+    assert client.get(path).json()["unconfirmed"] == []
+    versions = Versions(points=[PointVersions(point=point, data="Cleaned sales data.")])
+    # The page cannot call something confirmed on the side.
+    versions.confirmed = ["Cleaned sales data."]
+    body = {"versions": versions.model_dump(), "confirmed": False}
+    assert client.put(path, json=body).json()["unconfirmed"] == ["Cleaned sales data."]
+    assert client.get("/api/overview").json()["new_versions"] == 1
+    assert client.put(path, json=body | {"confirmed": True}).json()["unconfirmed"] == []
+    assert client.get("/api/overview").json()["new_versions"] == 0
+
+    # When the user rewrites the point, its other wordings may no longer be true.
+    entry = client.get("/api/resume").json()["experience"][0]
+    bullets = ["Cleaned 20,000+ records using Python.", *entry["bullets"][1:]]
+    points = {"company": entry["company"], "bullets": bullets, "confirmed": True}
+    assert client.put("/api/resume/experience/0", json=points).status_code == 200
+    changed = load_versions(data_dir)
+    assert changed.of(bullets[0]) == {"data": "Cleaned sales data."}
+    assert changed.unconfirmed == ["Cleaned sales data."]
+
+
+def test_wordings_follow_a_rewritten_project_too(client: TestClient, data_dir: Path) -> None:
+    point = RESUME.projects[0].bullets[0]
+    versions = Versions(points=[PointVersions(point=point, ai="Built an AI search tool.")])
+    save_versions(data_dir, versions, confirm=True)
+    resume = client.get("/api/resume").json()
+    resume["projects"][0]["bullets"][0] = "Built a search page."
+    assert client.put("/api/resume", json=resume).status_code == 200
+    assert load_versions(data_dir).points[0].point == "Built a search page."
+    assert load_versions(data_dir).unconfirmed == ["Built an AI search tool."]
+
+
 def test_a_groq_key_is_tested_saved_encrypted_and_never_returned(
     client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -487,3 +521,43 @@ def test_the_page_saves_what_the_user_types(
     expect(page.locator("#toast")).to_contain_text("New resumes use this")
     assert load_resume(data_dir).projects[-1].bullets == ["First point.", "Second point."]
     context.close()
+
+
+def test_the_page_lets_the_user_correct_and_confirm_new_texts(
+    address: tuple[str, Runner], browser: Browser, data_dir: Path
+) -> None:
+    point = RESUME.experience[0].bullets[0]
+    wordings = [
+        PointVersions(point=point, data="Cleaned sales data."),
+        PointVersions(point="A point that was deleted.", ai="Hidden."),
+    ]
+    versions = Versions(points=wordings, closings=["Likes data."])
+    save_versions(data_dir, versions, confirm=False)
+    url, _ = address
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    expect(page.get_by_role("heading", name="Check the texts for different jobs")).to_be_visible()
+
+    page.goto(f"{url}/#resume")
+    card = page.locator("section", has=page.get_by_role("heading", name="For different jobs"))
+    expect(card.get_by_text("3 to check")).to_be_visible()
+    card.get_by_text("Acme & Sons").click()
+    expect(card.get_by_label("For data jobs").first).to_have_value("Cleaned sales data.")
+    card.get_by_label("For software jobs").first.fill("Wrote code that\ncleans records.")
+    card.get_by_role("button", name="Save, confirm later").click()
+    expect(page.get_by_text("Saved. New texts are used once you confirm them.")).to_be_visible()
+    # Only what the page showed is left.
+    assert load_versions(data_dir).unconfirmed == [
+        "Cleaned sales data.",
+        "Wrote code that cleans records.",
+        "Likes data.",
+    ]
+    card.get_by_role("button", name="Everything here is true").click()
+    expect(card.get_by_text("Confirmed", exact=True)).to_be_visible()
+
+    saved = load_versions(data_dir)
+    assert saved.unconfirmed == []
+    assert [entry.point for entry in saved.points] == [point]
+    wanted = {"data": "Cleaned sales data.", "software": "Wrote code that cleans records."}
+    assert saved.of(point) == wanted
+    page.close()

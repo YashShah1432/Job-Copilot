@@ -18,7 +18,7 @@ uv run job-copilot --status           # job counts and today's AI spend
 uv run job-copilot --verify jd.txt --title "Software Engineer"   # check one JD; costs money
 uv run job-copilot --resume           # one-page PDF of the base resume
 uv run job-copilot --tailor jd.txt --title "Data Analyst"        # check, then tailor; costs money
-uv run job-copilot --confirm-points   # the user confirms drafted resume points
+uv run job-copilot --confirm-points   # the user confirms drafted resume texts
 uv run job-copilot --login naukri     # log in by hand in a visible browser and save it
 uv run job-copilot --search [SITE]    # find new jobs on LinkedIn and Naukri
 uv run job-copilot --next             # go through the jobs that were found; costs money
@@ -41,7 +41,7 @@ docs/                     SPEC.md (design), STATUS.md (current state)
 job_copilot/main.py       command-line options; *commands.py files do the work
 job_copilot/console.py    messages and questions, for the terminal or the dashboard
 job_copilot/core/         paths, health, database, jobs, settings, AI budget, filters, verifier, import,
-                          resume, answers, application emails, vault (encrypted logins)
+                          resume and its versions, answers, application emails, vault (encrypted logins)
 job_copilot/ai/           Groq client, JD extraction, tailoring, email writing
 job_copilot/compiler/     LaTeX to one-page PDF
 job_copilot/automation/   browser, job search, job page reader, assistant (one application), form reader and
@@ -66,6 +66,7 @@ tests/                    pytest suite
 - Tests never touch the network or the real data folder; set `JOB_COPILOT_DATA_DIR` to `tmp_path`.
 - Never overwrite existing user data.
 - Never invent resume content. The AI only chooses and sorts; none of its text goes into a resume.
+  Texts it can choose from count only once the user confirmed them (`core/resume_versions.py`).
   Its wording in emails must pass the check in `ai/email_writer.py`.
 - Add a portal adapter only when building it; no empty stubs.
 

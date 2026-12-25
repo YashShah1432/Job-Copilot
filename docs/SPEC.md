@@ -179,20 +179,28 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
 - Only JobCopilot's own usage is counted, not other apps using the same Groq key.
 
 ### Tailored resume, one per application
-1. The base resume is `base_resumes/main.json`. It may hold more projects than fit; each tailored
-   resume uses the 2 that suit the job best.
-2. `GROQ_TAILOR_MODEL` only chooses and sorts. It answers with the order of points, projects and skills,
-   and with what one sentence of the summary names. None of its text goes into the resume. A point that
-   says "these" stays right after the one before it. Name, phone, email and links are never sent.
-3. **Code writes that sentence** from the resume's own words: "Builds A and B using C, with working
-   knowledge of D." It replaces the user's own "Builds ..." sentence, or follows the first sentence.
+1. The base resume is `base_resumes/main.json`. `base_resumes/versions.json` holds what may change per job:
+   each point in other words for AI, data and software jobs, more endings of the summary, more projects
+   and more skills. **A text there is used only after the user called exactly that text true.** If the user
+   rewrites a point, its other wordings must be confirmed again.
+2. `GROQ_TAILOR_MODEL` only chooses and sorts. It answers with the kind of job, the order of points,
+   projects and skills, the ending of the summary, and what its middle sentence names. None of its text
+   goes into the resume. Name, phone, email and links are never sent. Code then decides:
+   - **Wording:** for each point, the version that shares the most words with the job description. The
+     version for this kind of job gets a bonus of 3 words.
+   - **Projects:** two per resume. AI jobs get the user's own from `main.json`, data analyst jobs may get
+     two others, and all other jobs keep at least one of the user's own.
+   - **Order:** a point that says "these" stays right after the one before it, and the first point of a
+     project stays first.
+   - **Skills:** those the job names come first. Extra skills appear only if the job names them.
+3. **The summary keeps the user's first sentence.** Code writes the second from the resume's own words:
+   "Builds A and B using C, with working knowledge of D." The third is one of the endings.
    - A and B are things the resume says the user made, such as "Power BI dashboards" in "built 5+ Power BI
      dashboards on key metrics". Things they only used do not count, such as "AI coding assistants".
-   - C are tools named in the same job or project. D are skills that no job or project names.
+   - C are tools of the same job or project as A or B. D are all other tools that fit the job.
    - It is shortened until the summary fits three lines. If nothing suits the job, the summary stays as it is.
 
-   Points, employers, roles, dates, degrees and the list of skills never change. The user reviews every
-   resume.
+   Employers, roles, dates and degrees never change. The user reviews every resume.
 4. Points drafted for the user are marked `confirmed: false`. Until the user confirms them, the file
    name starts with `DRAFT_`, and the application step must refuse to attach it.
 5. Render the [SWE Resume Template](https://www.overleaf.com/latex/templates/swe-resume-template/bznbzdprjfyy)
@@ -329,6 +337,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
 | `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |
 | `PUT /api/resume/experience/{n}` | Correct and confirm the points of one job |
+| `GET, PUT /api/resume/versions` | Other wordings, projects and skills. The page cannot say what was confirmed before |
 | `GET /api/answers`; `PUT, DELETE /api/answers/{id}` | Answer memory |
 | `POST /api/gmail`, `/api/groq` | Test and save the app password or the AI key; they are never returned |
 

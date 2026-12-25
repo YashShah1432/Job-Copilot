@@ -28,6 +28,12 @@ from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
+from job_copilot.core.resume_versions import (
+    Versions,
+    follow_changes,
+    load_versions,
+    save_versions,
+)
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
 from job_copilot.core.vault import SessionVault, VaultError
 from job_copilot.search_commands import ALL, find_jobs, oldest_allowed
@@ -53,6 +59,11 @@ class Decision(BaseModel):
 class Points(BaseModel):
     company: str
     bullets: list[str] = Field(min_length=1)
+    confirmed: bool
+
+
+class CheckedVersions(BaseModel):
+    versions: Versions
     confirmed: bool
 
 
@@ -113,6 +124,7 @@ def overview() -> dict[str, Any]:
             "email": resume.contact.email if resume else "",
             "has_resume": resume is not None,
             "unconfirmed": [job.company for job in resume.unconfirmed] if resume else [],
+            "new_versions": len(load_versions(data_dir).unconfirmed),
             "has_titles": bool(config.job_titles),
             "ai_ready": _works(lambda: load_ai_settings(data_dir)),
             "gmail": _works(lambda: load_gmail_account(data_dir, "")),
@@ -278,9 +290,29 @@ def read_resume() -> Resume | None:
 def write_resume(changed: Resume) -> Resume:
     """Save everything but the points of jobs, which `write_points` saves with a confirmation."""
     data_dir = get_user_data_dir()
-    changed.experience = load_resume(data_dir).experience
+    saved = load_resume(data_dir)
+    changed.experience = saved.experience
     save_resume(data_dir, changed)
+    if len(saved.projects) == len(changed.projects):
+        for before, after in zip(saved.projects, changed.projects, strict=True):
+            follow_changes(data_dir, before.bullets, after.bullets)
     return changed
+
+
+@router.get("/resume/versions")
+def read_versions() -> dict[str, Any]:
+    """The other wordings, projects and skills, and which of them the user has not checked."""
+    versions = load_versions(get_user_data_dir())
+    return {"versions": versions, "unconfirmed": versions.unconfirmed}
+
+
+@router.put("/resume/versions")
+def write_versions(checked: CheckedVersions) -> dict[str, Any]:
+    data_dir = get_user_data_dir()
+    # What counts as confirmed is decided here, not by the page.
+    checked.versions.confirmed = load_versions(data_dir).confirmed
+    save_versions(data_dir, checked.versions, confirm=checked.confirmed)
+    return read_versions()
 
 
 @router.get("/resume.pdf")
@@ -303,8 +335,10 @@ def write_points(index: int, points: Points) -> Resume:
     entry = resume.experience[index]
     if entry.company != points.company:
         raise HTTPException(409, "The resume has changed. Reload the page.")
+    before = entry.bullets
     entry.bullets, entry.confirmed = bullets, points.confirmed
     save_resume(data_dir, resume)
+    follow_changes(data_dir, before, bullets)
     return resume
 
 

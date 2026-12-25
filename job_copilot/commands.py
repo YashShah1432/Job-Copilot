@@ -31,6 +31,7 @@ from job_copilot.core.legacy_import import import_ledger
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import Resume, load_resume
+from job_copilot.core.resume_versions import load_versions
 from job_copilot.core.settings import Config, Profile, load_settings, save_settings
 from job_copilot.core.vault import VaultError
 from job_copilot.core.verifier import assess
@@ -189,7 +190,8 @@ def check_job(source: str, listing: Listing, *, make_resume: bool = False) -> in
             for note in verdict.notes:
                 print(f"  note: {note}")
             if make_resume and verdict.passed:
-                resume = tailor(client, load_resume(data_dir), text)
+                base, versions = load_resume(data_dir), load_versions(data_dir)
+                resume = tailor(client, base, versions, listing.title, text)
                 city = shows_city(resume.contact.city, needs, listing)
                 write_resume_pdf(resume, listing.company, listing.title, show_city=city)
         except (AiError, DailyBudgetReachedError, LatexError, OSError, ValueError) as error:

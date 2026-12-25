@@ -46,6 +46,7 @@ from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Contact, load_resume
+from job_copilot.core.resume_versions import load_versions
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 from job_copilot.core.verifier import JobVerifier
@@ -277,7 +278,8 @@ def _apply(
                     return Outcome.SKIPPED
                 if answer not in ("yes", "y"):
                     return Outcome.STOPPED
-            resume = tailor(client, base, job.description)
+            versions = load_versions(data_dir)
+            resume = tailor(client, base, versions, posting.title, job.description)
             listing = Listing(posting.company, posting.title, posting.location, posting.work_mode)
             city = shows_city(resume.contact.city, needs, listing)
             pdf = write_resume_pdf(resume, posting.company, posting.title, show_city=city)

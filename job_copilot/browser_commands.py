@@ -26,7 +26,8 @@ from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
 from job_copilot.core.paths import get_user_data_dir
-from job_copilot.core.resume import load_resume, save_resume
+from job_copilot.core.resume import BASE_RESUME, load_resume, save_resume
+from job_copilot.core.resume_versions import VERSIONS, load_versions, save_versions
 from job_copilot.core.settings import Config, Profile, load_settings
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 
@@ -207,7 +208,7 @@ def practise(resume_file: str | None) -> int:
 
 
 def confirm_points() -> int:
-    """Ask the user whether the resume points drafted for them are true."""
+    """Ask the user whether the resume texts drafted for them are true."""
     data_dir = get_user_data_dir()
     try:
         resume = load_resume(data_dir)
@@ -219,13 +220,22 @@ def confirm_points() -> int:
                 job.confirmed = True
                 save_resume(data_dir, resume)
             else:
-                say(f"Not confirmed. Correct it in {data_dir / 'base_resumes' / 'main.json'}")
+                say(f"Not confirmed. Correct it in {data_dir / BASE_RESUME}")
+        versions = load_versions(data_dir)
+        if new := versions.unconfirmed:
+            say("\nOther wordings, projects and skills, used when they suit a job")
+            for text in new:
+                say(f"  - {text}")
+            if input("Is all of this true? Type yes or no: ").strip().casefold() == "yes":
+                save_versions(data_dir, versions, confirm=True)
+            else:
+                say(f"Not used until you confirm it. Correct it in {data_dir / VERSIONS}")
     except (EOFError, OSError, ValueError) as error:
         say(error)
         return 1
-    if resume.unconfirmed:
+    if resume.unconfirmed or load_versions(data_dir).unconfirmed:
         return 1
-    say("\nEvery point is confirmed. New resumes are no longer marked as drafts.")
+    say("\nEverything is confirmed. New resumes use it.")
     return 0
 
 

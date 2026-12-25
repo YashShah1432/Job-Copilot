@@ -109,14 +109,14 @@ class Profile(_Settings):
     work_authorised_countries: list[str] = []
 
 
-def load_settings[T: _Settings](path: Path, model: type[T]) -> T:
+def load_settings[T: BaseModel](path: Path, model: type[T]) -> T:
     """Read settings, or return defaults if the file does not exist."""
     if not path.exists():
         return model()
     return model.model_validate_json(path.read_text(encoding="utf-8-sig"))
 
 
-def save_settings(path: Path, settings: _Settings) -> None:
+def save_settings(path: Path, settings: BaseModel) -> None:
     """Replace the file in one step, keeping the previous version as `.bak`."""
     if path.exists():
         shutil.copy2(path, path.with_name(f"{path.name}.bak"))

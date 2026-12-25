@@ -29,7 +29,7 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         "--tailor", metavar="FILE", help="check a job description and tailor a resume to it"
     )
     mode.add_argument(
-        "--confirm-points", action="store_true", help="confirm the resume points drafted for you"
+        "--confirm-points", action="store_true", help="confirm the resume texts drafted for you"
     )
     mode.add_argument(
         "--login", metavar="SITE", help="log in by hand and save it; a portal name or a link"

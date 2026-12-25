@@ -15,7 +15,8 @@ It opens in your browser. Keep the PowerShell window open while you use it. Afte
 top of the page offers to restart it.
 
 1. **Accounts:** log in to LinkedIn, Naukri, Hirist and Instahyre, once each. Connect Gmail if you like.
-2. **Resume:** check the points that were drafted for you, and confirm them.
+2. **Resume:** check the texts that were drafted for you, and confirm them. Each resume picks from them what
+   is closest to the job.
 3. **Settings:** choose your roles, cities, sites and limits.
 4. **Today:** press **Find new jobs**, then **Start applying**. JobCopilot asks you here whenever it needs
    you, and fills in forms in a second browser window. You check everything and submit.

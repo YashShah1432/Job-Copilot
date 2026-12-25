@@ -85,6 +85,8 @@ _LEVEL = re.compile(
 )
 _SKILL_ALIASES = {
     "amazon web services": "aws",
+    "data modelling": "data modeling",
+    "data visualisation": "data visualization",
     "golang": "go",
     "js": "javascript",
     "k8s": "kubernetes",
@@ -93,6 +95,7 @@ _SKILL_ALIASES = {
     "postgres": "postgresql",
     "restful apis": "rest api",
     "restful api": "rest api",
+    "sklearn": "scikit learn",
     "ts": "typescript",
 }
 _COUNTRY_ALIASES = {
@@ -358,6 +361,14 @@ def _skill(name: str) -> str:
         word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
         for word in text.split()
     )
+
+
+def asks_for(jd_text: str, skill: str) -> bool:
+    """Whether the text names the skill, also by another common name, such as "React" or "ML"."""
+    text, name = normalise(jd_text), normalise(skill.partition(" (")[0])
+    names = {name, name.removesuffix("s"), _skill(name)}
+    names |= {other for other, usual in _SKILL_ALIASES.items() if usual in names}
+    return any(contains_phrase(text, name) for name in names)
 
 
 def _check_skills(

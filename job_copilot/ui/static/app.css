@@ -128,11 +128,13 @@ summary { cursor: pointer; font-weight: 600; padding: .25rem 0; }
 .badge { padding: .15rem .65rem; border-radius: 8px; font-size: .875rem; font-weight: 600; background: var(--mint); }
 .badge.no { background: #e4e9e2; color: var(--soft); }
 .badge.wait { background: #ffe39a; }
+summary .badge { margin-left: .6rem; }
 
 /* Resume, answers, accounts, settings */
 .entry.open { background: var(--warm); }
 .item { padding: 1.1rem; border: 1.5px solid var(--line); border-radius: 16px; }
 .item > .quiet { margin-top: .6rem; }
+.item > p + .fields { margin-top: .9rem; }
 .accounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 1.25rem; }
 .answer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 1rem; align-items: start; }
 .answer + .answer { padding-top: 1rem; border-top: 1px solid var(--line); }

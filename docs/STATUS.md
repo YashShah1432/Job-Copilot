@@ -45,6 +45,7 @@ and the build order followed without skipping steps.
 | 2026-12-24 | Sites that show their search to visitors are searched without the login | Spares the user's account; same page for everyone |
 | 2026-12-24 | After an update the user presses Restart; it never happens by itself | It could lose unsaved text or a run |
 | 2026-12-25 | For a resume the AI only chooses and sorts; it writes none of the text | A check of words let false claims through, such as "3 backend services" for "3 AI features" |
+| 2026-12-25 | Resumes change per job by picking among wordings, projects and skills the user confirmed | User wants resumes that sound like the JD, with nothing they have not done |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -52,10 +53,12 @@ and the build order followed without skipping steps.
 - Naukri and Hirist show only the day of posting, so there a job from yesterday counts as within 24 hours. It can
   be up to 47 hours old. LinkedIn shows hours, so there the limit is exact.
 - Indeed is in the list of portals, but its search is not built yet. It may block automated visits.
-- Only the order and one sentence of the summary change per job. The other sentences are the same for every
-  job, so for a data analyst job the summary still starts with "AI software engineer".
-- In that sentence, the tools after "using" come from the same job or project as the things built, but not
-  always from the same piece of work.
+- The first sentence of the summary never changes (user decision), so for a data analyst job it still starts
+  with "AI software engineer".
+- In the second sentence, the tools after "using" come from the same job or project as the things built, but
+  not always from the same piece of work.
+- **The user has not yet confirmed the texts in `versions.json`.** Until then resumes use only `main.json`.
+- Resumes sound like a job only as far as the confirmed wordings allow: at most four per point.
 - Only `pdflatex` is supported, not `tectonic`.
 - Not confirmed: that Groq counts reasoning tokens within `max_completion_tokens`. If it does not, one
   request could pass the daily limit by a fraction of a cent.
@@ -105,6 +108,10 @@ and the build order followed without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-25: Resumes now change with the job: the wording of the points, the end of the summary, the two
+  projects and the skills. Everything comes from texts the user confirms once, on the Resume page or with
+  `--confirm-points`. New texts were drafted from the user's points and public GitHub projects. Tried with
+  real requests for nine kinds of jobs and one long job description; all fit on one page.
 - 2026-12-25: The AI no longer writes any text for a resume. It sorts points, projects and skills and picks
   what one sentence of the summary names; code writes that sentence from what the resume says the user made.
   Before, some false claims passed the check. Tried with 28 real requests for seven kinds of jobs.

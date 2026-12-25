@@ -69,8 +69,10 @@ def test_tailor_makes_a_resume_only_for_suitable_jobs(
 ) -> None:
     needs = Requirements(experience=Experience(min_years=3, quote="3+ years of experience"))
     draft = {
+        "kind": "other",
         "builds": [0],
         "tools": ["Python"],
+        "closing": 0,
         "experience": [],
         "projects": [{"entry": 1, "points": []}],
         "skills": [],
@@ -79,7 +81,10 @@ def test_tailor_makes_a_resume_only_for_suitable_jobs(
     def reply(request: httpx2.Request) -> httpx2.Response:
         # The stronger model tailors; the cheap one reads the JD.
         tailoring = b"gpt-oss-120b" in request.content
-        assert tailoring == (b"0: dashboards" in request.content)
+        # The title helps to tell which kind of job it is.
+        assert tailoring == (
+            b"Dev / Ops" in request.content and b"0: dashboards" in request.content
+        )
         content = json.dumps(draft) if tailoring else needs.model_dump_json()
         usage = {"prompt_tokens": 1000, "completion_tokens": 500}
         return httpx2.Response(

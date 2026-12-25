@@ -226,6 +226,8 @@ async function todayPage() {
       !info.ai_ready && todo("Add your Groq key", "It is needed to read job descriptions.", "Add it", "#accounts"),
       info.unconfirmed.length > 0 && todo("Check your resume points",
         `Some points for ${info.unconfirmed.join(" and ")} were drafted for you. Applying starts once you confirm them.`, "Check them", "#resume"),
+      info.new_versions > 0 && todo("Check the texts for different jobs",
+        "They let your resume sound like each job. They are used once you confirm them.", "Check them", "#resume"),
       !info.portals.some((p) => p.enabled && p.has_search && p.logged_in)
         && todo("Log in to your job sites", "Once per site. You log in yourself, in a browser window.", "Log in", "#accounts"),
     ].filter(Boolean);
@@ -368,8 +370,63 @@ const pointsField = (data, label) => h("label", { class: "wide" }, h("b", {}, la
 
 const splitPoints = (text) => text.split(/\n\s*\n/).map((point) => point.replace(/\s+/g, " ").trim()).filter(Boolean);
 
+const FOCUS = { ai: "For AI jobs", data: "For data jobs", software: "For software jobs" };
+
+/** Other wordings, projects and skills. None of them is used before the user calls it true. */
+function versionsCard(resume, versions, unconfirmed) {
+  const open = new Set(unconfirmed);
+  const oneLine = (text) => text.replace(/\s+/g, " ").trim();
+  const part = (title, texts, ...content) => {
+    const wait = texts.some((text) => open.has(text));
+    return h("details", {}, h("summary", {}, title, wait && h("span", { class: "badge wait" }, "New")), h("div", { class: "stack" }, content));
+  };
+  const points = [...resume.experience.map((job) => [job.company, job.bullets]), ...resume.projects.map((project) => [project.name, project.bullets])];
+  const bulletsShown = new Set(points.flatMap(([, bullets]) => bullets));
+  const wordings = points.map(([name, bullets]) => {
+    const entries = bullets.map((point) => {
+      let entry = versions.points.find((known) => known.point === point);
+      if (!entry) versions.points.push(entry = { point, ai: "", data: "", software: "" });
+      return entry;
+    });
+    return part(name, entries.flatMap((entry) => Object.keys(FOCUS).map((focus) => entry[focus])), entries.map((entry) => h("div", { class: "item" },
+      h("p", {}, entry.point), h("div", { class: "fields" }, Object.entries(FOCUS).map(([focus, label]) => h("label", { class: "wide" }, h("b", {}, label),
+        h("textarea", { rows: "2", value: entry[focus], placeholder: "Same as above", onchange: (event) => { entry[focus] = oneLine(event.target.value); } })))))));
+  });
+  const save = (confirmed) => async () => {
+    document.activeElement?.blur();
+    // Wordings of a point that is gone are not on the page, so they must not be confirmed with it.
+    versions.points = versions.points.filter((entry) => bulletsShown.has(entry.point) && (entry.ai || entry.data || entry.software));
+    await api("PUT", "/resume/versions", { versions, confirmed });
+    toast(confirmed ? "Saved. New resumes use these texts." : "Saved. New texts are used once you confirm them.");
+    await resumePage();
+  };
+  return h("section", { class: `card stack entry ${open.size ? "open" : ""}` },
+    h("div", { class: "row spread" }, h("div", {}, h("h2", {}, "For different jobs"),
+      h("p", { class: "soft" }, "The same facts in other words, and more projects and skills. Each resume takes what is closest to the job.")),
+      h("span", { class: `badge ${open.size ? "wait" : ""}` }, open.size ? `${open.size} to check` : "Confirmed")),
+    open.size > 0 && h("p", {}, "Some of these texts are new. Correct anything that is not exactly true, then confirm. Until then they are not used."),
+    wordings,
+    part("Last sentence of the summary", versions.closings, h("label", {}, h("b", {}, "Endings to choose from"),
+      h("textarea", { rows: "4", value: versions.closings.join("\n\n"), onchange: (event) => { versions.closings = splitPoints(event.target.value); } }),
+      h("p", { class: "hint" }, "Leave an empty line between two sentences. The end of your own summary is always a choice."))),
+    part("More projects", versions.projects.flatMap((project) => project.bullets), listEditor(versions.projects, "project", () => ({ name: "", link: null, technologies: [], bullets: [] }), projectFields)),
+    part("More skills", versions.skills.flatMap((group) => group.skills), h("p", { class: "soft" }, "Shown only if the job asks for them."),
+      listEditor(versions.skills, "group", () => ({ name: "", skills: [] }), skillFields)),
+    h("div", { class: "row" }, open.size ? [button("Everything here is true", save(true), "go"), button("Save, confirm later", save(false))]
+      : button("Save changes", save(true))));
+}
+
+const projectFields = (project) => [
+  textField(project, "name", "Name", { required: true, wide: true }),
+  h("div", { class: "wide" }, h("div", { class: "label" }, "Technologies"), tagEditor(project.technologies, "technologies")),
+  pointsField(project, "Points")];
+
+const skillFields = (group) => [
+  textField(group, "name", "Group", { required: true, wide: true }),
+  h("div", { class: "wide" }, h("div", { class: "label" }, "Skills"), tagEditor(group.skills, "skills"))];
+
 async function resumePage() {
-  const resume = await api("GET", "/resume");
+  const [resume, { versions, unconfirmed }] = await Promise.all([api("GET", "/resume"), api("GET", "/resume/versions")]);
   if (!resume) {
     fill(view, head("Resume"), h("section", { class: "card empty" }, h("h2", {}, "No resume yet"),
       h("p", {}, "Save it as base_resumes/main.json in your data folder. The README shows how.")));
@@ -392,13 +449,15 @@ async function resumePage() {
         : [button("Everything here is true", save(true), "go"), button("Save, confirm later", save(false))]));
   });
   fill(view, 
-    head("Resume", "Each application gets its own one-page version. The AI picks what suits the job, but writes nothing itself.",
+    head("Resume", "Each application gets its own one-page version, put together from the texts on this page to suit the job.",
       h("a", { class: "button", href: "/api/resume.pdf", target: "_blank" }, "See it as a page")),
     ...experience,
+    versionsCard(resume, versions, unconfirmed),
     h("form", { class: "stack", onsubmit: press(async () => {
       document.activeElement?.blur();
       await api("PUT", "/resume", resume);
       toast("Saved. New resumes use this.");
+      await resumePage();
     }) },
     h("section", { class: "card stack" }, h("h2", {}, "About you"), h("div", { class: "fields" },
       textField(contact, "name", "Name", { required: true }), textField(contact, "email", "Email", { required: true, type: "email" }),
@@ -406,15 +465,10 @@ async function resumePage() {
       h("label", { class: "wide" }, h("b", {}, "Summary"), h("textarea", { rows: "3", value: resume.summary,
         onchange: (event) => { resume.summary = event.target.value.replace(/\s+/g, " ").trim(); } })))),
     h("section", { class: "card stack" }, h("h2", {}, "Projects"),
-      h("p", { class: "soft" }, "The two that suit a job best are used for it."),
-      listEditor(resume.projects, "project", () => ({ name: "", link: null, technologies: [], bullets: [] }), (project) => [
-        textField(project, "name", "Name", { required: true, wide: true }),
-        h("div", { class: "wide" }, h("div", { class: "label" }, "Technologies"), tagEditor(project.technologies, "technologies")),
-        pointsField(project, "Points")])),
+      h("p", { class: "soft" }, "Your main ones. AI jobs get these. Other jobs get at least one of them, and data analyst jobs can get two others from the list above."),
+      listEditor(resume.projects, "project", () => ({ name: "", link: null, technologies: [], bullets: [] }), projectFields)),
     h("section", { class: "card stack" }, h("h2", {}, "Skills"),
-      listEditor(resume.skills, "group", () => ({ name: "", skills: [] }), (group) => [
-        textField(group, "name", "Group", { required: true, wide: true }),
-        h("div", { class: "wide" }, h("div", { class: "label" }, "Skills"), tagEditor(group.skills, "skills"))])),
+      listEditor(resume.skills, "group", () => ({ name: "", skills: [] }), skillFields)),
     h("section", { class: "card stack" }, h("h2", {}, "Education"),
       listEditor(resume.education, "school", () => ({ institution: "", degree: "", dates: "", location: "" }), (school) => [
         textField(school, "institution", "School", { required: true }), textField(school, "degree", "Degree", { required: true }),

@@ -9,6 +9,7 @@ from job_copilot import browser_commands
 from job_copilot.browser_commands import company_from_url, fill_application, login_page
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.resume import load_resume
+from job_copilot.core.resume_versions import Versions, load_versions, save_versions
 from job_copilot.core.vault import SessionVault
 from job_copilot.main import launch_app
 from tests.resume_data import RESUME
@@ -170,6 +171,22 @@ def test_points_count_as_true_only_after_a_clear_yes(
     assert load_resume(data_dir).experience[0].confirmed is confirmed
     # The previous version is kept.
     assert (data_dir / "base_resumes" / "main.json.bak").exists() is confirmed
+
+
+@pytest.mark.parametrize("reply", ["yes", "no"])
+def test_new_texts_are_used_only_after_a_clear_yes(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    reply: str,
+) -> None:
+    save_versions(data_dir, Versions(closings=["Likes data."]), confirm=False)
+    monkeypatch.setattr("builtins.input", lambda text: reply if "all of this" in text else "yes")
+    assert launch_app(["--confirm-points"]) == (0 if reply == "yes" else 1)
+    assert "- Likes data." in capsys.readouterr().out
+    # The points of the jobs were confirmed on their own.
+    assert load_resume(data_dir).unconfirmed == []
+    assert load_versions(data_dir).unconfirmed == ([] if reply == "yes" else ["Likes data."])
 
 
 @pytest.mark.parametrize(
