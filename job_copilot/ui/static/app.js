@@ -497,10 +497,10 @@ async function accountsPage() {
   const groqKey = h("input", { type: "password", autocomplete: "off", "aria-label": "Groq API key", required: true });
   const site = (p) => h("section", { class: "card stack" },
     h("div", { class: "row spread" }, h("h2", {}, portal(p.key)),
-      h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, !p.has_search ? "Coming later" : p.logged_in ? "Logged in" : "Not logged in")),
-    p.has_search && h("p", { class: "soft small" }, p.logged_in ? "Log in again only if the site logged you out."
+      h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, p.logged_in ? "Logged in" : "Not logged in")),
+    h("p", { class: "soft small" }, p.logged_in ? "Log in again only if the site logged you out."
       : "A browser window opens with the site's own login page. Log in there with your email, not with Google. JobCopilot never sees your password."),
-    p.has_search && h("div", {}, button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in ? "" : "go")));
+    h("div", {}, button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in || !p.has_search ? "" : "go")));
   const ready = info.portals.filter((p) => p.has_search);
   const later = info.portals.filter((p) => !p.has_search);
   fill(view, 
@@ -526,8 +526,9 @@ async function accountsPage() {
       h("label", {}, h("b", {}, info.ai_ready ? "New API key" : "API key"), groqKey),
       h("p", { class: "hint" }, "Starts with gsk_. Make one on ", h("a", { href: "https://console.groq.com/keys", target: "_blank", rel: "noopener noreferrer" }, "Groq's key page"), "."),
       h("div", {}, h("button", {}, info.ai_ready ? "Replace" : "Save"))))),
-    h("section", { class: "card stack" }, h("h2", {}, "Coming later"),
-      h("p", { class: "soft" }, `${later.map((p) => portal(p.key)).join(", ")}. They are added one at a time.`)));
+    h("div", {}, h("h2", {}, "More sites"),
+      h("p", { class: "soft" }, "Their job search is still being built, one site at a time. If you have an account, you can already log in.")),
+    h("div", { class: "accounts" }, later.map(site)));
 }
 
 function tagEditor(values, label) {

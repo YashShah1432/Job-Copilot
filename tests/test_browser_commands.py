@@ -50,7 +50,8 @@ def test_problems_are_reported_before_the_browser_opens(
 
 def test_every_way_to_name_a_site_opens_its_login() -> None:
     assert login_page("naukri") == LOGIN
-    assert login_page("unstop") == "https://www.unstop.com"
+    assert login_page("unstop") == "https://unstop.com/auth/login"
+    assert login_page("cutshort") == "https://www.cutshort.io"
     assert login_page("acme.keka.com") == "https://acme.keka.com"
     assert login_page("https://acme.keka.com/login") == "https://acme.keka.com/login"
 
@@ -133,6 +134,24 @@ def test_an_unfinished_login_is_not_saved(
     assert launch_app(["--login", "naukri"]) == 1
     assert "nothing was saved" in capsys.readouterr().out
     assert not (data_dir / "cookies").exists()
+
+
+@pytest.mark.parametrize(
+    ("content", "saves"), [("<p>My profile</p>", True), ("<input type=password>", False)]
+)
+def test_on_other_sites_the_user_says_when_they_are_logged_in(
+    data_dir: Path,
+    login_site: Callable[[dict[str, str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    saves: bool,
+) -> None:
+    login_site({"https://www.cutshort.io/": content})
+    saved: list[str] = []
+    monkeypatch.setattr(SessionVault, "save", lambda _, key, __: saved.append(key))
+    monkeypatch.setattr(browser_commands, "wait_for_enter", lambda *_: None)
+    assert launch_app(["--login", "cutshort"]) == (0 if saves else 1)
+    assert saved == (["cutshort"] if saves else [])
 
 
 def test_practice_fills_the_form_and_remembers_nothing(

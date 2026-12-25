@@ -38,6 +38,17 @@ PORTAL_LOGINS = {
     "hirist": "https://www.hirist.com/",
     "instahyre": "https://www.instahyre.com/login/",
 }
+# Here the user has to say when they are logged in.
+OTHER_LOGINS = {
+    "weekday": "https://jobs.weekday.works/",
+    "wellfound": "https://wellfound.com/login",
+    "indeed": "https://secure.indeed.com/auth",
+    "glassdoor": "https://www.glassdoor.co.in/profile/login_input.htm",
+    "foundit": "https://www.foundit.in/rio/login",
+    "internshala": "https://internshala.com/login/user",
+    "unstop": "https://unstop.com/auth/login",
+    "ycombinator": "https://account.ycombinator.com/?continue=https%3A%2F%2Fwww.workatastartup.com%2F",
+}
 PRACTICE_FORM = Path(__file__).parent / "templates" / "practice_form.html"
 # Answered by JobCopilot itself, so no request leaves the computer.
 PRACTICE_URL = "https://practice.localhost/"
@@ -68,7 +79,10 @@ def log_in(site: str) -> int:
             page.goto(url, wait_until="domcontentloaded")
             say("Log in in the browser window with your email, not with Google.")
             if site not in PORTAL_LOGINS:
-                wait_for_enter(page, "This site is not known, so JobCopilot cannot see when.")
+                wait_for_enter(page, "Continue here once you see that you are logged in.")
+                if needs_login(current_page(context), url):
+                    say("The page still asks you to log in, so nothing was saved. Try again.")
+                    return 1
             elif not _wait_for_login(context, url):
                 say("You did not log in within 10 minutes, so nothing was saved. Try again.")
                 return 1
@@ -241,8 +255,8 @@ def confirm_points() -> int:
 
 def login_page(site: str) -> str:
     """Where to log in, from a portal name, an address such as acme.keka.com, or a link."""
-    if site in PORTAL_LOGINS:
-        return PORTAL_LOGINS[site]
+    if known := (PORTAL_LOGINS | OTHER_LOGINS).get(site):
+        return known
     if site in PORTAL_DOMAINS:
         return f"https://www.{PORTAL_DOMAINS[site][0]}"
     return site if "://" in site else f"https://{site}"

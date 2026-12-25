@@ -6,8 +6,8 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist and Instahyre
 are done; next is Cutshort, then Weekday, Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
-Y Combinator, and after them Greenhouse links, Workday and Keka. Still to do with the user: log in to Hirist
-and Instahyre (Accounts page), and make a first real application. The user wants all 13 portals supported,
+Y Combinator, and after them Greenhouse links, Workday and Keka. Waiting for the user: logins on Hirist,
+Instahyre and the sites they have accounts on (Accounts page), and a first real application. The user wants all 13 portals supported,
 and the build order followed without skipping steps.
 
 ## Architecture Decisions
@@ -57,7 +57,6 @@ and the build order followed without skipping steps.
   with "AI software engineer".
 - In the second sentence, the tools after "using" come from the same job or project as the things built, but
   not always from the same piece of work.
-- **The user has not yet confirmed the texts in `versions.json`.** Until then resumes use only `main.json`.
 - Resumes sound like a job only as far as the confirmed wordings allow: at most four per point.
 - Only `pdflatex` is supported, not `tectonic`.
 - Not confirmed: that Groq counts reasoning tokens within `max_completion_tokens`. If it does not, one
@@ -101,6 +100,8 @@ and the build order followed without skipping steps.
   the real date again.
 - Only the first 20 results per title are read on Instahyre, which cannot sort by date.
 - Hirist can only be asked for the last 3 days, so most of its results are then dropped by the age limit.
+- On the nine sites without a search yet, the user says when they are logged in. Indeed, FoundIt and
+  Glassdoor refused a background browser on 2026-12-25; it is not known if a visible window works there.
 - Saved logins work on Windows only.
 - Model prices are fixed in `core/budget.py`; update them if Groq changes its prices.
 - Portal terms restrict automation, so accounts carry some risk of restriction.
@@ -108,6 +109,10 @@ and the build order followed without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-25: Switching pages quickly in the dashboard no longer draws a page twice, which could lose text just
+  typed, and a slow page no longer replaces a newer one.
+- 2026-12-25: The user confirmed all 68 texts for different jobs. The Accounts page now has a login for all 13
+  sites, so the user can log in to the nine that are still to be built.
 - 2026-12-25: Resumes now change with the job: the wording of the points, the end of the summary, the two
   projects and the skills. Everything comes from texts the user confirms once, on the Resume page or with
   `--confirm-points`. New texts were drafted from the user's points and public GitHub projects. Tried with

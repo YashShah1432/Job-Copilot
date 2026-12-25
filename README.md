@@ -14,7 +14,8 @@ uv run job-copilot
 It opens in your browser. Keep the PowerShell window open while you use it. After an update, a bar at the
 top of the page offers to restart it.
 
-1. **Accounts:** log in to LinkedIn, Naukri, Hirist and Instahyre, once each. Connect Gmail if you like.
+1. **Accounts:** log in to LinkedIn, Naukri, Hirist and Instahyre, once each. You can log in to the other
+   sites too, but their search is still being built. Connect Gmail if you like.
 2. **Resume:** check the texts that were drafted for you, and confirm them. Each resume picks from them what
    is closest to the job.
 3. **Settings:** choose your roles, cities, sites and limits.

@@ -480,6 +480,8 @@ def test_the_page_offers_a_restart_after_an_update(
     page.route("**/api/update", lambda route: route.fulfill(status=404, json={}))
     page.goto(f"{url}/#accounts")
     expect(page.locator("#update")).to_contain_text("Press Ctrl+C")
+    # Every site can be logged in to, also those without a search.
+    expect(page.get_by_role("button", name="Log in", exact=True)).to_have_count(13)
     expect(page.get_by_role("button", name="Restart")).to_have_count(0)
     page.unroute("**/api/update")
 
