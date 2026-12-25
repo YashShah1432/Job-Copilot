@@ -16,7 +16,7 @@ import httpx2
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Page, Route, expect
 
 from job_copilot.ai.groq_client import load_ai_settings
 from job_copilot.console import ask_user, say
@@ -488,6 +488,61 @@ def test_the_page_offers_a_restart_after_an_update(
     page.goto(f"{url}/#settings")
     page.get_by_role("button", name="Restart").click()
     expect(page.get_by_role("heading", name="opens again in a new tab")).to_be_visible()
+    page.close()
+
+
+def held_back(page: Page, address: str) -> list[Route]:
+    """Keep the answer to the first request to this address until the test lets it go."""
+    held: list[Route] = []
+
+    def answer(route: Route) -> None:
+        if held:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.route(address, answer)
+    return held
+
+
+def wait_for_request(page: Page, held: list[Route]) -> None:
+    for _ in range(200):
+        if held:
+            return
+        page.wait_for_timeout(25)
+    raise AssertionError("the page did not ask")
+
+
+def test_a_page_opened_during_the_start_is_not_drawn_again(
+    address: tuple[str, Runner], browser: Browser
+) -> None:
+    url, _ = address
+    page = browser.new_page()
+    held = held_back(page, "**/api/run?after=0")
+    page.goto(f"{url}/?token=launch", wait_until="commit")
+    wait_for_request(page, held)
+    page.goto(f"{url}/#settings")
+    page.get_by_label("Add to Roles").fill("Data Analyst")
+    page.get_by_label("Add to Roles").press("Enter")
+    held[0].continue_()
+    page.wait_for_timeout(500)
+    expect(page.get_by_label("Remove Data Analyst")).to_be_visible()
+    page.close()
+
+
+def test_a_slow_page_does_not_replace_a_newer_one(
+    address: tuple[str, Runner], browser: Browser
+) -> None:
+    url, _ = address
+    page = browser.new_page()
+    held = held_back(page, "**/api/overview")
+    page.goto(f"{url}/?token=launch", wait_until="commit")
+    wait_for_request(page, held)
+    page.goto(f"{url}/#answers")
+    page.wait_for_timeout(300)
+    held[0].continue_()
+    page.wait_for_timeout(500)
+    expect(page.get_by_role("heading", name="Answers", exact=True)).to_be_visible()
     page.close()
 
 

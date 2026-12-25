@@ -624,10 +624,17 @@ const PAGES = { today: todayPage, jobs: jobsPage, resume: resumePage, answers: a
 let leave;
 let visit = 0;
 
-async function open() {
+let drawing = Promise.resolve();
+/** Open the page in the address. One at a time, so that a slow page cannot replace a newer one. */
+function open() {
+  const mine = ++visit;
+  drawing = drawing.then(() => { if (mine === visit) return draw(); });
+  return drawing;
+}
+
+async function draw() {
   const [name, detail] = location.hash.slice(1).split("/");
   const page = PAGES[name] ? name : "today";
-  const mine = ++visit;
   leave?.();
   leave = undefined;
   document.querySelectorAll("nav a").forEach((link) => {
@@ -636,8 +643,7 @@ async function open() {
   scrollTo(0, 0);
   showUpdate();
   try {
-    const end = await PAGES[page](detail);
-    if (mine === visit) leave = end; else end?.();
+    leave = await PAGES[page](detail);
   } catch (error) {
     fill(view, h("section", { class: "card empty" }, h("h2", {}, "This page could not be loaded"), h("p", {}, error.message), button("Try again", open)));
   }
@@ -645,5 +651,5 @@ async function open() {
 
 addEventListener("hashchange", open);
 await refreshRun().catch(() => {});
-open();
+if (!visit) open(); // The user may have chosen a page already.
 follow();
