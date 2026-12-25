@@ -1,6 +1,6 @@
 ---
 name: verify-and-review
-description: Check JobCopilot changes before committing. Runs tests and linters, audits the git diff for secrets, debug code and edge cases, and drafts a Conventional Commit message.
+description: Check JobCopilot changes before committing. Runs tests and linters, audits the git diff for secrets, debug code and edge cases, and writes a short commit message.
 ---
 
 # Verify and review
@@ -19,11 +19,7 @@ description: Check JobCopilot changes before committing. Runs tests and linters,
    - Safety: no path to a final submit; no overwrite of user data; server still loopback only
    - Tests cover the change, and `docs/STATUS.md` is up to date
 3. **Fix** what you find and rerun the checks.
-4. **Draft the commit message** as a Conventional Commit:
-   ```text
-   <type>(<scope>): <what changed, imperative, under 72 characters>
-
-   <why, if it is not obvious>
-   ```
-   Types: feat, fix, docs, test, refactor, build, chore. No co-author or "Generated with" lines.
-5. **Commit and push** if this completes a major step. Stage files by name, not `git add -A`.
+4. **Write the commit message:** one short, plain sentence that says what changed, as the user would
+   write it. Vary the wording, use no `feat:` or `fix:` prefix, and add a body only if the reason is not
+   obvious. No co-author or "Generated with" lines.
+5. **Commit and push** each small change on its own. Stage files by name, not `git add -A`.

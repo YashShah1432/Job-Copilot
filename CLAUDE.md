@@ -71,5 +71,6 @@ tests/                    pytest suite
 - Add a portal adapter only when building it; no empty stubs.
 
 ## Git
-- Conventional Commits. Commit and push after each major step.
+- Commit and push each small change on its own, once its checks pass.
+- Commit messages: one short, plain sentence about what changed. No `feat:` prefixes, no fixed pattern.
 - The user is the sole author: no `Co-Authored-By` or "Generated with" lines.
