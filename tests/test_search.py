@@ -230,6 +230,17 @@ def test_cutshort_needs_one_visit_for_all_titles(
     assert f"newest job in it is from {old.astimezone():%d %b, %H:%M}" in capsys.readouterr().out
 
 
+def test_a_site_set_aside_is_searched_only_when_named(
+    search: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = CONFIG.model_copy(update={"enabled_portals": ["cutshort"]})
+    save_settings(search.data_dir / "config.json", config)
+    assert launch_app(["--search"]) == 0
+    assert "Searching" not in capsys.readouterr().out
+    assert launch_app(["--search", "monster"]) == 1
+    assert "cutshort" not in capsys.readouterr().out
+
+
 def test_only_suitable_new_jobs_are_kept(
     search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:

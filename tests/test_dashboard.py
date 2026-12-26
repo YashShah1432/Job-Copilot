@@ -23,6 +23,7 @@ from job_copilot.console import ask_user, say
 from job_copilot.core import health
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.database import DATABASE_NAME, open_database
+from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.resume import load_resume
 from job_copilot.core.resume_versions import PointVersions, Versions, load_versions, save_versions
@@ -103,6 +104,12 @@ def test_nothing_foreign_may_load(client: TestClient) -> None:
     assert "unsafe" not in headers["content-security-policy"]
     assert headers["cache-control"] == "no-store"
     assert client.get("/docs").status_code == 404
+
+
+def test_a_site_set_aside_is_not_listed(client: TestClient) -> None:
+    listed = {portal["key"] for portal in client.get("/api/overview").json()["portals"]}
+    assert "hirist" in listed
+    assert "cutshort" not in listed
 
 
 def test_secrets_are_never_returned(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -480,8 +487,9 @@ def test_the_page_offers_a_restart_after_an_update(
     page.route("**/api/update", lambda route: route.fulfill(status=404, json={}))
     page.goto(f"{url}/#accounts")
     expect(page.locator("#update")).to_contain_text("Press Ctrl+C")
-    # Every site can be logged in to, also those without a search.
-    expect(page.get_by_role("button", name="Log in", exact=True)).to_have_count(13)
+    # Every site that is listed can be logged in to, also those without a search.
+    listed = len(PORTAL_DOMAINS) - len(SET_ASIDE)
+    expect(page.get_by_role("button", name="Log in", exact=True)).to_have_count(listed)
     expect(page.get_by_role("button", name="Restart")).to_have_count(0)
     page.unroute("**/api/update")
 

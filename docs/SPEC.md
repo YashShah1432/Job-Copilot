@@ -46,6 +46,10 @@ and submits -> user marks applied.
 Hirist, Instahyre, Cutshort, Weekday, Wellfound, Naukri, LinkedIn Jobs, Indeed, Glassdoor, FoundIt,
 Internshala, Unstop, Y Combinator. Each can be switched on or off. Hirect is excluded.
 
+A site with very few suitable jobs is set aside (`SET_ASIDE` in `core/job_url.py`): it is not listed and only
+searched when named. The user decides about these at the end. Count the jobs before building a site.
+Set aside so far: Cutshort.
+
 ### External ATS
 Greenhouse, Lever and Ashby first; then Workday, Keka, SmartRecruiters, iCIMS, Taleo and generic
 pages. Most need no user account. Prefer public job-board APIs over scraping for discovery. If a page
@@ -364,5 +368,5 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 6. One link from start to finish: LinkedIn and Naukri (done)
 7. Job search on LinkedIn and Naukri (done)
 8. Dashboard (done)
-9. Other portals one at a time (Hirist, Instahyre and Cutshort done), then Greenhouse links, Workday and Keka
+9. Other portals one at a time (Hirist and Instahyre done, Cutshort set aside), then Greenhouse links, Workday and Keka
 10. Windows packaging, with its own window (Chromium downloaded on first run)

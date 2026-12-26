@@ -18,6 +18,8 @@ PORTAL_DOMAINS = {
     "unstop": ("unstop.com",),
     "ycombinator": ("workatastartup.com", "ycombinator.com"),
 }
+# Sites with too few suitable jobs for now. They are not listed, and only searched when named.
+SET_ASIDE = {"cutshort"}
 ATS_DOMAINS = {
     "greenhouse": ("greenhouse.io",),
     "lever": ("lever.co",),

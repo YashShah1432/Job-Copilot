@@ -24,7 +24,7 @@ from job_copilot.core.budget import AiBudget
 from job_copilot.core.database import DATABASE_NAME, open_database, transaction, utc_text
 from job_copilot.core.health import code_state
 from job_copilot.core.job_list import VIEWS, export_csv, job_details, list_jobs
-from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
+from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
@@ -142,6 +142,7 @@ def overview() -> dict[str, Any]:
                     "started_today": len(store.started_today(portal)),
                 }
                 for portal in PORTAL_DOMAINS
+                if portal not in SET_ASIDE
             ],
         }
 

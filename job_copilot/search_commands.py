@@ -15,7 +15,7 @@ from job_copilot.browser_commands import browser_problem
 from job_copilot.console import console, say
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing, check_search_result, title_words
-from job_copilot.core.job_url import external_id_from_url
+from job_copilot.core.job_url import SET_ASIDE, external_id_from_url
 from job_copilot.core.jobs import JobPosting, JobStore
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings
@@ -32,8 +32,9 @@ def find_jobs(site: str) -> int:
     if not (data_dir / DATABASE_NAME).exists():
         say("No database yet. Run: job-copilot --init")
         return 1
+    offered = [portal for portal in SEARCH_PAGES if portal not in SET_ASIDE]
     if site != ALL and site not in SEARCH_PAGES:
-        say(f"Search works on: {', '.join(SEARCH_PAGES)}. Other portals will follow.")
+        say(f"Search works on: {', '.join(offered)}. Other portals will follow.")
         return 1
     problems = 0
     try:
@@ -43,9 +44,7 @@ def find_jobs(site: str) -> int:
         if not titles:
             say(f"Add job_titles to {data_dir / 'config.json'} first.")
             return 1
-        portals = (
-            [p for p in SEARCH_PAGES if p in config.enabled_portals] if site == ALL else [site]
-        )
+        portals = [p for p in offered if p in config.enabled_portals] if site == ALL else [site]
         vault = SessionVault(data_dir)
         with closing(open_database(data_dir / DATABASE_NAME)) as conn:
             store = JobStore(conn, config.repost_window_days)

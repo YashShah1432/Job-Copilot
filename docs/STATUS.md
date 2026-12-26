@@ -4,12 +4,12 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist, Instahyre and
-Cutshort are done; next is Weekday, then Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
-Y Combinator, and after them Greenhouse links, Workday and Keka. The user has accounts on Hirist and
-Instahyre now, with profiles filled in from the general resume. They applied to the two jobs prepared on
-Hirist; the four on Instahyre wait until that site lets them in. The user wants all 13 portals supported,
-and the build order followed without skipping steps.
+Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist and Instahyre
+are done, and Cutshort is built but set aside. Next is Weekday, then Wellfound, Indeed, Glassdoor, FoundIt,
+Internshala, Unstop and Y Combinator, and after them Greenhouse links, Workday and Keka. For each site the
+suitable jobs are counted first; a site with very few is set aside for the user to look at in the end.
+The user has accounts on Hirist and Instahyre, with profiles filled in from the general resume. They applied
+to the two jobs prepared on Hirist; the four on Instahyre wait until that site lets them in.
 
 ## Architecture Decisions
 
@@ -47,6 +47,7 @@ and the build order followed without skipping steps.
 | 2026-12-24 | After an update the user presses Restart; it never happens by itself | It could lose unsaved text or a run |
 | 2026-12-25 | For a resume the AI only chooses and sorts; it writes none of the text | A check of words let false claims through, such as "3 backend services" for "3 AI features" |
 | 2026-12-25 | Resumes change per job by picking among wordings, projects and skills the user confirmed | User wants resumes that sound like the JD, with nothing they have not done |
+| 2026-12-26 | A site with very few suitable jobs is set aside until the end; count its jobs before building it | User decision |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -97,9 +98,9 @@ and the build order followed without skipping steps.
 - **Hirist, Instahyre and Cutshort were only tried without an account.** Not tested: their logins in the
   app. They are assumed to send the resume saved in the user's profile there, so the user is told to check
   that. The user has applied on Hirist in their own browser, where the job then shows "Applied".
-- **Cutshort's list can be over a day old.** On 2026-12-26 it still showed the copy made the day before, so
-  with the 24-hour limit nothing was left. The search then says how old the list is. It lists about 30 new
-  jobs a day, and few of them suit the user.
+- **Cutshort is set aside** (user decision): it lists about 30 new jobs a day, and few suit the user. Its list
+  can also be over a day old. On 2026-12-26 it still showed the copy made the day before, so with the 24-hour
+  limit nothing was left. The search then says how old the list is.
 - Instahyre sends the user back to its profile setup from every job page while they are logged in, although
   it saved all four steps without an error (2026-12-26). Until that ends they cannot apply there.
 - The same description can be read a little differently each time, so a job near the skill limit may pass once
@@ -117,6 +118,8 @@ and the build order followed without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-26: Set Cutshort aside. It is no longer listed in the dashboard or searched with the other sites.
+  `--search cutshort` still works.
 - 2026-12-26: Added Cutshort: search, job pages and login. One visit reads the 50 newest jobs for all titles.
   Tried on the real site without an account. Results that ask for more years than the user has are now left
   out where a site shows them.

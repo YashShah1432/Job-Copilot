@@ -601,7 +601,7 @@ async function settingsPage() {
     number(config, "max_searches_per_run", "Roles searched each time", "The others follow next time.", required),
     h("label", {}, h("b", {}, "AI limit per day ($)"), h("input", { type: "number", min: "0", step: "0.1", required: true, value: Number(config.daily_ai_budget_usd),
       onchange: (event) => { config.daily_ai_budget_usd = event.target.value; } }), h("p", { class: "hint" }, "Work stops when it is reached."))),
-  group("Sites", h("p", { class: "wide soft" }, `Searched so far: ${searched}. The others follow one at a time.`), h("div", { class: "wide row checks" }, Object.keys(PORTALS).map((key) => check(PORTALS[key], config.enabled_portals.includes(key), toggle(config.enabled_portals, key))))),
+  group("Sites", h("p", { class: "wide soft" }, `Searched so far: ${searched}. The others follow one at a time.`), h("div", { class: "wide row checks" }, info.portals.map(({ key }) => check(portal(key), config.enabled_portals.includes(key), toggle(config.enabled_portals, key))))),
   h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings"))));
 }
 
