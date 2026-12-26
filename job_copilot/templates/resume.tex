@@ -51,9 +51,9 @@
   {\Huge\bfseries << r.contact.name >>}\\[3pt]
   \small
   \faPhone*\ << r.contact.phone >> \quad
-  \faEnvelope\ \href{<< ("mailto:" ~ r.contact.email) | url >>}{<< r.contact.email >>}
+  \href{<< ("mailto:" ~ r.contact.email) | url >>}{\faEnvelope\ << r.contact.email >>}
 <% for link in r.contact.links %>
-  \quad << link.text | icon >>\ \href{<< link.url | url >>}{<< link.text >>}
+  \quad \href{<< link.url | url >>}{<< link.text | icon >>\ << link.text >>}
 <% endfor %>
 <% if show_city %>
   \quad \faMapMarker*\ << r.contact.city >>

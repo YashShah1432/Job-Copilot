@@ -49,6 +49,12 @@ def test_unsafe_links(url: str) -> None:
             safe_url(url)
 
 
+def test_the_icons_in_the_header_belong_to_the_links() -> None:
+    tex = render(RESUME)
+    assert r"\href{mailto:asha@example.com}{\faEnvelope\ asha@example.com}" in tex
+    assert r"\href{https://github.com/example}{\faGithub\ GitHub}" in tex
+
+
 @needs_latex
 def test_pdf_has_readable_text_and_working_links() -> None:
     result = build_one_page_pdf(RESUME)
