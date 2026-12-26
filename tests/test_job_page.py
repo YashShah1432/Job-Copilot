@@ -48,6 +48,51 @@ def test_cutshort_names_only_the_first_city_in_its_data(site: Callable[..., Page
     assert is_logged_out(site({link: "<button>Candidate login</button>"}), link)
 
 
+def indeed_page(key: str = "a8e233114fad765e", **changes: Any) -> str:
+    head = {
+        "jobTitle": "AI Engineer",
+        "companyName": "Acme",
+        "formattedLocation": "Gurugram, Haryana",
+        "remoteWorkModel": {"type": "REMOTE_HYBRID"},
+    }
+    text = "<p>Build agents &amp; tools.</p><ul><li>Python</li></ul>"
+    job = {"jobInfoHeaderModel": head | changes, "sanitizedJobDescription": text}
+    body = {
+        "jobKey": key,
+        "jobInfoWrapperModel": {"jobInfoModel": job},
+        "salaryInfoModel": {"salaryText": "₹5,00,000 a year"},
+        "hiringInsightsModel": {"age": "3 days ago"},
+    }
+    data = json.dumps({"autoOpenTwoPaneViewjobResponse": {"body": body}})
+    return f"<script>window._initialData={data}</script><p>Other jobs</p>"
+
+
+def test_indeed_shows_the_job_beside_the_search_results(site: Callable[..., Page]) -> None:
+    link = "https://in.indeed.com/viewjob?jk=a8e233114fad765e&from=serp"
+    opened = page_address(link)
+    assert opened.startswith("https://in.indeed.com/jobs?")  # programs may not open /viewjob
+    job = read_job(site({opened: indeed_page()}), link)
+    assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme")
+    assert (job.posting.location, job.posting.work_mode) == ("Gurugram, Haryana", "Hybrid")
+    assert job.posting.posted_at is not None
+    assert (datetime.now(UTC) - job.posting.posted_at).days == 3
+    assert job.description.splitlines() == [
+        "Build agents & tools.",
+        "Python",
+        "",
+        "Pay: ₹5,00,000 a year",
+    ]
+    assert is_logged_out(site({link: "<a href=/auth>Sign in</a>"}), link)
+
+
+def test_another_job_that_indeed_selects_is_not_taken_for_this_one(
+    site: Callable[..., Page],
+) -> None:
+    link = "https://in.indeed.com/viewjob?jk=ffffffffffffffff"
+    with pytest.raises(JobPageError, match="could not be read"):
+        read_job(site({page_address(link): indeed_page()}), link)
+
+
 def test_the_published_job_data_is_used(site: Callable[..., Page]) -> None:
     job = read_job(site({NAUKRI: job_data()}), NAUKRI)
     assert job.posting.portal == "naukri"

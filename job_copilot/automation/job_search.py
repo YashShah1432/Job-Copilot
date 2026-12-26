@@ -1,5 +1,6 @@
 """Read search results. Each portal is one entry in SEARCH_PAGES. Nothing here clicks."""
 
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -81,6 +82,14 @@ def _instahyre_address(title: str, config: Config, profile: Profile) -> str:
     return f"https://www.instahyre.com/search-jobs?{urlencode(query, quote_via=quote)}"
 
 
+def _indeed_address(title: str, config: Config, _: Profile) -> str:
+    query = {"q": title, "l": "India"}
+    if config.posted_within_hours is not None:
+        query["fromage"] = str(math.ceil(config.posted_within_hours / 24))
+    # Only the first page: its robots.txt rules out the others.
+    return f"https://in.indeed.com/jobs?{urlencode(query | {'sort': 'date'})}"
+
+
 def _cutshort_address(_title: str, _config: Config, _profile: Profile) -> str:
     # Its robots.txt rules out the text search. This page lists all jobs, newest first.
     return "https://cutshort.io/jobs/startup-jobs"
@@ -152,6 +161,28 @@ SEARCH_PAGES = {
         }""",
         is_public=True,
         dated_by_number=True,
+    ),
+    "indeed": SearchPage(
+        _indeed_address,
+        "a[data-jk]",
+        # The cards show only the day. The data in the page has the exact time.
+        """card => {
+          const model = window.mosaic?.providerData?.['mosaic-provider-jobcards']?.metaData;
+          const job = model?.mosaicProviderJobCardsModel?.results
+            ?.find(job => job.jobkey === card.dataset.jk);
+          if (!job) return {};
+          const modes = { REMOTE_ALWAYS: 'Remote', REMOTE_HYBRID: 'Hybrid' };
+          const mode = modes[job.remoteWorkModel?.type];
+          const place = job.formattedLocation;
+          return {
+            url: `${card.origin}/viewjob?jk=${job.jobkey}`,
+            title: job.title, company: job.company,
+            location: [mode, place !== 'Remote' && place].filter(Boolean).join(' - '),
+            posted: job.createDate && new Date(job.createDate).toISOString(),
+          };
+        }""",
+        pause_factor=4,  # it checks for robots when pages follow each other quickly
+        is_public=True,
     ),
     "cutshort": SearchPage(
         _cutshort_address,

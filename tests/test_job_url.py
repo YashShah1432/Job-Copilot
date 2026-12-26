@@ -30,6 +30,14 @@ from job_copilot.core.job_url import canonical_url, external_id_from_url, identi
             "https://cutshort.io/job/ahxBpCtX",
         ),
         ("https://cutshort.io/jobs/startup-jobs", "https://cutshort.io/jobs/startup-jobs"),
+        (
+            "https://in.indeed.com/viewjob?jk=a8e233114fad765e&from=serp",
+            "https://indeed.com/viewjob?jk=a8e233114fad765e",
+        ),
+        (
+            "https://in.indeed.com/jobs?q=AI+Engineer&l=India&vjk=a8e233114fad765e",
+            "https://indeed.com/viewjob?jk=a8e233114fad765e",
+        ),
     ],
 )
 def test_canonical_url(url: str, expected: str) -> None:

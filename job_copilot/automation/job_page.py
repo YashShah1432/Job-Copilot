@@ -24,8 +24,9 @@ _INVITATIONS = {
     "hirist": "Login",
     "instahyre": "Login",
     "cutshort": "Candidate login",
+    "indeed": "Sign in",
 }
-_LOGIN_STEP = re.compile(r"/(?:n?login|log-in|sign-?in|authwall|checkpoint|uas)\b", re.I)
+_LOGIN_STEP = re.compile(r"/(?:n?login|log-in|sign-?in|authwall|checkpoint|uas|auth)\b", re.I)
 # "1 day ago" means yesterday here. Elsewhere it means 24 to 48 hours ago.
 _COUNTS_CALENDAR_DAYS = {"naukri", "hirist"}
 # These publish the needed experience as a number, which their description may leave out.
@@ -44,6 +45,18 @@ _YEARS = re.compile(r"\d\s*\+?\s*(?:-|–|to)?\s*\d*\s*\+?\s*(?:years?|yrs?)\b",
 _NAUKRI_YEARS = re.compile(r"(\d+ to \d+ years) of experience\s*$", re.I)
 # Cutshort's job data has only the first city. The page title has them all.
 _CUTSHORT_CITIES = re.compile(r" job in (.+?)(?: \(Remote friendly\))? \| Cutshort\s*$")
+# What Indeed's search page knows about the job shown beside the results.
+_INDEED_JOB = """() => {
+  const body = window._initialData?.autoOpenTwoPaneViewjobResponse?.body;
+  const job = body?.jobInfoWrapperModel?.jobInfoModel, head = job?.jobInfoHeaderModel;
+  return head && {
+    number: body.jobKey, title: head.jobTitle, company: head.companyName,
+    location: head.formattedLocation, mode: head.remoteWorkModel?.type,
+    description: job.sanitizedJobDescription, pay: body.salaryInfoModel?.salaryText,
+    age: body.hiringInsightsModel?.age,
+  };
+}"""
+_INDEED_MODES = {"REMOTE_ALWAYS": "Remote", "REMOTE_HYBRID": "Hybrid"}
 # Headings around the description on pages that publish no job data.
 _START = re.compile(r"^(?:about the job|job description|about the role)$", re.I)
 _END = re.compile(
@@ -65,8 +78,12 @@ class JobPage:
 
 def page_address(link: str) -> str:
     """The address to open. LinkedIn search links lead to the job they have selected."""
-    if identify_site(link) == "linkedin" and (job_id := external_id_from_url(link)):
+    site, job_id = identify_site(link), external_id_from_url(link)
+    if site == "linkedin" and job_id:
         return f"https://www.linkedin.com/jobs/view/{job_id}/"
+    if site == "indeed" and job_id:
+        # Its robots.txt rules out /viewjob. The search page shows the same job.
+        return f"https://{urlsplit(link).netloc}/jobs?q=engineer&l=India&vjk={job_id}"
     return link
 
 
@@ -103,7 +120,8 @@ def read_job(page: Page, link: str) -> JobPage:
         text = page.locator("body").inner_text()
         if _CLOSED.search(text):
             raise JobPageError("This job is closed.")
-        if job := _from_job_data(page, link) or _from_text(page.title(), text, link):
+        job = _from_indeed(page, link) if identify_site(link) == "indeed" else None
+        if job := job or _from_job_data(page, link) or _from_text(page.title(), text, link):
             if _TEST_POSTING.search(job.description):
                 raise JobPageError("This is a test posting, not a real job.")
             return job
@@ -150,6 +168,31 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
             # Only a portal's date shows how fresh the listing is. Company sites often keep the
             # date of the first posting.
             posted_at=_published(data.get("datePosted")) if site in PORTAL_DOMAINS else None,
+            is_priority=True,
+        ),
+        description,
+    )
+
+
+def _from_indeed(page: Page, link: str) -> JobPage | None:
+    job = page.evaluate(_INDEED_JOB)
+    # Without the job that was asked for, Indeed shows another one.
+    if not job or job["number"] != external_id_from_url(link):
+        return None
+    description = _to_text(job["description"] or "")
+    if not description or not job["title"]:
+        return None
+    if job["pay"]:
+        description += f"\n\nPay: {job['pay']}"
+    return JobPage(
+        JobPosting(
+            portal="indeed",
+            url=link,
+            title=_to_text(job["title"]),
+            company=_to_text(job["company"] or ""),
+            location=job["location"] or "",
+            work_mode=_INDEED_MODES.get(job["mode"]),
+            posted_at=posted_time(job["age"] or "", "indeed", datetime.now(UTC)),
             is_priority=True,
         ),
         description,

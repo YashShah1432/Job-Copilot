@@ -42,18 +42,21 @@ _TRACKING_PARAMS = {
     "trk",
     "trkinfo",
 }
-# Where each site keeps the job's number. The words before it can change.
+# Where each site keeps the job's number: in the path, where the words before it can change, or in
+# the query. On a page of search results, that is the job shown beside them.
 _JOB_PATHS = {
     "linkedin": re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)/?"),
     "hirist": re.compile(r"/j/(?:[^/]*-)?(\d+)(?:\.html)?/?"),
     "instahyre": re.compile(r"/job-(\d+)-[^/]*/?"),
     "cutshort": re.compile(r"/job/(?:[^/]*-)?([A-Za-z0-9]{8})/?"),
 }
+_JOB_QUERIES = {"linkedin": ("currentJobId",), "indeed": ("vjk", "jk")}
 _JOB_LINKS = {
     "linkedin": "https://linkedin.com/jobs/view/{}",
     "hirist": "https://hirist.com/j/{}",
     "instahyre": "https://instahyre.com/job-{}",
     "cutshort": "https://cutshort.io/job/{}",
+    "indeed": "https://indeed.com/viewjob?jk={}",
 }
 
 
@@ -87,8 +90,8 @@ def external_id_from_url(url: str) -> str | None:
     parts = urlsplit(url.strip())
     if site in _JOB_PATHS and (match := _JOB_PATHS[site].fullmatch(parts.path)):
         return match[1]
-    # A LinkedIn search has the selected job in its address.
-    return parse_qs(parts.query).get("currentJobId", [None])[0] if site == "linkedin" else None
+    query = parse_qs(parts.query)
+    return next((query[name][0] for name in _JOB_QUERIES.get(site, ()) if name in query), None)
 
 
 def canonical_url(url: str) -> str:
