@@ -3,7 +3,7 @@
 A desktop assistant that finds jobs, checks each job description against your profile, tailors your
 resume to it, and fills in the application. **You always review and submit it yourself.**
 
-It finds jobs on LinkedIn, Naukri, Hirist and Instahyre; the other portals will follow.
+It finds jobs on LinkedIn, Naukri, Hirist, Instahyre and Cutshort; the other portals will follow.
 
 ## Open the dashboard
 
@@ -14,8 +14,8 @@ uv run job-copilot
 It opens in your browser. Keep the PowerShell window open while you use it. After an update, a bar at the
 top of the page offers to restart it.
 
-1. **Accounts:** log in to LinkedIn, Naukri, Hirist and Instahyre, once each. You can log in to the other
-   sites too, but their search is still being built. Connect Gmail if you like.
+1. **Accounts:** log in to LinkedIn, Naukri, Hirist, Instahyre and Cutshort, once each. You can log in to
+   the other sites too, but their search is still being built. Connect Gmail if you like.
 2. **Resume:** check the texts that were drafted for you, and confirm them. Each resume picks from them what
    is closest to the job.
 3. **Settings:** choose your roles, cities, sites and limits.
@@ -56,8 +56,8 @@ This opens a made-up application form and fills it in. Nothing is sent and no an
 
 Log in once. A browser window opens and you log in yourself, with your email (Google
 sign-in may refuse an automated browser). The window closes by itself, and the login is saved in encrypted
-form. Do the same for `naukri`, `hirist` and `instahyre`.
-Hirist and Instahyre can be searched without a login; you need it there only to apply.
+form. Do the same for `naukri`, `hirist`, `instahyre` and `cutshort`.
+Hirist, Instahyre and Cutshort can be searched without a login; you need it there only to apply.
 
 ```powershell
 uv run job-copilot --login linkedin
@@ -89,8 +89,8 @@ press Apply. You check everything and submit.
 - **LinkedIn** takes a separate resume for each application, so the tailored one is attached to the form.
 - **Naukri** sends the resume in your profile, as soon as you press Apply. JobCopilot offers to replace it
   with the tailored one first.
-- **Hirist** and **Instahyre** may do the same, so put the tailored resume in your profile there before you
-  press Apply.
+- **Hirist**, **Instahyre** and **Cutshort** may do the same, so put the tailored resume in your profile
+  there before you press Apply.
 - **Old jobs** are skipped. Set the limit with `posted_within_hours` in `~/.job-copilot/config.json`.
 - **Daily limit:** these sites may restrict accounts that use automation, so only 5 applications per site
   can be started each day (`max_applications_per_day`).

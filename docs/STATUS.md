@@ -4,12 +4,12 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist and Instahyre
-are done; next is Cutshort, then Weekday, Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
+Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist, Instahyre and
+Cutshort are done; next is Weekday, then Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
 Y Combinator, and after them Greenhouse links, Workday and Keka. The user has accounts on Hirist and
-Instahyre now, with profiles filled in from the general resume. Six applications are prepared and wait for
-the user to press Apply. The user wants all 13 portals supported, and the build order followed without
-skipping steps.
+Instahyre now, with profiles filled in from the general resume. They applied to the two jobs prepared on
+Hirist; the four on Instahyre wait until that site lets them in. The user wants all 13 portals supported,
+and the build order followed without skipping steps.
 
 ## Architecture Decisions
 
@@ -94,9 +94,12 @@ skipping steps.
 - Not tested: a site's own "Are you sure?" box while the user submits.
 - `gpt-oss-20b` answered about half of all requests with nothing once the JD schema got one more field.
   Test any change to `Requirements` or its instructions with repeated real requests.
-- **Hirist and Instahyre were only tried without an account.** Not tested: their logins, and what their
-  Apply buttons do. They are assumed to send the resume saved in the user's profile there, so the user is
-  told to check that.
+- **Hirist, Instahyre and Cutshort were only tried without an account.** Not tested: their logins in the
+  app. They are assumed to send the resume saved in the user's profile there, so the user is told to check
+  that. The user has applied on Hirist in their own browser, where the job then shows "Applied".
+- **Cutshort's list can be over a day old.** On 2026-12-26 it still showed the copy made the day before, so
+  with the 24-hour limit nothing was left. The search then says how old the list is. It lists about 30 new
+  jobs a day, and few of them suit the user.
 - Instahyre sends the user back to its profile setup from every job page while they are logged in, although
   it saved all four steps without an error (2026-12-26). Until that ends they cannot apply there.
 - The same description can be read a little differently each time, so a job near the skill limit may pass once
@@ -105,7 +108,7 @@ skipping steps.
   the real date again.
 - Only the first 20 results per title are read on Instahyre, which cannot sort by date.
 - Hirist can only be asked for the last 3 days, so most of its results are then dropped by the age limit.
-- On the nine sites without a search yet, the user says when they are logged in. Indeed, FoundIt and
+- On the eight sites without a search yet, the user says when they are logged in. Indeed, FoundIt and
   Glassdoor refused a background browser on 2026-12-25; it is not known if a visible window works there.
 - Saved logins work on Windows only.
 - Model prices are fixed in `core/budget.py`; update them if Groq changes its prices.
@@ -114,6 +117,9 @@ skipping steps.
 
 ## Latest Changes
 
+- 2026-12-26: Added Cutshort: search, job pages and login. One visit reads the 50 newest jobs for all titles.
+  Tried on the real site without an account. Results that ask for more years than the user has are now left
+  out where a site shows them.
 - 2026-12-26: Fewer good jobs are skipped by mistake. Examples of one thing ("AWS, Azure or GCP") count as one
   skill, and more names for the same skill are known ("PowerQuery", "GenAI", "NoSQL"). An AI Engineer job that
   had 13 of 33 skills now has 9 of 12. Checked on 18 real descriptions; all were read, 16 at the first try.
