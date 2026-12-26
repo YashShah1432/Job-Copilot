@@ -171,6 +171,28 @@ def test_skills_use_alternatives_and_spelling_variants() -> None:
     assert jd_reason(required_skills=skills(["Java"])) == Reason.SKILLS_MISMATCH
 
 
+@pytest.mark.parametrize(
+    ("wanted", "held"),
+    [
+        ("PowerQuery", "Power Query"),
+        ("Beautiful Soup", "BeautifulSoup"),
+        ("beautifulsoup4", "BeautifulSoup"),
+        ("RESTful API design", "REST APIs"),
+        ("NoSQL databases", "MongoDB"),
+        ("Generative AI", "LLMs"),
+        ("GenAI", "LLMs"),
+        ("unit testing", "Pytest"),
+    ],
+)
+def test_other_names_for_a_skill_the_user_has(wanted: str, held: str) -> None:
+    def reason(skill: str) -> Reason | None:
+        profile = INTERN.model_copy(update={"skills": [skill]})
+        return jd_reason(profile=profile, required_skills=[AnyOfSkills(any_of=[wanted])])
+
+    assert reason(held) is None
+    assert reason("Kotlin") == Reason.SKILLS_MISMATCH
+
+
 def test_location_and_work_mode() -> None:
     def place(mode: Any = None, *locations: str) -> Workplace:
         return Workplace(work_mode=mode, locations=list(locations), quote="q")

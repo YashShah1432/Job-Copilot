@@ -85,18 +85,26 @@ _LEVEL = re.compile(
 )
 _SKILL_ALIASES = {
     "amazon web services": "aws",
+    "beautifulsoup4": "beautifulsoup",
     "data modelling": "data modeling",
     "data visualisation": "data visualization",
+    "gen ai": "llm",
+    "genai": "llm",
+    "generative ai": "llm",
     "golang": "go",
     "js": "javascript",
     "k8s": "kubernetes",
     "large language models": "llm",
     "ml": "machine learning",
+    "nosql": "mongodb",
+    "nosql databases": "mongodb",
     "postgres": "postgresql",
     "restful apis": "rest api",
     "restful api": "rest api",
+    "restful api design": "rest api",
     "sklearn": "scikit learn",
     "ts": "typescript",
+    "unit testing": "pytest",
 }
 _COUNTRY_ALIASES = {
     "u s": "united states",
@@ -385,7 +393,9 @@ def _check_skills(
 
     def has(group: AnyOfSkills) -> bool:
         return any(
-            contains_phrase(wanted, mine) or contains_phrase(mine, wanted)
+            contains_phrase(wanted, mine)
+            or contains_phrase(mine, wanted)
+            or wanted.replace(" ", "") == mine.replace(" ", "")  # "PowerQuery", "Power Query"
             for wanted in map(_skill, group.any_of)
             for mine in held
         )
