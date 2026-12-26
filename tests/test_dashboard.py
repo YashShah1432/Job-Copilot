@@ -574,8 +574,10 @@ def test_the_page_saves_what_the_user_types(
 
     page.goto(f"{url}/#resume")
     page.get_by_label("Points", exact=False).last.fill("First\npoint.\n\nSecond point.")
+    page.get_by_label("GitHub link").fill("https://github.com/asha-rao")
     page.get_by_role("button", name="Save resume").click()
     expect(page.locator("#toast")).to_contain_text("New resumes use this")
+    assert load_resume(data_dir).contact.links[0].url == "https://github.com/asha-rao"
     assert load_resume(data_dir).projects[-1].bullets == ["First point.", "Second point."]
     context.close()
 

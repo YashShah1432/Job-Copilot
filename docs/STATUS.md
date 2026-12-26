@@ -109,6 +109,9 @@ and the build order followed without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-26: Corrected the user's LinkedIn link, which came from their old resume. The profile links can now be
+  edited on the Resume page, and in the PDF the icons in the header are part of the links. The email link was
+  already right, but on the user's PC it goes to Chrome, which has to be allowed to open Gmail once.
 - 2026-12-25: Switching pages quickly in the dashboard no longer draws a page twice, which could lose text just
   typed, and a slow page no longer replaces a newer one.
 - 2026-12-25: The user confirmed all 68 texts for different jobs. The Accounts page now has a login for all 13

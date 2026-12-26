@@ -462,6 +462,7 @@ async function resumePage() {
     h("section", { class: "card stack" }, h("h2", {}, "About you"), h("div", { class: "fields" },
       textField(contact, "name", "Name", { required: true }), textField(contact, "email", "Email", { required: true, type: "email" }),
       textField(contact, "phone", "Phone", { required: true }), textField(contact, "city", "City"),
+      contact.links.map((link) => textField(link, "url", `${link.text} link`, { required: true, type: "url" })),
       h("label", { class: "wide" }, h("b", {}, "Summary"), h("textarea", { rows: "3", value: resume.summary,
         onchange: (event) => { resume.summary = event.target.value.replace(/\s+/g, " ").trim(); } })))),
     h("section", { class: "card stack" }, h("h2", {}, "Projects"),
