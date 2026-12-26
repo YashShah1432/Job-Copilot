@@ -192,6 +192,8 @@ def test_a_description_that_loads_late_is_waited_for(site: Callable[..., Page]) 
     [
         ("<p>Hello</p>", "could not be read"),
         (f"<p>No longer accepting applications</p>{job_data()}", "closed"),
+        (job_data(description="Join our dynamic team at Test_Flipkart. Python."), "test posting"),
+        (job_data(description="<p>Company Name: Test_Acme</p>Python"), "test posting"),
     ],
 )
 def test_pages_without_an_open_job_are_reported(
@@ -199,6 +201,11 @@ def test_pages_without_an_open_job_are_reported(
 ) -> None:
     with pytest.raises(JobPageError, match=message):
         read_job(site({LINKEDIN: html}), LINKEDIN)
+
+
+def test_code_names_do_not_make_it_a_test_posting(site: Callable[..., Page]) -> None:
+    html = job_data(description="Look at test_cases and Test_Runner. Good at testing.")
+    assert "Test_Runner" in read_job(site({LINKEDIN: html}), LINKEDIN).description
 
 
 @pytest.mark.parametrize(

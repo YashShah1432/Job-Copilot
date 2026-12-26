@@ -37,6 +37,8 @@ LOGIN_CHECK_SECONDS = 5
 _CLOSED = re.compile(
     r"no longer accepting applications|this job (?:has expired|is no longer available)", re.I
 )
+# Portals and employers try out their listings with made-up companies such as "Test_Flipkart".
+_TEST_POSTING = re.compile(r"(?:\bat|\bCompany Name:)\s+Test_[A-Z]\w+")
 _YEARS = re.compile(r"\d\s*\+?\s*(?:-|–|to)?\s*\d*\s*\+?\s*(?:years?|yrs?)\b", re.I)
 _NAUKRI_YEARS = re.compile(r"(\d+ to \d+ years) of experience\s*$", re.I)
 # Headings around the description on pages that publish no job data.
@@ -99,6 +101,8 @@ def read_job(page: Page, link: str) -> JobPage:
         if _CLOSED.search(text):
             raise JobPageError("This job is closed.")
         if job := _from_job_data(page, link) or _from_text(page.title(), text, link):
+            if _TEST_POSTING.search(job.description):
+                raise JobPageError("This is a test posting, not a real job.")
             return job
         if time.monotonic() > deadline:
             raise JobPageError(
