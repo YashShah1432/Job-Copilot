@@ -22,6 +22,7 @@ weekday there may be more, so count again before deciding:
 | Unstop | none among the newest 180 jobs |
 | Y Combinator | few jobs in India, without dates |
 | Indeed | 11 for 2 titles, first page only |
+| Instahyre | 25 a day in the last 7 days, 21 a day in the last 14, without repeated posts |
 | FoundIt | 37 AI Engineer jobs for 0-1 years in 24 hours, not checked one by one; it refused the next page |
 | Glassdoor | not counted; it opens in the visible browser |
 
@@ -125,7 +126,10 @@ weekday there may be more, so count again before deciding:
   and not the next time. The first reading is kept.
 - Instahyre's dates rely on job numbers rising with time. That held for all 14 jobs compared. `--next` checks
   the real date again.
-- Only the first 20 results per title are read on Instahyre, which cannot sort by date.
+- Only the first 20 results per title are read on Instahyre, which cannot sort by date. So most new jobs are
+  missed: on 2026-12-26 the first pages of all 16 titles held 13 of the 31 suitable jobs. The page after the
+  first opens only with its own buttons, not through the address. The site answered 429 after about 200 pages
+  in 15 minutes.
 - Hirist can only be asked for the last 3 days, so most of its results are then dropped by the age limit.
 - On Indeed and the sites without a search, the user says when they are logged in. FoundIt and Glassdoor
   refused a background browser on 2026-12-25, but open in a visible window.
@@ -136,6 +140,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-27: Counted Instahyre's suitable jobs per day by title, seniority, place and 1 year of experience.
+  Dates come from 69 opened job pages and the job numbers between them. No code changed.
 - 2026-12-27: Added Indeed: search and job pages. Its search was tried on the real site: 15 jobs read with
   exact times, 5 of them suitable. When a site checks for robots, the user can now do the check in the window.
 - 2026-12-27: Counted the jobs on the sites that are left, and set Weekday, Wellfound, Internshala, Unstop and
