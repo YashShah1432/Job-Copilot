@@ -37,7 +37,9 @@ Fields
   exactly as in the text. Look through the whole text, including the role summary and duties.
   "Working knowledge of" counts as required. Anything "a plus" or "preferred" does not.
   Put alternatives together: "Java or Python" and "Java / Python" are one entry with both.
-  Separate skills are separate entries.
+  Examples of one kind of thing are alternatives too: "cloud platforms such as AWS, Azure or GCP"
+  is one entry with all three, and so is "vector databases (Pinecone, Chroma, FAISS)".
+  Separate skills are separate entries: "Python, SQL and Docker" are three.
 """
 
 
