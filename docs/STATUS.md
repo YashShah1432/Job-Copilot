@@ -22,7 +22,7 @@ weekday there may be more, so count again before deciding:
 | Unstop | none among the newest 180 jobs |
 | Y Combinator | few jobs in India, without dates |
 | Indeed | 11 for 2 titles, first page only |
-| FoundIt | not counted; it shows 87 AI jobs of the last day, and opens in the visible browser |
+| FoundIt | 37 AI Engineer jobs for 0-1 years in 24 hours, not checked one by one; it refused the next page |
 | Glassdoor | not counted; it opens in the visible browser |
 
 ## Architecture Decisions
