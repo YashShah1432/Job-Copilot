@@ -109,6 +109,8 @@ and the build order followed without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-26: Brought the JobCopilot project in the user's resume up to date with the code: 4 portals searched,
+  13 rules, 450+ tests, form filling. Update these numbers when more portals are done.
 - 2026-12-26: Corrected the user's LinkedIn link, which came from their old resume. The profile links can now be
   edited on the Resume page, and in the PDF the icons in the header are part of the links. The email link was
   already right, but on the user's PC it goes to Chrome, which has to be allowed to open Gmail once.
