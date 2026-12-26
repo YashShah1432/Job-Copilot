@@ -45,11 +45,13 @@ _JOB_PATHS = {
     "linkedin": re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)/?"),
     "hirist": re.compile(r"/j/(?:[^/]*-)?(\d+)(?:\.html)?/?"),
     "instahyre": re.compile(r"/job-(\d+)-[^/]*/?"),
+    "cutshort": re.compile(r"/job/(?:[^/]*-)?([A-Za-z0-9]{8})/?"),
 }
 _JOB_LINKS = {
     "linkedin": "https://linkedin.com/jobs/view/{}",
     "hirist": "https://hirist.com/j/{}",
     "instahyre": "https://instahyre.com/job-{}",
+    "cutshort": "https://cutshort.io/job/{}",
 }
 
 

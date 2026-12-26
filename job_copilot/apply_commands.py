@@ -67,12 +67,16 @@ _PRESS_APPLY = {
         site: f"{name} can send your application as soon as you press Apply, with the resume saved "
         f"in your\n{name} profile. To use the one made for this job, put it in the profile first.\n"
         f"When you are ready, press Apply in the browser window and answer {name}'s questions."
-        for site, name in (("hirist", "Hirist"), ("instahyre", "Instahyre"))
+        for site, name in (
+            ("hirist", "Hirist"),
+            ("instahyre", "Instahyre"),
+            ("cutshort", "Cutshort"),
+        )
     },
 }
 # These send the resume in the user's profile and ask their questions in their own way, which is
 # left to the user.
-_SENDS_PROFILE = ("naukri", "hirist", "instahyre")
+_SENDS_PROFILE = ("naukri", "hirist", "instahyre", "cutshort")
 GMAIL_DRAFTS = "https://mail.google.com/mail/#drafts"
 _OPEN_FORM = "Open the application form in the browser window."
 CONFIRM_FIRST = "To apply, first confirm your resume points: job-copilot --confirm-points"

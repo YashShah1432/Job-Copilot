@@ -10,6 +10,7 @@ from playwright.sync_api import Page
 from job_copilot.automation import job_page
 from job_copilot.automation.job_page import (
     JobPageError,
+    is_logged_out,
     page_address,
     posted_time,
     read_job,
@@ -33,6 +34,18 @@ def job_data(**changes: Any) -> str:
         "jobLocation": {"address": {"addressLocality": ["Pune", "Bengaluru"]}},
     }
     return f"<script type='application/ld+json'>{json.dumps(data | changes)}</script>"
+
+
+def test_cutshort_names_only_the_first_city_in_its_data(site: Callable[..., Page]) -> None:
+    link = "https://cutshort.io/job/AI-Engineer-Chennai-Pune-Acme-ahxBpCtX"
+    place = {"address": {"addressLocality": "Chennai"}}
+    data = job_data(jobLocation=place, experienceRequirements={"monthsOfExperience": 24})
+    title = "<title>Acme is hiring AI Engineer job in Chennai, Pune{} | Cutshort</title>"
+    for remote in ("", " (Remote friendly)"):
+        job = read_job(site({link: title.format(remote) + data}), link)
+        assert job.posting.location == "Chennai, Pune"
+        assert job.description.endswith("Experience: 2+ years")
+    assert is_logged_out(site({link: "<button>Candidate login</button>"}), link)
 
 
 def test_the_published_job_data_is_used(site: Callable[..., Page]) -> None:

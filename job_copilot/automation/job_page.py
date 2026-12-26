@@ -23,12 +23,13 @@ _INVITATIONS = {
     "naukri": "Register",
     "hirist": "Login",
     "instahyre": "Login",
+    "cutshort": "Candidate login",
 }
 _LOGIN_STEP = re.compile(r"/(?:n?login|log-in|sign-?in|authwall|checkpoint|uas)\b", re.I)
 # "1 day ago" means yesterday here. Elsewhere it means 24 to 48 hours ago.
 _COUNTS_CALENDAR_DAYS = {"naukri", "hirist"}
 # These publish the needed experience as a number, which their description may leave out.
-_PUBLISHES_MONTHS = {"hirist", "instahyre"}
+_PUBLISHES_MONTHS = {"hirist", "instahyre", "cutshort"}
 # Pages often load the description after everything else.
 JOB_WAIT_SECONDS = 10
 # Hirist first shows every page as it does to visitors.
@@ -41,6 +42,8 @@ _CLOSED = re.compile(
 _TEST_POSTING = re.compile(r"(?:\bat|\bCompany Name:)\s+Test_[A-Z]\w+")
 _YEARS = re.compile(r"\d\s*\+?\s*(?:-|–|to)?\s*\d*\s*\+?\s*(?:years?|yrs?)\b", re.I)
 _NAUKRI_YEARS = re.compile(r"(\d+ to \d+ years) of experience\s*$", re.I)
+# Cutshort's job data has only the first city. The page title has them all.
+_CUTSHORT_CITIES = re.compile(r" job in (.+?)(?: \(Remote friendly\))? \| Cutshort\s*$")
 # Headings around the description on pages that publish no job data.
 _START = re.compile(r"^(?:about the job|job description|about the role)$", re.I)
 _END = re.compile(
@@ -130,6 +133,7 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
         description += _years_needed(data.get("experienceRequirements"))
     if pay := _pay(data.get("baseSalary")):
         description += f"\n\nPay: {pay}"
+    cities = _CUTSHORT_CITIES.search(page.title()) if site == "cutshort" else None
     employer = data.get("hiringOrganization")
     name = _to_text(str((employer.get("name") if isinstance(employer, dict) else employer) or ""))
     if name:
@@ -141,7 +145,7 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
             url=link,
             title=title,
             company=name,
-            location=", ".join(_cities(data.get("jobLocation"))),
+            location=cities[1] if cities else ", ".join(_cities(data.get("jobLocation"))),
             work_mode="Remote" if data.get("jobLocationType") == "TELECOMMUTE" else None,
             # Only a portal's date shows how fresh the listing is. Company sites often keep the
             # date of the first posting.
@@ -201,7 +205,9 @@ def _cities(places: object) -> list[str]:
 
 
 def posted_time(shown: str, portal: str, now: datetime) -> datetime | None:
-    """The latest time that fits a text such as "Reposted 3 days ago"."""
+    """The latest time that fits a text such as "Reposted 3 days ago", or an exact time."""
+    if re.match(r"\d{4}-\d\d-\d\dT", shown):
+        return _published(shown)
     if re.search(r"\bjust now\b|\btoday\b|\bfew (?:minutes|hours) ago\b", shown, re.I):
         return now
     age = re.search(r"(\d+)\+?\s*(minute|hour|day|week|month|year)s?\s+ago", shown, re.I)

@@ -37,6 +37,7 @@ PORTAL_LOGINS = {
     "naukri": "https://www.naukri.com/nlogin/login",
     "hirist": "https://www.hirist.com/",
     "instahyre": "https://www.instahyre.com/login/",
+    "cutshort": "https://cutshort.io/",
 }
 # Here the user has to say when they are logged in.
 OTHER_LOGINS = {

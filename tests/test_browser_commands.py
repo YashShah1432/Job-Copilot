@@ -51,7 +51,7 @@ def test_problems_are_reported_before_the_browser_opens(
 def test_every_way_to_name_a_site_opens_its_login() -> None:
     assert login_page("naukri") == LOGIN
     assert login_page("unstop") == "https://unstop.com/auth/login"
-    assert login_page("cutshort") == "https://www.cutshort.io"
+    assert login_page("cutshort") == "https://cutshort.io/"
     assert login_page("acme.keka.com") == "https://acme.keka.com"
     assert login_page("https://acme.keka.com/login") == "https://acme.keka.com/login"
 
@@ -146,12 +146,12 @@ def test_on_other_sites_the_user_says_when_they_are_logged_in(
     content: str,
     saves: bool,
 ) -> None:
-    login_site({"https://www.cutshort.io/": content})
+    login_site({"https://jobs.weekday.works/": content})
     saved: list[str] = []
     monkeypatch.setattr(SessionVault, "save", lambda _, key, __: saved.append(key))
     monkeypatch.setattr(browser_commands, "wait_for_enter", lambda *_: None)
-    assert launch_app(["--login", "cutshort"]) == (0 if saves else 1)
-    assert saved == (["cutshort"] if saves else [])
+    assert launch_app(["--login", "weekday"]) == (0 if saves else 1)
+    assert saved == (["weekday"] if saves else [])
 
 
 def test_practice_fills_the_form_and_remembers_nothing(
