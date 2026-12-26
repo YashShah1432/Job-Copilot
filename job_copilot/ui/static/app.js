@@ -20,7 +20,7 @@ const TASKS = {
   search: "Looking for new jobs", next: "Going through your jobs", apply: "Working on your link",
   login: "Waiting for you to log in", practice: "Practice form",
 };
-const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form" };
+const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form", continue: "Continue" };
 
 function h(tag, props = {}, ...children) {
   const element = document.createElement(tag);

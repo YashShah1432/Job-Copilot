@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page
 
-from job_copilot.automation.assistant import Report, RunState, assist
+from job_copilot.automation import assistant
+from job_copilot.automation.assistant import Report, RunState, assist, open_page
 from job_copilot.automation.form_filler import fill_form
 from job_copilot.automation.form_reader import read_form
 from job_copilot.browser_commands import PRACTICE_FORM
@@ -188,7 +189,16 @@ def test_it_stops_at_a_login_page_and_saves_the_login(
     assert page.context.pages[-1].locator("#n").input_value() == "Asha Rao"
 
 
-def test_it_stops_when_the_site_blocks_it(site: Callable[..., Page], book: AnswerBook) -> None:
+def test_a_check_that_ends_by_itself_is_only_waited_for(site: Callable[..., Page]) -> None:
+    done = "setTimeout(() => { document.title = 'Jobs' }, 300)"
+    page = site({URL: f"<title>Just a moment...</title><script>{done}</script>"})
+    assert open_page(page.context, URL) is None
+
+
+def test_it_stops_when_the_site_blocks_it(
+    site: Callable[..., Page], book: AnswerBook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(assistant, "CHECK_WAIT_SECONDS", 0)
     page = site({URL: "<title>Just a moment...</title><label>Email <input id=e></label>"})
     seen: list[RunState] = []
     assist(page.context, URL, book, lambda _, report: seen.append(report.state))

@@ -13,7 +13,7 @@ from playwright.sync_api import BrowserContext, Page
 
 from job_copilot import apply_commands, search_commands
 from job_copilot.ai.groq_client import InvalidAnswerError
-from job_copilot.automation import job_search
+from job_copilot.automation import assistant, job_search
 from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.job_page import JobPage, read_job
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
@@ -95,6 +95,13 @@ def cutshort_page(*jobs: dict[str, Any]) -> str:
     return "".join(cards) + "<h2><a href='/job/not-in-the-data-aaaaaaaa'>Other</a></h2>" + script
 
 
+def indeed_page(*jobs: dict[str, Any]) -> str:
+    cards = "".join(f"<a data-jk={job['jobkey']} href=/rc/clk>{job['title']}</a>" for job in jobs)
+    model = {"metaData": {"mosaicProviderJobCardsModel": {"results": jobs}}}
+    data = json.dumps({"providerData": {"mosaic-provider-jobcards": model}})
+    return f"<script>window.mosaic={data}</script>{cards}<a data-jk=0000000000000000>Ad</a>"
+
+
 def address(portal: str, title: str = "AI Engineer") -> str:
     return SEARCH_PAGES[portal].address(title, CONFIG, PROFILE)
 
@@ -124,6 +131,9 @@ def test_the_addresses_ask_for_new_jobs_only() -> None:
     assert address("hirist") == (
         "https://www.hirist.com/search/ai-engineer"
         "?query=ai-engineer&minexp=0&maxexp=1&posting=3&page=0"
+    )
+    assert address("indeed") == (
+        "https://in.indeed.com/jobs?q=AI+Engineer&l=India&fromage=1&sort=date"
     )
     # Cutshort asks programs not to use its text search. This page has the jobs of every title.
     assert address("cutshort") == "https://cutshort.io/jobs/startup-jobs"
@@ -192,6 +202,37 @@ def test_cutshort_jobs_are_read_from_the_data_in_its_page(site: Callable[..., Pa
     assert (third.work_mode, third.location) == ("Remote", "Pune")
 
 
+def test_indeed_jobs_are_read_with_their_exact_time(site: Callable[..., Page]) -> None:
+    posted = datetime(2026, 12, 26, 17, 0, 9, 835000, tzinfo=UTC)
+    common = {"company": "Acme", "createDate": int(posted.timestamp() * 1000)}
+    found: list[dict[str, Any]] = [
+        {
+            "jobkey": "a8e233114fad765e",
+            "title": "AI Engineer A",
+            "formattedLocation": "Remote",
+            "remoteWorkModel": {"type": "REMOTE_ALWAYS"},
+        },
+        {
+            "jobkey": "b8e233114fad765e",
+            "title": "AI Engineer B",
+            "formattedLocation": "Pune, Maharashtra",
+            "remoteWorkModel": {"type": "REMOTE_HYBRID"},
+        },
+        {
+            "jobkey": "c8e233114fad765e",
+            "title": "AI Engineer C",
+            "formattedLocation": "Pune, Maharashtra",
+        },
+    ]
+    page = site({address("indeed"): indeed_page(*(job | common for job in found))})
+    first, second, third = read_results(page, "indeed", NOW)
+    assert first.url == "https://in.indeed.com/viewjob?jk=a8e233114fad765e"
+    assert (first.title, first.company, first.posted_at) == ("AI Engineer A", "Acme", posted)
+    assert (first.location, first.work_mode) == ("Remote", "Remote")
+    assert (second.location, second.work_mode) == ("Pune, Maharashtra", "Hybrid")
+    assert (third.location, third.work_mode) == ("Pune, Maharashtra", None)
+
+
 def test_cutshort_needs_one_visit_for_all_titles(
     search: World,
     site: Callable[..., Page],
@@ -239,6 +280,40 @@ def test_a_site_set_aside_is_searched_only_when_named(
     assert "Searching" not in capsys.readouterr().out
     assert launch_app(["--search", "monster"]) == 1
     assert "cutshort" not in capsys.readouterr().out
+
+
+def test_the_user_can_do_a_check_for_robots_in_the_window(
+    search: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(assistant, "CHECK_WAIT_SECONDS", 0)
+    job = {
+        "jobkey": "a8e233114fad765e",
+        "title": "AI Engineer",
+        "company": "Acme",
+        "formattedLocation": "Pune, Maharashtra",
+        "createDate": int(NOW.timestamp() * 1000),
+    }
+    check = "<title>Just a moment...</title>"
+    site({address("indeed"): check})
+    search.user.replies = {"checking for robots": "stop"}
+    assert launch_app(["--search", "indeed"]) == 1
+    assert "Try again much later" in capsys.readouterr().out
+    assert jobs(search) == {}
+
+    # Going on without having done it changes nothing.
+    search.user.replies = {"checking for robots": "continue"}
+    assert launch_app(["--search", "indeed"]) == 1
+
+    def do_the_check(page: Page) -> str:
+        page.set_content(indeed_page(job))
+        return "continue"
+
+    search.user.replies = {"checking for robots": do_the_check}
+    assert launch_app(["--search", "indeed"]) == 0
+    assert jobs(search) == {"AI Engineer": JobStatus.DISCOVERED}
 
 
 def test_only_suitable_new_jobs_are_kept(

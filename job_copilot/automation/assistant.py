@@ -2,6 +2,7 @@
 
 import contextlib
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -20,6 +21,7 @@ from job_copilot.core.application_email import find_application_email
 MAX_STEPS = 15
 SETTLE_MS = 1000
 FORM_WAIT_MS = 5000
+CHECK_WAIT_SECONDS = 20
 
 _BLOCKED_STATUS = (403, 429, 503)
 _BLOCKED_TITLE = re.compile(
@@ -27,6 +29,7 @@ _BLOCKED_TITLE = re.compile(
     r"|are you (?:a )?(?:human|robot)|verify you are human|captcha|security check",
     re.IGNORECASE,
 )
+_CHECK_TITLE = re.compile(r"just a moment", re.IGNORECASE)
 _LOGIN_PATH = re.compile(r"/(?:log-?in|sign-?in|authwall)\b", re.IGNORECASE)
 
 
@@ -65,7 +68,7 @@ def assist(
             on_login()
             problem = open_page(context, url)
         else:
-            problem = _find_problem(current_page(context))
+            problem = find_problem(current_page(context))
         if problem:
             # Trying again would only make a block worse.
             return problem
@@ -89,9 +92,9 @@ def fill_open_form(
         page = current_page(context)
         _settle(page)
         _require_https(page.url)
-        if problem := _find_problem(page):
+        if problem := find_problem(page):
             ask(page, Report(problem))
-            if _find_problem(current_page(context)):
+            if find_problem(current_page(context)):
                 return problem
             continue
 
@@ -136,16 +139,33 @@ def open_page(context: BrowserContext, url: str) -> RunState | None:
     """Go to the page. Returns what stands in the way, if anything."""
     page = context.pages[-1] if context.pages else context.new_page()
     response = page.goto(url, wait_until="domcontentloaded")
+    was_checked = _wait_for_check(page)
     _settle(page)
-    if response and response.status in _BLOCKED_STATUS:
+    if response and response.status in _BLOCKED_STATUS and not was_checked:
         return RunState.PAUSED_BLOCKED
-    return _find_problem(page)
+    return find_problem(page)
 
 
 def _require_https(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme != "https" and parts.hostname not in ("localhost", "127.0.0.1"):
         raise ValueError("Use a page that starts with https://, so your details stay private.")
+
+
+def _wait_for_check(page: Page) -> bool:
+    """Wait while a site checks the browser before it goes on by itself. Nothing else is done.
+
+    Returns whether there was a check that ended.
+    """
+    was_shown = False
+    deadline = time.monotonic() + CHECK_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        with contextlib.suppress(Error):  # between the two pages
+            if not _CHECK_TITLE.search(page.title()):
+                return was_shown
+            was_shown = True
+        page.wait_for_timeout(250)
+    return False
 
 
 def _settle(page: Page) -> None:
@@ -155,7 +175,8 @@ def _settle(page: Page) -> None:
         page.wait_for_timeout(SETTLE_MS)
 
 
-def _find_problem(page: Page) -> RunState | None:
+def find_problem(page: Page) -> RunState | None:
+    """What stands in the way on the page that is open, if anything."""
     if _BLOCKED_TITLE.search(page.title()):
         return RunState.PAUSED_BLOCKED
     passwords = page.locator("input[type=password]").element_handles()

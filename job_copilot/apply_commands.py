@@ -31,7 +31,12 @@ from job_copilot.automation.form_filler import upload_file
 from job_copilot.automation.job_page import JobPageError, page_address, read_job, stays_logged_out
 from job_copilot.automation.job_search import SEARCH_PAGES
 from job_copilot.automation.naukri import replace_profile_resume
-from job_copilot.browser_commands import browser_problem, match_answers, show_report
+from job_copilot.browser_commands import (
+    browser_problem,
+    match_answers,
+    show_report,
+    user_passed_check,
+)
 from job_copilot.commands import print_requirements, write_resume_pdf
 from job_copilot.compiler.latex import LatexError
 from job_copilot.console import YES_NO, ask_user, say
@@ -60,6 +65,8 @@ from job_copilot.search_commands import PAUSE_MS, oldest_allowed
 _PRESS_APPLY = {
     "linkedin": "Press Easy Apply or Apply in the browser window. That opens a form and sends "
     "nothing yet.",
+    "indeed": "Press Apply with Indeed or Apply on company site in the browser window. That opens "
+    "a form\nand sends nothing yet.",
     "naukri": "Naukri can send your application as soon as you press Apply, with the resume saved "
     "in your\nNaukri profile.\n"
     "When you are ready, press Apply in the browser window and answer Naukri's questions.",
@@ -231,7 +238,7 @@ def _apply(
     profile = load_settings(data_dir / "profile.json", Profile)
 
     problem = open_page(context, page_address(link))
-    if problem is RunState.PAUSED_BLOCKED:
+    if problem is RunState.PAUSED_BLOCKED and not user_passed_check(context):
         say("The site is limiting visits or checking for robots. Try again much later.")
         return Outcome.STOPPED
     if problem is RunState.PAUSED_LOGIN or stays_logged_out(current_page(context), link):

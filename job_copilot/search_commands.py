@@ -11,7 +11,7 @@ from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
 from job_copilot.automation.job_page import JobPageError, read_job, stays_logged_out
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
-from job_copilot.browser_commands import browser_problem
+from job_copilot.browser_commands import browser_problem, user_passed_check
 from job_copilot.console import console, say
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing, check_search_result, title_words
@@ -98,7 +98,7 @@ def _search(
             current_page(context).wait_for_timeout(pause)
         address = search.address(title, config, profile)
         problem = open_page(context, address)
-        if problem is RunState.PAUSED_BLOCKED:
+        if problem is RunState.PAUSED_BLOCKED and not user_passed_check(context):
             say("  The site is limiting visits or checking for robots. Try again much later.")
             return False
         if problem is RunState.PAUSED_LOGIN or (

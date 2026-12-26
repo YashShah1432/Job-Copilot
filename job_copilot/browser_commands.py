@@ -12,7 +12,7 @@ from playwright.sync_api import BrowserContext, Error, Page
 
 from job_copilot.ai.answer_matcher import AnswerMatcher
 from job_copilot.ai.groq_client import AiError, GroqClient, load_ai_settings
-from job_copilot.automation.assistant import Report, RunState, assist
+from job_copilot.automation.assistant import Report, RunState, assist, find_problem
 from job_copilot.automation.browser import (
     BrowserError,
     WindowClosedError,
@@ -68,6 +68,17 @@ _ADVICE = {
 
 def wait_for_enter(page: Page, message: str) -> None:
     ask_user(page, message)
+
+
+def user_passed_check(context: BrowserContext) -> bool:
+    """Let the user do a site's check for robots themselves. Returns whether the way is free."""
+    question = (
+        "\nThe site is checking for robots or limiting visits. If the browser window shows a\n"
+        "check, do it there and then continue. Otherwise stop here."
+    )
+    answer = ask_user(current_page(context), question, ("continue", "stop"))
+    is_blocked = find_problem(current_page(context)) is RunState.PAUSED_BLOCKED
+    return answer.casefold() == "continue" and not is_blocked
 
 
 def log_in(site: str) -> int:
