@@ -6,9 +6,10 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist and Instahyre
 are done; next is Cutshort, then Weekday, Wellfound, Indeed, Glassdoor, FoundIt, Internshala, Unstop and
-Y Combinator, and after them Greenhouse links, Workday and Keka. Waiting for the user: logins on Hirist,
-Instahyre and the sites they have accounts on (Accounts page), and a first real application. The user wants all 13 portals supported,
-and the build order followed without skipping steps.
+Y Combinator, and after them Greenhouse links, Workday and Keka. The user has accounts on Hirist and
+Instahyre now, with profiles filled in from the general resume. Six applications are prepared and wait for
+the user to press Apply. The user wants all 13 portals supported, and the build order followed without
+skipping steps.
 
 ## Architecture Decisions
 
@@ -96,6 +97,10 @@ and the build order followed without skipping steps.
 - **Hirist and Instahyre were only tried without an account.** Not tested: their logins, and what their
   Apply buttons do. They are assumed to send the resume saved in the user's profile there, so the user is
   told to check that.
+- Instahyre sends the user back to its profile setup from every job page while they are logged in, although
+  it saved all four steps without an error (2026-12-26). Until that ends they cannot apply there.
+- The same description can be read a little differently each time, so a job near the skill limit may pass once
+  and not the next time. The first reading is kept.
 - Instahyre's dates rely on job numbers rising with time. That held for all 14 jobs compared. `--next` checks
   the real date again.
 - Only the first 20 results per title are read on Instahyre, which cannot sort by date.
@@ -109,6 +114,12 @@ and the build order followed without skipping steps.
 
 ## Latest Changes
 
+- 2026-12-26: Fewer good jobs are skipped by mistake. Examples of one thing ("AWS, Azure or GCP") count as one
+  skill, and more names for the same skill are known ("PowerQuery", "GenAI", "NoSQL"). An AI Engineer job that
+  had 13 of 33 skills now has 9 of 12. Checked on 18 real descriptions; all were read, 16 at the first try.
+- 2026-12-26: When the AI's answer is broken, it is asked again with more reasoning: 10 of 10 tries worked,
+  against 4 of 10 with only a higher temperature. A job it still cannot read is marked as failed, and
+  `--next` goes on. Test postings ("at Test_Flipkart") are no longer offered.
 - 2026-12-26: Brought the JobCopilot project in the user's resume up to date with the code: 4 portals searched,
   13 rules, 450+ tests, form filling. Update these numbers when more portals are done.
 - 2026-12-26: Corrected the user's LinkedIn link, which came from their old resume. The profile links can now be
