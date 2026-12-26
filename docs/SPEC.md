@@ -48,7 +48,7 @@ Internshala, Unstop, Y Combinator. Each can be switched on or off. Hirect is exc
 
 A site with very few suitable jobs is set aside (`SET_ASIDE` in `core/job_url.py`): it is not listed and only
 searched when named. The user decides about these at the end. Count the jobs before building a site.
-Set aside so far: Cutshort.
+Set aside so far: Cutshort (built), Weekday, Wellfound, Internshala, Unstop and Y Combinator (not built).
 
 ### External ATS
 Greenhouse, Lever and Ashby first; then Workday, Keka, SmartRecruiters, iCIMS, Taleo and generic
@@ -61,16 +61,23 @@ cannot be automated, hand it to the user and carry on with the run.
 - Titles that mean the same are searched once. Each run searches `max_searches_per_run` (default 5)
   titles per portal, starting with those searched longest ago, with a 5-second pause between pages (10 on
   Hirist, as its robots.txt asks).
-- Hirist, Instahyre and Cutshort show their jobs to visitors, so they are searched without the user's login.
+- Hirist, Instahyre, Indeed and Cutshort show their jobs to visitors, so they are searched without the
+  user's login.
 - Instahyre's cards show no dates, but a newer job has a higher number. The search opens a few job pages,
   each ruling out half of the rest, to find where the age limit lies.
+- Indeed's robots.txt rules out further result pages and `/viewjob`. So only the first page per title is
+  read (15 jobs), and a job is read from the data of the search page that shows it (`vjk=`). Pages are 20
+  seconds apart.
+- If a site checks for robots, the app waits up to 20 seconds, since some checks end by themselves. Then the
+  user can do the check in the window. The app never tries to pass one.
 - Cutshort's robots.txt rules out its text search, so the app reads the public page that lists all jobs,
   newest first. One visit serves every title. The site can show an old copy of that page; the user is told.
 - Title, seniority, company, age, location and any experience shown are checked on the card. Jobs that fail are only counted,
   not saved. The rest are saved as `DISCOVERED`.
 - `--next` opens waiting jobs, newest first and at most 10 per portal, checks the full description, and
   asks before making a resume. Then it continues like `--apply`. Jobs that fail are skipped without asking.
-- Jobs older than the limit drop off the list. The search stops at a robot check or rate limit.
+- Jobs older than the limit drop off the list. The search stops at a robot check or rate limit,
+  unless the user does the check.
 
 - Links in `priority_urls` come first, in the user's order. The age limit applies to them too.
   For one that does not suit the user, `--next` asks "Apply anyway?" instead of skipping it.
@@ -83,6 +90,7 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   Otherwise use the text under "About the job". The portal's expiry date is ignored for deduplication.
 - **LinkedIn:** the user presses Easy Apply. Only the pop-up is filled, never the page behind it.
   Apply on a company's site opens a new tab, which is filled like any other form.
+- **Indeed:** Apply opens a form in the browser, which is filled like any other form.
 - **Naukri:** Apply can send the application at once, with the resume in the user's Naukri profile. If
   the user agrees, JobCopilot first replaces that resume with the tailored one. It leaves Naukri's own
   questions to the user.
@@ -368,5 +376,5 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 6. One link from start to finish: LinkedIn and Naukri (done)
 7. Job search on LinkedIn and Naukri (done)
 8. Dashboard (done)
-9. Other portals one at a time (Hirist and Instahyre done, Cutshort set aside), then Greenhouse links, Workday and Keka
+9. Other portals one at a time (Hirist, Instahyre and Indeed done, six set aside), then Greenhouse links, Workday and Keka
 10. Windows packaging, with its own window (Chromium downloaded on first run)

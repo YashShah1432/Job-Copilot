@@ -4,12 +4,26 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist and Instahyre
-are done, and Cutshort is built but set aside. Next is Weekday, then Wellfound, Indeed, Glassdoor, FoundIt,
-Internshala, Unstop and Y Combinator, and after them Greenhouse links, Workday and Keka. For each site the
-suitable jobs are counted first; a site with very few is set aside for the user to look at in the end.
-The user has accounts on Hirist and Instahyre, with profiles filled in from the general resume. They applied
-to the two jobs prepared on Hirist; the four on Instahyre wait until that site lets them in.
+Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist, Instahyre and
+Indeed are done. Next is Glassdoor, then FoundIt, and after them Greenhouse links, Workday and Keka. For each
+site the suitable jobs are counted first; a site with very few is set aside for the user to look at in the
+end. The user has accounts on Hirist and Instahyre, with profiles filled in from the general resume. They
+applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site lets them in.
+
+Suitable jobs of the last day or so, counted on Saturday, 2026-12-26, right after Christmas. On a normal
+weekday there may be more, so count again before deciding:
+
+| Site | Found |
+| --- | --- |
+| Cutshort | none in 24 hours, 1 in 72 hours |
+| Weekday | none for 8 titles; most of its jobs arrive in batches some days late |
+| Wellfound | 3 on 17 pages; cannot be sorted by date |
+| Internshala | 1 to 3 for 6 topics |
+| Unstop | none among the newest 180 jobs |
+| Y Combinator | few jobs in India, without dates |
+| Indeed | 11 for 2 titles, first page only |
+| FoundIt | not counted; it shows 87 AI jobs of the last day, and opens in the visible browser |
+| Glassdoor | not counted; it opens in the visible browser |
 
 ## Architecture Decisions
 
@@ -54,7 +68,10 @@ to the two jobs prepared on Hirist; the four on Instahyre wait until that site l
 
 - Naukri and Hirist show only the day of posting, so there a job from yesterday counts as within 24 hours. It can
   be up to 47 hours old. LinkedIn shows hours, so there the limit is exact.
-- Indeed is in the list of portals, but its search is not built yet. It may block automated visits.
+- **Indeed checks for robots often:** on 2026-12-26 mostly from the second page on, and after about 15 visits
+  in half an hour on the first one too. Sometimes the check ends by itself. If not, the user does it in the
+  window; whether Indeed then lets the browser go on is not tested. Neither are logging in, filling its
+  application form, and opening a job from a link outside a search.
 - The first sentence of the summary never changes (user decision), so for a data analyst job it still starts
   with "AI software engineer".
 - In the second sentence, the tools after "using" come from the same job or project as the things built, but
@@ -102,15 +119,16 @@ to the two jobs prepared on Hirist; the four on Instahyre wait until that site l
   can also be over a day old. On 2026-12-26 it still showed the copy made the day before, so with the 24-hour
   limit nothing was left. The search then says how old the list is.
 - Instahyre sends the user back to its profile setup from every job page while they are logged in, although
-  it saved all four steps without an error (2026-12-26). Until that ends they cannot apply there.
+  it saved all four steps without an error (2026-12-26, tried twice; logging in again did not help). Its own
+  data says the setup was completed in August, so only its support can tell. Until then they cannot apply there.
 - The same description can be read a little differently each time, so a job near the skill limit may pass once
   and not the next time. The first reading is kept.
 - Instahyre's dates rely on job numbers rising with time. That held for all 14 jobs compared. `--next` checks
   the real date again.
 - Only the first 20 results per title are read on Instahyre, which cannot sort by date.
 - Hirist can only be asked for the last 3 days, so most of its results are then dropped by the age limit.
-- On the eight sites without a search yet, the user says when they are logged in. Indeed, FoundIt and
-  Glassdoor refused a background browser on 2026-12-25; it is not known if a visible window works there.
+- On Indeed and the sites without a search, the user says when they are logged in. FoundIt and Glassdoor
+  refused a background browser on 2026-12-25, but open in a visible window.
 - Saved logins work on Windows only.
 - Model prices are fixed in `core/budget.py`; update them if Groq changes its prices.
 - Portal terms restrict automation, so accounts carry some risk of restriction.
@@ -118,6 +136,10 @@ to the two jobs prepared on Hirist; the four on Instahyre wait until that site l
 
 ## Latest Changes
 
+- 2026-12-27: Added Indeed: search and job pages. Its search was tried on the real site: 15 jobs read with
+  exact times, 5 of them suitable. When a site checks for robots, the user can now do the check in the window.
+- 2026-12-27: Counted the jobs on the sites that are left, and set Weekday, Wellfound, Internshala, Unstop and
+  Y Combinator aside without building them.
 - 2026-12-26: Set Cutshort aside. It is no longer listed in the dashboard or searched with the other sites.
   `--search cutshort` still works.
 - 2026-12-26: Added Cutshort: search, job pages and login. One visit reads the 50 newest jobs for all titles.
