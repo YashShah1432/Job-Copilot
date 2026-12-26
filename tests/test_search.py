@@ -1,15 +1,20 @@
 """Search on made-up result pages, then going through the jobs that were found."""
 
+import json
+import re
 from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
+from zlib import crc32
 
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import BrowserContext, Page
 
 from job_copilot import apply_commands, search_commands
 from job_copilot.ai.groq_client import InvalidAnswerError
 from job_copilot.automation import job_search
+from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.job_page import JobPage, read_job
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
 from job_copilot.core.database import DATABASE_NAME, open_database
@@ -69,6 +74,27 @@ def instahyre_card(number: int, shown: str, slug: str, place: str = "Pune") -> s
     )
 
 
+def cutshort_job(title: str, posted: datetime = NOW, **changes: Any) -> dict[str, Any]:
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", title)
+    return {
+        "publicUrl": f"https://cutshort.io/job/{slug}-Acme-{crc32(title.encode()):08x}",
+        "headline": title,
+        "locations": ["Pune"],
+        "remoteType": "remote_not_okay",
+        "companyId": {"name": "Acme"},
+        "expRange": {"min": 0, "max": 2},
+        "jobFactSummary": {"postedDate": posted.isoformat().replace("+00:00", "Z")},
+    } | changes
+
+
+def cutshort_page(*jobs: dict[str, Any]) -> str:
+    cards = [f"<h2><a href='{job['publicUrl']}'>{job['headline']}</a></h2>" for job in jobs]
+    state = {"state": {"data": {"data": {"pageData": {"jobs": jobs}}}}}
+    data = {"props": {"pageProps": {"dehydratedState": {"queries": [state]}}}}
+    script = f"<script id=__NEXT_DATA__ type='application/json'>{json.dumps(data)}</script>"
+    return "".join(cards) + "<h2><a href='/job/not-in-the-data-aaaaaaaa'>Other</a></h2>" + script
+
+
 def address(portal: str, title: str = "AI Engineer") -> str:
     return SEARCH_PAGES[portal].address(title, CONFIG, PROFILE)
 
@@ -99,6 +125,8 @@ def test_the_addresses_ask_for_new_jobs_only() -> None:
         "https://www.hirist.com/search/ai-engineer"
         "?query=ai-engineer&minexp=0&maxexp=1&posting=3&page=0"
     )
+    # Cutshort asks programs not to use its text search. This page has the jobs of every title.
+    assert address("cutshort") == "https://cutshort.io/jobs/startup-jobs"
     assert address("instahyre").endswith(
         "&skills=AI%20Engineer&years=1&location=Pune%2CWork%20From%20Home"
     )
@@ -142,6 +170,64 @@ def test_cards_are_read(site: Callable[..., Page]) -> None:
     assert found[0].url == "https://www.instahyre.com/job-1-ai-engineer-vision-at-acme-pune/"
     assert [job.work_mode for job in found] == [None, "Remote", None]
     assert {job.posted_at for job in found} == {None}
+
+
+def test_cutshort_jobs_are_read_from_the_data_in_its_page(site: Callable[..., Page]) -> None:
+    posted = datetime(2026, 12, 25, 7, 57, 15, tzinfo=UTC)
+    found = [
+        cutshort_job("AI Engineer A", posted, locations=["Chennai", "Pune"], expRange={"min": 1}),
+        cutshort_job("AI Engineer B", locations=[], remoteType="remote_only", expRange=None),
+        cutshort_job("AI Engineer C", remoteType="remote_okay"),
+    ]
+    page = site({address("cutshort"): cutshort_page(*found)})
+    first, second, third = read_results(page, "cutshort", NOW)
+    assert first.url == found[0]["publicUrl"]
+    assert (first.title, first.company, first.location) == (
+        "AI Engineer A",
+        "Acme",
+        "Chennai, Pune",
+    )
+    assert (first.work_mode, first.posted_at, first.min_years) == (None, posted, 1)
+    assert (second.work_mode, second.location, second.min_years) == ("Remote", "Remote", None)
+    assert (third.work_mode, third.location) == ("Remote", "Pune")
+
+
+def test_cutshort_needs_one_visit_for_all_titles(
+    search: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = CONFIG.model_copy(update={"job_titles": ["AI Engineer", "Data Analyst"]})
+    save_settings(search.data_dir / "config.json", config)
+    old = NOW - timedelta(hours=30)
+    found = [
+        cutshort_job("AI Engineer"),
+        cutshort_job("Data Analyst", expRange={"min": 1, "max": 3}),
+        cutshort_job("Data Analyst, Sales", expRange={"min": 2, "max": 4}),
+        cutshort_job("AI Engineer, Vision", old),
+    ]
+    site({address("cutshort"): cutshort_page(*found)})
+    visited = []
+
+    def count_and_open(context: BrowserContext, link: str) -> RunState | None:
+        visited.append(link)
+        return open_page(context, link)
+
+    monkeypatch.setattr(search_commands, "open_page", count_and_open)
+    search.logged_in = False  # visitors can search too
+    assert launch_app(["--search", "cutshort"]) == 0
+    assert visited == [address("cutshort")]
+    assert set(jobs(search)) == {"AI Engineer", "Data Analyst"}
+    output = capsys.readouterr().out
+    assert "1 EXPERIENCE_MISMATCH" in output
+    assert "1 TOO_OLD" in output
+    assert "newest job" not in output
+
+    # The site can show a list that it made the day before.
+    site({address("cutshort"): cutshort_page(cutshort_job("AI Engineer, Vision", old))})
+    assert launch_app(["--search", "cutshort"]) == 0
+    assert f"newest job in it is from {old.astimezone():%d %b, %H:%M}" in capsys.readouterr().out
 
 
 def test_only_suitable_new_jobs_are_kept(

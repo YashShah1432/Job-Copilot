@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from urllib.parse import quote, urlencode
 
 from playwright.sync_api import Error, Page
@@ -32,6 +33,8 @@ class SearchPage:
     is_public: bool = False
     # The cards show no dates, but a newer job always has a higher number.
     dated_by_number: bool = False
+    # One page lists the new jobs of every title, so one visit is enough.
+    has_every_title: bool = False
 
 
 def _linkedin_address(title: str, config: Config, _: Profile) -> str:
@@ -76,6 +79,11 @@ def _instahyre_address(title: str, config: Config, profile: Profile) -> str:
             cities.append("Work From Home")
         query["location"] = ",".join(dict.fromkeys(cities))
     return f"https://www.instahyre.com/search-jobs?{urlencode(query, quote_via=quote)}"
+
+
+def _cutshort_address(_title: str, _config: Config, _profile: Profile) -> str:
+    # Its robots.txt rules out the text search. This page lists all jobs, newest first.
+    return "https://cutshort.io/jobs/startup-jobs"
 
 
 SEARCH_PAGES = {
@@ -145,6 +153,27 @@ SEARCH_PAGES = {
         is_public=True,
         dated_by_number=True,
     ),
+    "cutshort": SearchPage(
+        _cutshort_address,
+        "h2 a[href*='/job/']",
+        # The cards show only the day. The data in the page has the exact time.
+        """card => {
+          const data = JSON.parse(document.getElementById('__NEXT_DATA__')?.textContent ?? '{}');
+          const lists = data.props?.pageProps?.dehydratedState?.queries ?? [];
+          const job = lists.flatMap(list => list.state?.data?.data?.pageData?.jobs ?? [])
+            .find(job => new URL(job.publicUrl).pathname === card.pathname);
+          if (!job) return {};
+          const isRemote = ['remote_only', 'remote_okay'].includes(job.remoteType);
+          const cities = (job.locations ?? []).join(', ');
+          return {
+            url: job.publicUrl, title: job.headline, company: job.companyId?.name,
+            location: [isRemote && 'Remote', cities].filter(Boolean).join(' - '),
+            posted: job.jobFactSummary?.postedDate, minYears: job.expRange?.min,
+          };
+        }""",
+        is_public=True,
+        has_every_title=True,
+    ),
 }
 
 
@@ -160,7 +189,7 @@ def read_results(page: Page, portal: str, now: datetime) -> list[JobPosting]:
     return [_posting(portal, card, now) for card in found if card.get("url") and card["title"]]
 
 
-def _posting(portal: str, card: dict[str, str | None], now: datetime) -> JobPosting:
+def _posting(portal: str, card: dict[str, Any], now: datetime) -> JobPosting:
     shown = " ".join((card.get("location") or "").split())
     place = _MODE.sub("", shown)
     return JobPosting(
@@ -171,4 +200,5 @@ def _posting(portal: str, card: dict[str, str | None], now: datetime) -> JobPost
         location=place,
         work_mode=work_mode(shown),
         posted_at=posted_time(card.get("posted") or "", portal, now),
+        min_years=card.get("minYears"),
     )

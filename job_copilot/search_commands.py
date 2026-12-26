@@ -24,6 +24,7 @@ from job_copilot.core.vault import SessionVault, VaultError
 ALL = "all"
 PAUSE_MS = 5000  # between two pages, to be gentle with the site and the account
 MAX_SHOWN = 30
+EVERY_TITLE = "All your job titles"
 
 
 def find_jobs(site: str) -> int:
@@ -91,6 +92,8 @@ def _search(
     new = 0
     say(f"\nSearching {portal}")
     chosen = store.titles_to_search(portal, titles, config.max_searches_per_run)
+    if search.has_every_title:
+        chosen = [EVERY_TITLE]
     for number, title in enumerate(chosen):
         if number:
             current_page(context).wait_for_timeout(pause)
@@ -107,12 +110,14 @@ def _search(
         results = read_results(current_page(context), portal, now)
         store.mark_searched(portal, title)
         say(f"  {title}: {len(results) or 'no'} results")
+        if search.has_every_title:
+            _tell_if_outdated(results, config, now)
         suitable = []
         for posting in results:
             if posting.url in seen:
                 continue
             seen.add(posting.url)
-            if reason := _check(posting, config, now):
+            if reason := _check(posting, config, profile, now):
                 skipped[reason] += 1
             else:
                 suitable.append(posting)
@@ -123,7 +128,7 @@ def _search(
             for posting in suitable:
                 posting.posted_at = _latest_date(posting, known, now)
         for posting in suitable:
-            if reason := _check(posting, config, now):
+            if reason := _check(posting, config, profile, now):
                 skipped[reason] += 1
             else:
                 new += store.record(posting).is_new
@@ -133,7 +138,16 @@ def _search(
     return True
 
 
-def _check(posting: JobPosting, config: Config, now: datetime) -> str | None:
+def _tell_if_outdated(results: list[JobPosting], config: Config, now: datetime) -> None:
+    """A site can show visitors a copy of its list from the day before."""
+    limit = config.posted_within_hours
+    newest = max((job.posted_at for job in results if job.posted_at), default=None)
+    if newest and limit is not None and now - newest >= timedelta(hours=limit):
+        say(f"  This list is old: the newest job in it is from {newest.astimezone():%d %b, %H:%M}.")
+        say("  Newer jobs will show up once the site updates it.")
+
+
+def _check(posting: JobPosting, config: Config, profile: Profile, now: datetime) -> str | None:
     listing = Listing(
         posting.company,
         posting.title,
@@ -141,7 +155,7 @@ def _check(posting: JobPosting, config: Config, now: datetime) -> str | None:
         posting.work_mode,
         posting.posted_at,
     )
-    return check_search_result(listing, config, now).reason
+    return check_search_result(listing, config, profile, now, posting.min_years).reason
 
 
 def _find_dates(

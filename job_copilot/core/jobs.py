@@ -67,6 +67,8 @@ class JobPosting(BaseModel):
     posted_at: AwareDatetime | None = None
     deadline_at: date | None = None
     is_priority: bool = False
+    # The experience asked for, where search results show it. Only used to sort them out.
+    min_years: float | None = None
 
 
 @dataclass(frozen=True)

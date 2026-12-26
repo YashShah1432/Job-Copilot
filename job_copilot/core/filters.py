@@ -140,12 +140,15 @@ def check_listing(listing: Listing, jd_text: str, config: Config, now: datetime)
     return Verdict()
 
 
-def check_search_result(listing: Listing, config: Config, now: datetime) -> Verdict:
+def check_search_result(
+    listing: Listing, config: Config, profile: Profile, now: datetime, min_years: float | None
+) -> Verdict:
     """What can be decided from a list of search results, before opening the job."""
     verdict = check_listing(listing, "", config, now)
     if not verdict.passed:
         return verdict
-    return check_requirements(listing, Requirements(), config, Profile())
+    needs = Requirements(experience=Experience(min_years=min_years))
+    return check_requirements(listing, needs, config, profile)
 
 
 def check_requirements(
