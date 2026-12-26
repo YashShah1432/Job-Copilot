@@ -117,10 +117,9 @@ def test_retries_a_malformed_answer_and_counts_both_requests(db: sqlite3.Connect
     groq = Groq(db, httpx2.Response(400, json=error), success())
     assert groq.read(JD).experience.max_years == 2
     assert groq.budget.spent_today() > Decimal("0.00035")
-    # Exactly the same request would fail in the same way.
-    first, second = (json.loads(request.content)["temperature"] for request in groq.requests)
-    assert first == 0
-    assert second > 0
+    # The same request would mostly fail again.
+    first, second = (json.loads(request.content)["reasoning_effort"] for request in groq.requests)
+    assert (first, second) == ("low", "medium")
 
 
 def test_a_text_the_model_cannot_answer_has_its_own_error(db: sqlite3.Connection) -> None:

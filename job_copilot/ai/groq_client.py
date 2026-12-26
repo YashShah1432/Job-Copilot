@@ -19,8 +19,9 @@ API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
 KEY_FILE = "groq.secret"
 ATTEMPTS = 3
-# Used after a malformed answer, because the same request would fail in the same way.
-RETRY_TEMPERATURE = 0.3
+# Used after a malformed answer. The same request mostly fails again, and so does one that only has
+# a higher temperature (6 of 10 tries). With more reasoning, 10 of 10 worked.
+RETRY_CHANGES = {"temperature": 0.3, "reasoning_effort": "medium"}
 MAX_WAIT_SECONDS = 60
 
 
@@ -180,9 +181,9 @@ class GroqClient:
                     code, message = _error_details(response)
                     if code != "json_validate_failed":
                         raise AiError(f"Groq refused the request ({code}): {message}")
-                    # The model wrote a malformed answer; a slightly different try usually works.
+                    # The model wrote a malformed answer.
                     problem, failure = "Groq could not produce a valid answer.", InvalidAnswerError
-                    request = request | {"temperature": RETRY_TEMPERATURE}
+                    request = request | RETRY_CHANGES
             if attempt < ATTEMPTS - 1:
                 self._sleep(wait)
         raise failure(f"{problem} Gave up after {ATTEMPTS} attempts.")
