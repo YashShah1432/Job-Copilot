@@ -8,11 +8,13 @@ import pytest
 from playwright.sync_api import Page
 
 from job_copilot import apply_commands, search_commands
+from job_copilot.ai.groq_client import InvalidAnswerError
 from job_copilot.automation import job_search
 from job_copilot.automation.job_page import JobPage, read_job
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobStatus
+from job_copilot.core.requirements import Requirements
 from job_copilot.core.settings import Config, Profile, save_settings
 from job_copilot.main import launch_app
 from tests.test_apply_commands import World, world  # noqa: F401
@@ -229,6 +231,27 @@ def test_the_list_is_worked_through_with_the_users_consent(
         JobStatus.READY,
     ]
     assert search.ai_calls.count("tailor") == 1
+
+
+def test_a_job_the_ai_cannot_read_does_not_stop_the_round(
+    search: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    found_on_naukri(site, "AI Engineer", "AI Engineer, Vision")
+    replies = iter([None, Requirements()])
+
+    def read(_: str) -> Requirements:
+        if (reply := next(replies)) is None:
+            raise InvalidAnswerError("No valid answer.")
+        return reply
+
+    monkeypatch.setattr(apply_commands, "JobReader", lambda _: read)
+    search.user.replies = {"Make a resume": "no"}
+    assert launch_app(["--next"]) == 0
+    assert "No valid answer." in capsys.readouterr().out
+    assert list(jobs(search).values()) == [JobStatus.FAILED, JobStatus.SKIPPED_BY_USER]
 
 
 def test_hirist_from_search_to_the_users_own_apply(

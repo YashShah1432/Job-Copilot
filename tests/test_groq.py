@@ -9,7 +9,13 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
-from job_copilot.ai.groq_client import AiError, AiSettings, GroqClient, load_ai_settings
+from job_copilot.ai.groq_client import (
+    AiError,
+    AiSettings,
+    GroqClient,
+    InvalidAnswerError,
+    load_ai_settings,
+)
 from job_copilot.ai.job_reader import JobReader
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.requirements import Requirements
@@ -111,6 +117,17 @@ def test_retries_a_malformed_answer_and_counts_both_requests(db: sqlite3.Connect
     groq = Groq(db, httpx2.Response(400, json=error), success())
     assert groq.read(JD).experience.max_years == 2
     assert groq.budget.spent_today() > Decimal("0.00035")
+    # Exactly the same request would fail in the same way.
+    first, second = (json.loads(request.content)["temperature"] for request in groq.requests)
+    assert first == 0
+    assert second > 0
+
+
+def test_a_text_the_model_cannot_answer_has_its_own_error(db: sqlite3.Connection) -> None:
+    error = {"error": {"message": "Failed to generate JSON", "code": "json_validate_failed"}}
+    groq = Groq(db, *(httpx2.Response(400, json=error) for _ in range(3)))
+    with pytest.raises(InvalidAnswerError):
+        groq.read(JD)
 
 
 def test_does_not_wait_for_a_long_rate_limit(db: sqlite3.Connection) -> None:

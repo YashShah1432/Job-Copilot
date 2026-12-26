@@ -19,11 +19,17 @@ API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
 KEY_FILE = "groq.secret"
 ATTEMPTS = 3
+# Used after a malformed answer, because the same request would fail in the same way.
+RETRY_TEMPERATURE = 0.3
 MAX_WAIT_SECONDS = 60
 
 
 class AiError(Exception):
     """The AI could not answer. The message is safe to show and never contains the key."""
+
+
+class InvalidAnswerError(AiError):
+    """The model kept failing on this text. Other texts may well work."""
 
 
 class AiSettings(BaseModel):
@@ -106,37 +112,36 @@ class GroqClient:
     def ask[T: BaseModel](
         self, model: str, system: str, user: str, answer: type[T], max_output_tokens: int
     ) -> T:
-        body = json.dumps(
-            {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                "temperature": 0,
-                "max_completion_tokens": max_output_tokens,
-                "reasoning_effort": "low",
-                "include_reasoning": False,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": answer.__name__,
-                        "strict": True,
-                        "schema": strict_schema(answer),
-                    },
+        request = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": 0,
+            "max_completion_tokens": max_output_tokens,
+            "reasoning_effort": "low",
+            "include_reasoning": False,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": answer.__name__,
+                    "strict": True,
+                    "schema": strict_schema(answer),
                 },
-            }
-        )
-        content = self._send(model, body, max_output_tokens)
+            },
+        }
+        content = self._send(model, request, max_output_tokens)
         try:
             return answer.model_validate_json(content)
         except ValidationError as error:
-            raise AiError("Groq returned an incomplete or invalid answer.") from error
+            raise InvalidAnswerError("Groq returned an incomplete or invalid answer.") from error
 
-    def _send(self, model: str, body: str, max_output_tokens: int) -> str:
-        problem = ""
+    def _send(self, model: str, request: dict[str, Any], max_output_tokens: int) -> str:
+        problem, failure = "", AiError
         for attempt in range(ATTEMPTS):
-            wait = 2.0**attempt
+            wait, failure = 2.0**attempt, AiError
+            body = json.dumps(request)
             reservation = self._budget.reserve(model, body, max_output_tokens)
             try:
                 response = self._http.post(
@@ -175,11 +180,12 @@ class GroqClient:
                     code, message = _error_details(response)
                     if code != "json_validate_failed":
                         raise AiError(f"Groq refused the request ({code}): {message}")
-                    # The model wrote a malformed answer; another try usually works.
-                    problem = "Groq could not produce a valid answer."
+                    # The model wrote a malformed answer; a slightly different try usually works.
+                    problem, failure = "Groq could not produce a valid answer.", InvalidAnswerError
+                    request = request | {"temperature": RETRY_TEMPERATURE}
             if attempt < ATTEMPTS - 1:
                 self._sleep(wait)
-        raise AiError(f"{problem} Gave up after {ATTEMPTS} attempts.")
+        raise failure(f"{problem} Gave up after {ATTEMPTS} attempts.")
 
     def _read(self, response: httpx2.Response, reservation: int) -> str:
         try:

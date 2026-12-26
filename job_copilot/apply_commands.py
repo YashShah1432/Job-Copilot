@@ -12,7 +12,12 @@ import httpx2
 from playwright.sync_api import BrowserContext, Error, Page
 
 from job_copilot.ai.email_writer import write_email
-from job_copilot.ai.groq_client import AiError, GroqClient, load_ai_settings
+from job_copilot.ai.groq_client import (
+    AiError,
+    GroqClient,
+    InvalidAnswerError,
+    load_ai_settings,
+)
 from job_copilot.ai.job_reader import JobReader
 from job_copilot.ai.resume_tailor import shows_city, tailor
 from job_copilot.automation.assistant import (
@@ -198,7 +203,7 @@ def _go_through(
                 current_page(context).wait_for_timeout(PAUSE_MS * factor)
             try:
                 outcome = _apply(context, link, from_list=True, is_priority=is_priority)
-            except JobPageError as error:
+            except (InvalidAnswerError, JobPageError) as error:
                 say(f"\n{link}\n{error}")
                 if (job_id := store.find(link)) is not None:
                     store.set_status(job_id, JobStatus.FAILED, detail=str(error))
