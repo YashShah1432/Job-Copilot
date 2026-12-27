@@ -157,6 +157,10 @@ weekday there may be more, so count again before deciding:
 - 2026-12-28: Added Unstop and Y Combinator at the user's request: search, job pages and login. Tried on the
   real sites without an account: 61 jobs read on Unstop and 25 on Y Combinator. Titles that share a search
   page now need one visit. Remote jobs only for people in another country, such as "Remote (US)", are left out.
+- 2026-12-28: Tried the newer sites live without an account: search on Hirist, Indeed, Unstop and Y Combinator,
+  and one job page each on Greenhouse, Workday, Keka, Unstop and Y Combinator. Fixed what turned up: closed
+  Unstop jobs looked open, an unfinished login on Unstop or Y Combinator could be saved, and Workday
+  employers can leave their name out. Indeed checked for robots on the second title. Instahyre was left out.
 - 2026-12-27: Step 10: the dashboard has its own window, a missing Chromium is downloaded, and
   `packaging/job_copilot.spec` builds `JobCopilot.exe`. Resumes are now shown inside the page. The program was
   tried on this computer with made-up data: start, second start, resume view, practice form, Stop, closing,
