@@ -198,13 +198,22 @@ def read_description(board: Board, opening: Opening, http: httpx2.Client) -> str
         return ""
     if board.site == "greenhouse":
         return html_to_text(str(data.get("content") or ""))
-    sections = (data.get("jobAd") or {}).get("sections") or {}
+    return smartrecruiters_text(data)
+
+
+def smartrecruiters_text(job: dict[str, Any]) -> str:
+    """The description of one job, as SmartRecruiters publishes it."""
+    sections = (job.get("jobAd") or {}).get("sections") or {}
     parts = [
         f"{section.get('title') or ''}\n{html_to_text(str(section.get('text') or ''))}"
         for section in sections.values()
         if isinstance(section, dict) and section.get("text")
     ]
     return "\n\n".join(part.strip() for part in parts)
+
+
+def smartrecruiters_mode(place: dict[str, Any]) -> str | None:
+    return "Remote" if place.get("remote") else "Hybrid" if place.get("hybrid") else None
 
 
 def is_open_to_india(location: str) -> bool:
@@ -306,7 +315,6 @@ def _read_smartrecruiters(board: Board, http: httpx2.Client) -> list[Opening]:
         jobs = data.get("content") or [] if isinstance(data, dict) else []
         for job in jobs:
             place = job.get("location") or {}
-            mode = "Remote" if place.get("remote") else "Hybrid" if place.get("hybrid") else None
             number = str(job.get("id") or "")
             company = (job.get("company") or {}).get("name") or board.name
             found.append(
@@ -317,7 +325,7 @@ def _read_smartrecruiters(board: Board, http: httpx2.Client) -> list[Opening]:
                     company=company,
                     title=job.get("name"),
                     location=", ".join(filter(None, [place.get("city"), "India"])),
-                    mode=mode,
+                    mode=smartrecruiters_mode(place),
                     published=job.get("releasedDate"),
                 )
             )

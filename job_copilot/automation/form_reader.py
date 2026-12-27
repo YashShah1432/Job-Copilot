@@ -28,6 +28,15 @@ _DESCRIBE = r"""el => {
   const lines = text => (text || '').split('\n').map(line => line.trim())
     .filter(line => line && !NOISE.test(line));
   const root = el.getRootNode();
+  // Some sites build each field as a component of its own, which nothing outside can look into.
+  const above = e => e.parentElement || e.getRootNode().host;
+  const closest = (e, wanted) => {
+    for (; e; e = e.getRootNode().host) if (e.closest(wanted)) return e.closest(wanted);
+    return null;
+  };
+  const inputs = 'input:not([type=hidden]), textarea, select';
+  const fieldsIn = box => [...box.querySelectorAll('*')].flatMap(e =>
+    [...(e.matches(inputs) ? [e] : []), ...(e.shadowRoot ? fieldsIn(e.shadowRoot) : [])]);
   const byId = ids => (ids || '').split(/\s+/)
     .map(id => id && root.getElementById(id)?.innerText || '').join('\n');
   const type = (el.getAttribute('type') || 'text').toLowerCase();
@@ -38,7 +47,7 @@ _DESCRIBE = r"""el => {
   // The select2 script hides the real list and shows its own beside it.
   const shownInstead = el.matches('.select2-hidden-accessible') && el.nextElementSibling;
   const seen = shownInstead || el;
-  if (el.disabled || el.readOnly || seen.closest('[aria-hidden=true], [inert]')) return null;
+  if (el.disabled || el.readOnly || closest(seen, '[aria-hidden=true], [inert]')) return null;
   // Uploads are normally hidden behind a button. Other hidden fields are traps for bots.
   if (type === 'file') {
     // A form can have a second upload for small screens, hidden together with its button.
@@ -67,15 +76,17 @@ _DESCRIBE = r"""el => {
     : kind === 'select' ? [...el.options].filter(o => o.value).map(o => o.text.trim()) : [];
 
   let question = kind === 'radio' ? '' : ownLabel(el);
-  for (let box = el.parentElement; !question && box; box = box.parentElement) {
+  const isComponent = root !== document;
+  for (let box = above(el); !question && box; box = above(box)) {
     if (box === document.body) break;
     // Text beside another field belongs to that field.
-    if ([...box.querySelectorAll('input:not([type=hidden]), textarea, select')]
+    if ((isComponent ? fieldsIn(box) : [...box.querySelectorAll(inputs)])
         .some(e => !group.includes(e) && !e.closest('[aria-hidden=true]'))) break;
-    if (!group.every(e => box.contains(e))) continue;
+    if (!isComponent && !group.every(e => box.contains(e))) continue;
     const choices = [...options, ...[...box.querySelectorAll('option')].map(o => o.text.trim())];
     question = lines(labelledBy(box))[0]
-      || lines(box.innerText).find(line => !choices.includes(line)) || '';
+      || lines(box.innerText).find(line => !choices.includes(line))
+      || (box.shadowRoot && lines(box.getAttribute('label'))[0]) || '';
   }
   question ||= el.placeholder || '';
   if (!question && kind === 'select' && options.length && options.every(o => /^\+\d/.test(o)))
@@ -95,7 +106,7 @@ _DESCRIBE = r"""el => {
   return {
     question, kind, options, value, number: type === 'number',
     first: group[0] === el,
-    popup: Boolean(el.closest('[role=dialog], [aria-modal=true], dialog')),
+    popup: Boolean(closest(el, '[role=dialog], [aria-modal=true], dialog')),
     required: starred || group.some(e => e.required || e.getAttribute('aria-required') === 'true'),
   };
 }"""

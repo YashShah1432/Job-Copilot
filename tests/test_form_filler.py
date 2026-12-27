@@ -351,3 +351,41 @@ def test_details_are_only_sent_over_a_secure_connection(
     page = site({URL: "<p>Hi</p>"})
     with pytest.raises(ValueError, match="https"):
         assist(page.context, url, book, lambda *_: None)
+
+
+COMPONENTS = """
+<h1>AI Engineer</h1>
+<x-field label="First name"></x-field>
+<div><p>Last name *</p><x-bare></x-bare></div>
+<div><p>Your details</p><x-bare id=a></x-bare><x-bare id=b></x-bare></div>
+<x-labelled></x-labelled>
+<div aria-hidden=true><x-field label="Email"></x-field></div>
+<x-outer></x-outer>
+<script>
+const define = (name, html) => customElements.define(name, class extends HTMLElement {
+  constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = html; }
+});
+define('x-field', '<div><input></div>');
+define('x-bare', '<input>');
+define('x-labelled', '<label for=i>Email</label><input id=i>');
+define('x-outer', '<section><p>Mobile number</p><x-bare></x-bare></section>');
+</script>
+"""
+
+
+def test_fields_built_as_components_are_read_and_filled(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    link = "https://jobs.example.com/"
+    page = site({link: COMPONENTS})
+    questions = [field.question for field in read_form(page)]
+    # Two fields share "Your details", so it is the question of neither.
+    assert questions == ["First name", "Last name", "", "", "Email", "Mobile number"]
+    result = fill_form(page, book, "Acme", None)
+    assert [field.question for field in result.filled] == [
+        "First name",
+        "Last name",
+        "Email",
+        "Mobile number",
+    ]
+    assert page.locator("x-labelled input").input_value() == CONTACT.email

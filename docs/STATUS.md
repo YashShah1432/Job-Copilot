@@ -4,8 +4,8 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Step 11 of [SPEC.md](SPEC.md) is under way: twelve features the user approved on 2026-12-28, built one at a
-time. The earlier steps are done. Of the 13 portals, seven are searched (LinkedIn,
+Step 11 of [SPEC.md](SPEC.md) is nearly done: twelve features the user approved on 2026-12-28, built one at a
+time. Only iCIMS is missing, whose company pages could not be reached. The earlier steps are done. Of the 13 portals, seven are searched (LinkedIn,
 Naukri, Hirist, Instahyre, Indeed, Unstop and Y Combinator) and six are set aside for the user to look at in
 the end, because they add few suitable jobs. Greenhouse links, Workday and Keka are done too,
 and JobCopilot can be built as a Windows program with its own window.
@@ -101,7 +101,8 @@ weekday there may be more, so count again before deciding:
 - `--fill` does not check the job first; `--apply` does.
 - **Not tested on the real sites:** filling LinkedIn's Easy Apply, and replacing the resume in a Naukri
   profile. Reading jobs and saved logins do work there while logged in.
-- The user has connected Gmail. Not tested there: saving a draft, and looking for answers.
+- The user has connected Gmail. Looking for answers works there, but no company had answered yet (2026-12-28).
+  Not tested there: saving a draft.
 - The Restart button does not install new dependencies. After an update that adds one, close JobCopilot and
   start it with `uv run job-copilot`.
 - The Windows program is not signed, so Windows may warn about it on another computer. It must be built again
@@ -112,9 +113,10 @@ weekday there may be more, so count again before deciding:
   set in `.env`.
 - A run that is reading a slow page stops only when that page has loaded.
 - LinkedIn does not show the needed experience in its results, so such jobs are ruled out by `--next`.
-- **Emails are still written by the AI**, and their check compares words, not meaning. It cannot notice a
-  project described as work for an employer, or "3 backend services" for "3 AI features". The AI is told
-  not to, and the user reads each email.
+- **Emails and letters are written by the AI**, and their check compares words, not meaning. It notices a skill
+  named with the wrong company, but not "3 backend services" for "3 AI features". The user reads each one.
+- **SmartRecruiters and Taleo forms were not seen**, only what comes before them: a slider check on SmartRecruiters,
+  a login or "Apply as Guest" on Taleo. Both are left to the user.
 - Greenhouse jobs on its European server (`eu.greenhouse.io`) are not read; its interface was not found.
 - **Workday's form was not tried on the real site**, since it needs an account per employer. It was tested with a
   page built like it. "How did you hear about us?" and the lists of jobs and schools are left to the user.
@@ -157,6 +159,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Jobs on SmartRecruiters and Taleo can be read, so `--apply` works with their links. Fields that a site
+  builds as components are read too. SmartRecruiters shows a slider check before its form, and Taleo a login or
+  "Apply as Guest": both are for the user. What comes after them was not seen, only tested on made-up pages. iCIMS
+  could not be looked at: the addresses of its companies' pages did not exist that day.
 - 2026-12-28: Emails and letters can no longer credit a company with a skill that was used elsewhere. The AI gets a
   second try with the reasons, so the plain version is needed less often (0 of 6 real jobs, before 2 of 3).
 - 2026-12-28: Cover letters, filled in where a form asks for one, and interview sheets with likely questions and the

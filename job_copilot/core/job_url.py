@@ -64,8 +64,14 @@ _JOB_PATHS = {
         r"/(?:companies/[^/]+/jobs/(?=\w{7}\b)|jobs/(?=\d+/?$))(\w+)(?:-[^/]*)?/?"
     ),
     "keka": re.compile(r"/(?:careers/)?(?:jobdetails|applyjob)/(\d+)/?", re.I),
+    "smartrecruiters": re.compile(r"/[^/]+/(\d+)(?:-[^/]*)?/?"),
 }
-_JOB_QUERIES = {"linkedin": ("currentJobId",), "indeed": ("vjk", "jk"), "greenhouse": ("token",)}
+_JOB_QUERIES = {
+    "linkedin": ("currentJobId",),
+    "indeed": ("vjk", "jk"),
+    "greenhouse": ("token",),
+    "taleo": ("job",),
+}
 _JOB_LINKS = {
     "linkedin": "https://linkedin.com/jobs/view/{}",
     "hirist": "https://hirist.com/j/{}",
@@ -77,6 +83,8 @@ _JOB_LINKS = {
     "unstop": "https://unstop.com/jobs/{}",
     "ycombinator": "https://{host}/jobs/{}",
     "keka": "https://{host}/careers/jobdetails/{}",
+    "smartrecruiters": "https://{host}/{employer}/{}",
+    "taleo": "https://{host}/job/{}",
 }
 # Employers' forms with an address of their own, so that nobody has to press Apply. On Greenhouse
 # the form is on the page of the job.
@@ -139,7 +147,8 @@ def canonical_url(url: str) -> str:
     """One stable form per job link, for comparing. Open the original link instead."""
     host = _host(url)
     if job_id := external_id_from_url(url):
-        return _JOB_LINKS[identify_site(url)].format(job_id, host=host)
+        employer = urlsplit(url.strip()).path.split("/")[1:2]
+        return _JOB_LINKS[identify_site(url)].format(job_id, host=host, employer="".join(employer))
 
     parts = urlsplit(url.strip())
     params = sorted(

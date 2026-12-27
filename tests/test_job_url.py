@@ -63,6 +63,15 @@ def test_forms_with_an_address_of_their_own(link: str, form: str | None) -> None
         ),
         ("https://acme.wd1.myworkdayjobs.com/Jobs", "https://acme.wd1.myworkdayjobs.com/Jobs"),
         (
+            "https://jobs.smartrecruiters.com/Acme/744000168700409-ai-engineer?oga=true",
+            "https://jobs.smartrecruiters.com/Acme/744000168700409",
+        ),
+        ("https://jobs.smartrecruiters.com/Acme", "https://jobs.smartrecruiters.com/Acme"),
+        (
+            "https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=7&lang=en&tz=x",
+            "https://acme.taleo.net/job/7",
+        ),
+        (
             "https://unstop.com/jobs/ai-engineer-acme-1893778?ref=x",
             "https://unstop.com/jobs/1893778",
         ),

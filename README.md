@@ -4,7 +4,7 @@ A desktop assistant that finds jobs, checks each job description against your pr
 resume to it, and fills in the application. **You always review and submit it yourself.**
 
 It finds jobs on LinkedIn, Naukri, Hirist, Instahyre, Indeed, Unstop and Y Combinator. From a link, it also
-reads jobs on Greenhouse, Workday, Keka and many company sites, and it fills in forms on Greenhouse, Lever,
+reads jobs on Greenhouse, Workday, Keka, SmartRecruiters, Taleo and many company sites, and it fills in forms on Greenhouse, Lever,
 Ashby and Keka.
 
 ## Open the dashboard

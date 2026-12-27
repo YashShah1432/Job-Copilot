@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Error, Page
 
+from job_copilot.core.company_boards import smartrecruiters_mode, smartrecruiters_text
 from job_copilot.core.filters import work_mode
 from job_copilot.core.job_url import (
     LOGIN_HOSTS,
@@ -47,6 +48,7 @@ LOGIN_CHECK_SECONDS = 5
 _CLOSED = re.compile(
     r"no longer accepting applications|this job (?:has expired|is no longer available)"
     r"|the page you are looking for doesn['\u2019]t exist"
+    r"|the job(?: description you are trying to view)? is no longer available"
     r"|the job posting is not available anymore|^\s*application closed\s*$",
     re.I | re.M,
 )
@@ -70,6 +72,7 @@ _INDEED_JOB = """() => {
 _INDEED_MODES = {"REMOTE_ALWAYS": "Remote", "REMOTE_HYBRID": "Hybrid"}
 # Greenhouse's public list of the jobs a company has on its board.
 _GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards/{}/jobs/{}"
+_SMARTRECRUITERS = "https://api.smartrecruiters.com/v1/companies/{}/postings/{}"
 # On a company's own site, the board's name is only in the address of the embedded form or script.
 _EMBEDDED_BOARD = re.compile(r"\.greenhouse\.io/embed/[^?]*\?(?:[^#]*&)?for=([\w-]+)")
 # Headings around the description on pages that publish no job data.
@@ -144,6 +147,7 @@ def read_job(page: Page, link: str) -> JobPage:
         job = _from_indeed(page, link) if identify_site(link) == "indeed" else None
         job = job or _from_greenhouse(page, link) or _from_keka(page, link)
         job = job or _from_ycombinator(page, link)
+        job = job or _from_smartrecruiters(page, link) or _from_taleo(page, link)
         if job := job or _from_job_data(page, link) or _from_text(page.title(), text, link):
             if _TEST_POSTING.search(job.description):
                 raise JobPageError("This is a test posting, not a real job.")
@@ -279,6 +283,70 @@ def _ask_greenhouse(page: Page, board: str, number: str) -> dict[str, Any]:
     if not isinstance(job, dict) or not job.get("title") or not job.get("content"):
         raise JobPageError("Greenhouse did not give the job's description. Try again later.")
     return job
+
+
+def _from_smartrecruiters(page: Page, link: str) -> JobPage | None:
+    """SmartRecruiters publishes every job for programs, more reliably than its page shows it."""
+    number = external_id_from_url(link)
+    if identify_site(link) != "smartrecruiters" or number is None:
+        return None
+    employer = urlsplit(link).path.strip("/").split("/")[0]
+    job = _ask_smartrecruiters(page, employer, number)
+    place = job.get("location") or {}
+    return JobPage(
+        JobPosting(
+            portal="smartrecruiters",
+            url=link,
+            title=html_to_text(job["name"]),
+            company=html_to_text((job.get("company") or {}).get("name") or employer),
+            # Written "Bengaluru, , India" if there is no state.
+            location=re.sub(
+                r"(?:,\s*)+", ", ", place.get("fullLocation") or place.get("city") or ""
+            ),
+            work_mode=smartrecruiters_mode(place),
+            is_priority=True,
+        ),
+        smartrecruiters_text(job),
+    )
+
+
+def _ask_smartrecruiters(page: Page, employer: str, number: str) -> dict[str, Any]:
+    answer = page.context.request.get(_SMARTRECRUITERS.format(employer, number))
+    job = answer.json() if answer.ok else {}
+    if answer.status == 404 or job.get("active") is False:
+        raise JobPageError("This job is closed.")
+    if not job.get("name") or not smartrecruiters_text(job):
+        raise JobPageError("SmartRecruiters did not give the job's description. Try again later.")
+    return dict(job)
+
+
+def _from_taleo(page: Page, link: str) -> JobPage | None:
+    """Taleo publishes no job data either. The parts of its page have long, but fixed names."""
+    if identify_site(link) != "taleo":
+        return None
+
+    def text(name: str) -> str:
+        found = page.locator(f'[id^="requisitionDescriptionInterface.{name}"]').first
+        return found.inner_text().strip() if found.count() else ""
+
+    title, description = text("reqTitleLinkAction"), text("descRequisitionContainer")
+    if not title or not description:
+        return None
+    place = re.search(r"^Primary Location\s*:?\s*(.+)$", description, re.M)
+    # Places read "India-Maharashtra-Pune", from large to small.
+    location = ", ".join(reversed(re.split(r"\s*-\s*", place[1].strip()))) if place else ""
+    return JobPage(
+        JobPosting(
+            portal="taleo",
+            url=link,
+            title=title,
+            # The employer is only named in the address.
+            company=(urlsplit(link).hostname or "").split(".")[0].capitalize(),
+            location=location,
+            is_priority=True,
+        ),
+        description,
+    )
 
 
 def _from_keka(page: Page, link: str) -> JobPage | None:

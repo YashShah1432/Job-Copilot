@@ -500,4 +500,5 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 10. Windows packaging, with its own window (Chromium downloaded on first run) (done)
 11. Less work per application and more insight, one at a time: companies to watch, match score, jobs
     prepared in advance, noticing sent applications, daily search, replies and follow-ups, skill gaps and
-    results, cover letter and interview sheet (done), more kinds of forms
+    results, cover letter and interview sheet, SmartRecruiters and
+    Taleo jobs (done), iCIMS

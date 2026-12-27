@@ -234,6 +234,44 @@ def test_greenhouse_tells_about_its_jobs_itself(
     assert job.description.splitlines() == ["Build agents & tools.", "Python"]
 
 
+def test_smartrecruiters_tells_about_its_jobs_itself(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, str]] = []
+
+    def answer(_: Page, employer: str, number: str) -> dict[str, Any]:
+        asked.append((employer, number))
+        return {
+            "name": "AI Engineer",
+            "company": {"name": "Acme Labs"},
+            "location": {"city": "Pune", "fullLocation": "Pune, , India", "hybrid": True},
+            "jobAd": {"sections": {"a": {"title": "Qualifications", "text": "<p>Python</p>"}}},
+        }
+
+    monkeypatch.setattr(job_page, "_ask_smartrecruiters", answer)
+    link = "https://jobs.smartrecruiters.com/AcmeLabs/744-ai-engineer"
+    job = read_job(site({link: "<h1>AI Engineer</h1>"}), link)
+    assert asked == [("AcmeLabs", "744")]
+    assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme Labs")
+    assert (job.posting.location, job.posting.work_mode) == ("Pune, India", "Hybrid")
+    assert job.description == "Qualifications\nPython"
+
+
+def test_taleo_jobs_are_read_from_the_page(site: Callable[..., Page]) -> None:
+    link = "https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=7"
+    part = "requisitionDescriptionInterface"
+    page = f"""<p>JOB SEARCH</p><div id="{part}.descRequisitionContainer">
+      <span id="{part}.reqTitleLinkAction.row1">AI Engineer</span>
+      <div><span>Build agents with Python.</span></div>
+      <div><span>Primary Location</span><span>:</span> <span>India-Maharashtra-Pune</span></div>
+      </div><div id="{part}.reqTitleLinkAction.row2">Another job</div>"""
+    job = read_job(site({link: page}), link)
+    assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme")
+    assert job.posting.location == "Pune, Maharashtra, India"
+    assert "Build agents with Python." in job.description
+    assert "Another job" not in job.description
+
+
 @pytest.mark.parametrize(
     "company", ["India: Acme Technology Private Limited", "0042 Acme Technology Private Limited"]
 )
@@ -300,6 +338,10 @@ def test_keka_jobs_are_read_from_the_page(
         (
             "https://acme.keka.com/careers/jobdetails/1",
             "The Job posting is not available anymore",
+        ),
+        (
+            "https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=1",
+            "The job is no longer available.",
         ),
     ],
 )
