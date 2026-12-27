@@ -67,7 +67,7 @@ async function api(method, path, body) {
 function showPdf(title, href) {
   const box = h("dialog", { class: "pdf", "aria-label": title, onclose: () => box.remove() },
     h("div", { class: "row spread" }, h("h2", {}, title), button("Close", () => box.close())),
-    h("iframe", { src: href, title }));
+    h("iframe", { src: `${href}#view=FitH`, title }));
   document.body.append(box);
   box.showModal();
 }
@@ -627,7 +627,7 @@ async function showUpdate() {
   !cannotRestart && button("Restart", async () => {
     await api("POST", "/restart");
     box.hidden = true;
-    fill(view, h("section", { class: "card empty" }, h("h2", {}, "JobCopilot opens again in a new tab"), h("p", {}, "This takes a few seconds. You can then close this one.")));
+    fill(view, h("section", { class: "card empty" }, h("h2", {}, "JobCopilot opens again"), h("p", {}, "This takes a few seconds. You can then close this page.")));
   }));
 }
 

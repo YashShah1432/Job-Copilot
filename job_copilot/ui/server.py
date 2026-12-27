@@ -26,12 +26,14 @@ from job_copilot.console import say
 from job_copilot.core.health import HealthReport, code_state, run_health_checks
 from job_copilot.ui.api import SHOWN_ERRORS, router
 from job_copilot.ui.runs import Runner
+from job_copilot.ui.window import Window, find_library
 
 HOST = "127.0.0.1"
 PORT = 8765
 COOKIE = "jobcopilot"
 STATIC = Path(__file__).parent / "static"
-_OPEN = ("/", "/api/health")  # paths that work without the cookie
+_OPEN = ("/", "/api/health", "/api/show")  # paths that work without the cookie
+_STOP_SECONDS = 10
 _HEADERS = {
     # Job texts come from strangers, so nothing but our own files may run or load.
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; object-src 'none';"
@@ -55,6 +57,7 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.runner = Runner()
     app.state.code = code_state()
     app.state.launch_token = launch_token
+    app.state.show = lambda: False
     session = secrets.token_urlsafe(32)
 
     @app.middleware("http")
@@ -95,6 +98,11 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     @app.get("/api/health")
     def health() -> HealthReport:
         return run_health_checks()
+
+    @app.post("/api/show")
+    def show_window() -> dict[str, bool]:
+        """For a second start. Tells whether there is a window, which then comes to the front."""
+        return {"shown": app.state.show()}
 
     app.include_router(router)
     app.mount("/static", StaticFiles(directory=STATIC))
@@ -139,19 +147,33 @@ def _is_taken() -> bool:
     return False
 
 
+def _show_running() -> bool:
+    """Bring the window of the copy that is running to the front, if it has one."""
+    address = f"http://{HOST}:{PORT}"
+    try:
+        answer = httpx2.post(
+            f"{address}/api/show", headers={"Origin": address}, timeout=5, trust_env=False
+        )
+        return answer.is_success and answer.json()["shown"] is True
+    except (httpx2.HTTPError, ValueError, KeyError):
+        return False
+
+
 def serve() -> int:
-    """Run the dashboard until the user stops it, and open it in their browser."""
+    """Run the dashboard until the user closes its window, or stops it in the terminal."""
     if _is_taken():
         if not _is_running():
             say(
                 f"Another program uses port {PORT}, which JobCopilot needs. Close it and try again."
             )
             return 1
+        if _show_running():
+            say("JobCopilot is already open.")
+            return 0
         say("JobCopilot is already open, so its page was opened again.")
         say("If it was updated since then, press Restart on that page.")
         webbrowser.open(f"http://{HOST}:{PORT}/")
         return 0
-    say("The dashboard opens in your browser. Keep this window open, and press Ctrl+C to end it.")
     token = secrets.token_urlsafe(32)
     # The access log would contain the token.
     app = create_app(token)
@@ -159,6 +181,24 @@ def serve() -> int:
         uvicorn.Config(app, host=HOST, port=PORT, log_level="warning", access_log=False)
     )
     must_restart = threading.Event()
+
+    address = f"http://{HOST}:{PORT}/?token={token}"
+    if library := find_library():
+        runner: Runner = app.state.runner
+        window = Window(library, address, runner.is_busy)
+
+        def show() -> bool:
+            window.show()
+            return True
+
+        def restart_window() -> None:
+            must_restart.set()
+            window.close()
+
+        app.state.show, app.state.restart = show, restart_window
+        return _serve_in_window(server, window, runner, must_restart)
+
+    say("The dashboard opens in your browser. Keep this window open, and press Ctrl+C to end it.")
 
     def restart() -> None:
         must_restart.set()
@@ -170,7 +210,7 @@ def serve() -> int:
         while not server.started:
             if server.should_exit or finished.wait(0.1):
                 return
-        webbrowser.open(f"http://{HOST}:{PORT}/?token={token}")
+        webbrowser.open(address)
 
     finished = threading.Event()
     threading.Thread(target=open_when_ready, daemon=True).start()
@@ -182,6 +222,27 @@ def serve() -> int:
         return 1
     finally:
         finished.set()
+    return _run_updated_program() if must_restart.is_set() else 0
+
+
+def _serve_in_window(
+    server: uvicorn.Server, window: Window, runner: Runner, must_restart: threading.Event
+) -> int:
+    say("JobCopilot opens in its own window. Close that window to end it.")
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    while not server.started:
+        thread.join(0.05)
+        if not thread.is_alive():
+            return 1
+    try:
+        window.run()
+    finally:
+        # Lets a run close its browser and save the login first.
+        runner.stop()
+        runner.wait(_STOP_SECONDS)
+        server.should_exit = True
+        thread.join(_STOP_SECONDS)
     return _run_updated_program() if must_restart.is_set() else 0
 
 

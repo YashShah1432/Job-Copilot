@@ -11,6 +11,7 @@ dependencies = [
     "playwright>=1.64,<1.65",
     "pypdf>=5.0",
     "python-dotenv>=1.0",
+    "pywebview>=6.0",
     "uvicorn>=0.32",
 ]
 
@@ -20,6 +21,7 @@ job-copilot = "job_copilot.main:launch_app"
 [dependency-groups]
 dev = [
     "mypy>=1.13",
+    "pyinstaller>=6.11",
     "pytest>=8.3",
     "ruff>=0.8",
 ]

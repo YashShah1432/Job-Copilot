@@ -1,0 +1,178 @@
+"""JobCopilot's own window, with a stand-in for the library that shows it."""
+
+import socket
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx2
+import pytest
+
+from job_copilot.console import ask_user
+from job_copilot.ui import server
+from job_copilot.ui.window import Window
+
+
+class Event:
+    def __init__(self) -> None:
+        self.handlers: list[Callable[[], object]] = []
+
+    def __iadd__(self, handler: Callable[[], object]) -> "Event":
+        self.handlers.append(handler)
+        return self
+
+    def fire(self) -> None:
+        for handler in self.handlers:
+            handler()
+
+
+class FakeLibrary:
+    """Acts like pywebview: `start` only returns once the window is closed."""
+
+    def __init__(self, use: Callable[["FakeLibrary"], None] = lambda _: None) -> None:
+        self.settings: dict[str, object] = {}
+        self.use = use
+        self.closed = threading.Event()
+        self.log: list[str] = []
+        self.address = ""
+        self.window: Any = None
+
+    def create_window(self, title: str, address: str, **_: object) -> Any:
+        self.address = address
+        names = ("closing", "minimized", "restored", "maximized")
+        self.window = SimpleNamespace(
+            events=SimpleNamespace(**{name: Event() for name in names}),
+            confirm_close=False,
+            on_top=False,
+            restore=lambda: self.log.append("restored"),
+            destroy=self.closed.set,
+        )
+        return self.window
+
+    def start(self, **_: object) -> None:
+        self.use(self)
+        assert self.closed.wait(20)
+
+
+@pytest.fixture
+def port(monkeypatch: pytest.MonkeyPatch) -> int:
+    with closing(socket.socket()) as probe:
+        probe.bind(("127.0.0.1", 0))
+        number: int = probe.getsockname()[1]
+    monkeypatch.setattr(server, "PORT", number)
+    return number
+
+
+def serve(monkeypatch: pytest.MonkeyPatch, library: FakeLibrary) -> int:
+    monkeypatch.setattr(server, "find_library", lambda: library)
+    # In a thread of its own, because the browser tests keep an event loop in this one.
+    with ThreadPoolExecutor() as pool:
+        return pool.submit(server.serve).result(timeout=60)
+
+
+def test_the_window_opens_the_dashboard_and_ends_the_program(
+    port: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("JOB_COPILOT_DATA_DIR", str(tmp_path))
+    pages: list[int] = []
+
+    def use(library: FakeLibrary) -> None:
+        with httpx2.Client(trust_env=False) as page:
+            pages.append(page.get(library.address, follow_redirects=True).status_code)
+            pages.append(page.get(f"http://127.0.0.1:{port}/static/app.js").status_code)
+        # The address works once, so a copy of it is worth nothing.
+        pages.append(httpx2.get(library.address, trust_env=False).status_code)
+        library.closed.set()
+
+    library = FakeLibrary(use)
+    assert serve(monkeypatch, library) == 0
+    assert pages == [200, 200, 401]
+    assert library.settings == {"ALLOW_DOWNLOADS": True, "ALLOW_FILE_URLS": False}
+    with closing(socket.socket()) as probe:
+        probe.bind(("127.0.0.1", port))  # the server has ended
+
+
+def test_a_second_start_brings_the_window_to_the_front(
+    port: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    results: list[int] = []
+
+    def use(library: FakeLibrary) -> None:
+        library.window.events.minimized.fire()
+        results.append(server.serve())
+        results.append(
+            httpx2.post(
+                f"http://127.0.0.1:{port}/api/show",
+                headers={"Origin": "https://evil.example.com"},
+                trust_env=False,
+            ).status_code
+        )
+        library.closed.set()
+
+    library = FakeLibrary(use)
+    assert serve(monkeypatch, library) == 0
+    assert results == [0, 403]
+    assert library.log == ["restored"]
+    assert "already open" in capsys.readouterr().out
+
+
+def test_closing_ends_the_work_that_is_going_on(port: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    ended: list[bool] = []
+
+    def work() -> int:
+        try:
+            ask_user(None, "Wait?")
+        finally:
+            time.sleep(0.3)  # as when a browser is closed
+            ended.append(True)
+        return 0
+
+    apps: list[Any] = []
+    create = server.create_app
+
+    def keep(token: str) -> Any:
+        apps.append(create(token))
+        return apps[0]
+
+    monkeypatch.setattr(server, "create_app", keep)
+
+    def use(library: FakeLibrary) -> None:
+        apps[0].state.runner.start("next", work)
+        library.window.events.closing.fire()
+        library.log.append(f"asks first: {library.window.confirm_close}")
+        library.closed.set()
+
+    library = FakeLibrary(use)
+    assert serve(monkeypatch, library) == 0
+    assert library.log == ["asks first: True"]
+    assert ended == [True]
+
+
+def test_an_idle_window_closes_without_a_question() -> None:
+    library = FakeLibrary()
+    window = Window(library, "http://127.0.0.1/", lambda: False)  # type: ignore[arg-type]
+    library.window.events.closing.fire()
+    assert library.window.confirm_close is False
+    window.show()
+    assert library.log == []  # it was not minimised, so its size stays
+    window.close()
+    assert library.closed.is_set()
+
+
+def test_restart_closes_the_window_and_starts_the_new_program(
+    port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "_run_updated_program", lambda: 5)
+
+    def use(library: FakeLibrary) -> None:
+        address = f"http://127.0.0.1:{port}"
+        with httpx2.Client(headers={"Origin": address}, trust_env=False) as page:
+            page.get(library.address, follow_redirects=True)
+            page.post(f"{address}/api/restart").raise_for_status()
+
+    assert serve(monkeypatch, FakeLibrary(use)) == 5

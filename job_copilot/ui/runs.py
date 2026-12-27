@@ -55,7 +55,7 @@ class Runner:
 
     def start(self, task: str, work: Callable[[], int]) -> None:
         with self._lock:
-            if self._is_busy():
+            if self.is_busy():
                 raise AlreadyRunningError
             self._first += len(self._lines)
             self._lines = []
@@ -66,7 +66,7 @@ class Runner:
 
     def stop(self) -> None:
         with self._lock:
-            self._stopping = self._is_busy()
+            self._stopping = self.is_busy()
 
     def answer(self, question_id: int, answer: str) -> bool:
         """Returns False if that question is no longer open, or has no such choice."""
@@ -81,7 +81,7 @@ class Runner:
     def snapshot(self, after: int = 0) -> dict[str, Any]:
         """The state, and the lines from number `after` on."""
         with self._lock:
-            busy = self._is_busy()
+            busy = self.is_busy()
             state: RunState = (
                 "WAITING" if busy and self._question else "RUNNING" if busy else "IDLE"
             )
@@ -116,11 +116,11 @@ class Runner:
             raise StopRequestedError
 
     def wait(self, seconds: float) -> None:
-        """For tests."""
+        """Until the work has ended, but not longer than this."""
         if self._thread:
             self._thread.join(seconds)
 
-    def _is_busy(self) -> bool:
+    def is_busy(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
     def _add(self, text: str) -> None:

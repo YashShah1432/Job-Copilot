@@ -516,7 +516,7 @@ def test_the_page_offers_a_restart_after_an_update(
     page.route("**/api/restart", lambda route: route.fulfill(json={"restarting": True}))
     page.goto(f"{url}/#settings")
     page.get_by_role("button", name="Restart").click()
-    expect(page.get_by_role("heading", name="opens again in a new tab")).to_be_visible()
+    expect(page.get_by_role("heading", name="opens again")).to_be_visible()
     page.close()
 
 

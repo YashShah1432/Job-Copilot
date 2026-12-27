@@ -7,6 +7,13 @@ from playwright.sync_api import Browser, Page, Route, sync_playwright
 
 from job_copilot.automation import assistant, form_filler, job_page
 from job_copilot.core.database import open_database
+from job_copilot.ui import server
+
+
+@pytest.fixture(autouse=True)
+def no_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test may open JobCopilot's own window."""
+    monkeypatch.setattr(server, "find_library", lambda: None)
 
 
 @pytest.fixture
