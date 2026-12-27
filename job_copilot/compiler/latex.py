@@ -16,6 +16,7 @@ from pypdf import PdfReader
 from job_copilot.core.paths import get_bundle_dir
 from job_copilot.core.resume import Experience, Project, Resume
 from job_copilot.core.text import plain
+from job_copilot.packaged import NO_WINDOW
 
 TIMEOUT_SECONDS = 60
 MAX_COMPILES = 12
@@ -125,6 +126,7 @@ def compile_pdf(tex: str) -> bytes:
                 encoding="utf-8",
                 errors="replace",
                 timeout=TIMEOUT_SECONDS,
+                creationflags=NO_WINDOW,
             )
         except subprocess.TimeoutExpired as error:
             raise LatexError(f"pdflatex took over {TIMEOUT_SECONDS} seconds.") from error

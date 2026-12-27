@@ -2,7 +2,6 @@
 
 import contextlib
 import subprocess
-import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,9 +10,9 @@ from playwright._impl._driver import compute_driver_executable, get_driver_env
 from playwright.sync_api import BrowserContext, Error, Page, StorageState, sync_playwright
 
 from job_copilot.core.vault import SessionState
+from job_copilot.packaged import NO_WINDOW
 
 TIMEOUT_MS = 15_000
-_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
 class BrowserError(Exception):
@@ -79,7 +78,7 @@ def _download_chromium() -> None:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        creationflags=_NO_WINDOW,
+        creationflags=NO_WINDOW,
     )
     try:
         while process.poll() is None:

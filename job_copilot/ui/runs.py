@@ -7,6 +7,8 @@ from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from job_copilot.console import use_console
+from job_copilot.core.paths import get_user_data_dir
+from job_copilot.packaged import LOG_NAME, is_packaged
 
 type RunState = Literal["IDLE", "RUNNING", "WAITING"]
 
@@ -138,7 +140,8 @@ class Runner:
             self._add("Stopped. Nothing was submitted by JobCopilot.")
         except Exception:
             _LOG.exception("The run failed")
-            self._add("Something went wrong, so the run ended. The terminal shows the details.")
+            place = str(get_user_data_dir() / LOG_NAME) if is_packaged() else "The terminal"
+            self._add(f"Something went wrong, so the run ended. {place} shows the details.")
 
 
 def _for_dashboard(text: str) -> str:

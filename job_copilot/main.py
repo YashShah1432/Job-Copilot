@@ -9,10 +9,13 @@ from job_copilot import apply_commands, browser_commands, commands, search_comma
 from job_copilot.core.database import DATABASE_NAME
 from job_copilot.core.filters import Listing
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.packaged import is_packaged, prepare
 from job_copilot.ui.server import serve
 
 
 def launch_app(argv: Sequence[str] | None = None) -> int:
+    if is_packaged():
+        prepare(get_user_data_dir())
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="replace")  # an old console may not know every character

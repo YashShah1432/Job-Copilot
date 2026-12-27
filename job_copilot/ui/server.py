@@ -24,6 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from job_copilot import __version__
 from job_copilot.console import say
 from job_copilot.core.health import HealthReport, code_state, run_health_checks
+from job_copilot.packaged import is_packaged, show_message
 from job_copilot.ui.api import SHOWN_ERRORS, router
 from job_copilot.ui.runs import Runner
 from job_copilot.ui.window import Window, find_library
@@ -163,10 +164,9 @@ def serve() -> int:
     """Run the dashboard until the user closes its window, or stops it in the terminal."""
     if _is_taken():
         if not _is_running():
-            say(
+            return _give_up(
                 f"Another program uses port {PORT}, which JobCopilot needs. Close it and try again."
             )
-            return 1
         if _show_running():
             say("JobCopilot is already open.")
             return 0
@@ -174,16 +174,24 @@ def serve() -> int:
         say("If it was updated since then, press Restart on that page.")
         webbrowser.open(f"http://{HOST}:{PORT}/")
         return 0
+    library = find_library()
+    if library is None and is_packaged():  # nobody could end it without a window
+        return _give_up(
+            "JobCopilot needs Microsoft's WebView2 Runtime to show its window. Install it from"
+            " Microsoft's website, then start JobCopilot again."
+        )
     token = secrets.token_urlsafe(32)
     # The access log would contain the token.
     app = create_app(token)
     server = uvicorn.Server(
-        uvicorn.Config(app, host=HOST, port=PORT, log_level="warning", access_log=False)
+        uvicorn.Config(
+            app, host=HOST, port=PORT, log_config=None, log_level="warning", access_log=False
+        )
     )
     must_restart = threading.Event()
 
     address = f"http://{HOST}:{PORT}/?token={token}"
-    if library := find_library():
+    if library:
         runner: Runner = app.state.runner
         window = Window(library, address, runner.is_busy)
 
@@ -225,6 +233,13 @@ def serve() -> int:
     return _run_updated_program() if must_restart.is_set() else 0
 
 
+def _give_up(reason: str) -> int:
+    say(reason)
+    if is_packaged():
+        show_message(reason)
+    return 1
+
+
 def _serve_in_window(
     server: uvicorn.Server, window: Window, runner: Runner, must_restart: threading.Event
 ) -> int:
@@ -248,7 +263,8 @@ def _serve_in_window(
 
 def _run_updated_program() -> int:
     """Run the dashboard with the new code in this same window, until the user ends it."""
-    command = [sys.executable, "-P", "-m", "job_copilot.main"]
+    module = [] if is_packaged() else ["-P", "-m", "job_copilot.main"]
+    command = [sys.executable, *module]
     process = subprocess.Popen(command)  # noqa: S603 - fixed arguments
     while True:
         # Ctrl+C reaches both programs, and the new one then ends by itself.
