@@ -227,7 +227,10 @@ def test_only_resumes_in_their_folder_are_served(client: TestClient, data_dir: P
     with closing(open_database(data_dir / DATABASE_NAME)) as conn:
         for path in (folder / "good.pdf", folder / ".." / "secret.pdf"):
             JobStore(conn).add_resume(1, "main", "{}", str(path), "model")
-    assert client.get("/api/resumes/1.pdf").content == b"%PDF-1.4"
+    resume = client.get("/api/resumes/1.pdf")
+    assert resume.content == b"%PDF-1.4"
+    # Only our own page may show it in a frame.
+    assert resume.headers["content-security-policy"] == "frame-ancestors 'self'"
     assert client.get("/api/resumes/2.pdf").status_code == 404
     assert client.get("/api/resumes/3.pdf").status_code == 404
 
@@ -472,6 +475,22 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
     assert "[object" not in page.locator("main").inner_text()
     assert problems == []
     context.close()
+
+
+def test_a_resume_is_shown_over_the_page(
+    address: tuple[str, Runner], browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, _ = address
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    page.goto(f"{url}/#resume")
+    page.route("**/api/resume.pdf", lambda route: route.fulfill(body="the resume"))
+    page.get_by_role("button", name="See it as a page").click()
+    shown = page.get_by_role("dialog", name="Your general resume")
+    expect(shown.frame_locator("iframe").get_by_text("the resume")).to_be_visible()
+    shown.get_by_role("button", name="Close").click()
+    expect(page.locator("dialog")).to_have_count(0)
+    page.close()
 
 
 def test_the_page_offers_a_restart_after_an_update(

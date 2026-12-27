@@ -63,6 +63,15 @@ async function api(method, path, body) {
   throw new Error(typeof problem.detail === "string" ? problem.detail : "That did not work.");
 }
 
+/** Inside this page, because links to new tabs open in a browser that may not be let in. */
+function showPdf(title, href) {
+  const box = h("dialog", { class: "pdf", "aria-label": title, onclose: () => box.remove() },
+    h("div", { class: "row spread" }, h("h2", {}, title), button("Close", () => box.close())),
+    h("iframe", { src: href, title }));
+  document.body.append(box);
+  box.showModal();
+}
+
 /** Runs an action for a button: no double presses, and problems are shown. */
 function press(action) {
   return async (event) => {
@@ -327,7 +336,7 @@ async function jobsPage(chosen) {
         !applied && link && button(job.status === "AWAITING_REVIEW" ? "Continue applying" : "Apply", () => start("apply", link), "go"),
         job.status === "AWAITING_REVIEW" && button("I submitted it", decide("applied")),
         link && h("a", { class: "button", href: link, target: "_blank", rel: "noopener noreferrer" }, "Open the posting"),
-        job.resumes[0] && h("a", { class: "button", href: `/api/resumes/${job.resumes[0].id}.pdf`, target: "_blank" }, "See the resume"),
+        job.resumes[0] && button("See the resume", () => showPdf(`Resume for ${job.company || job.title}`, `/api/resumes/${job.resumes[0].id}.pdf`)),
         ["DISCOVERED", "READY", "AWAITING_REVIEW"].includes(job.status) && button("Skip", decide("skip"), "quiet"),
         !applied && job.status !== "AWAITING_REVIEW" && button("I already applied", decide("applied", "Mark this job as applied? This cannot be undone."), "quiet"),
         ["SKIPPED_BY_USER", "FAILED"].includes(job.status) && button("Put back in the list", decide("retry"), "quiet")),
@@ -450,7 +459,7 @@ async function resumePage() {
   });
   fill(view, 
     head("Resume", "Each application gets its own one-page version, put together from the texts on this page to suit the job.",
-      h("a", { class: "button", href: "/api/resume.pdf", target: "_blank" }, "See it as a page")),
+      button("See it as a page", () => showPdf("Your general resume", "/api/resume.pdf"))),
     ...experience,
     versionsCard(resume, versions, unconfirmed),
     h("form", { class: "stack", onsubmit: press(async () => {

@@ -70,9 +70,9 @@ def create_app(launch_token: str | None = None) -> FastAPI:
             request.state.known = known
             response = await call_next(request)
         response.headers.update(_HEADERS)
-        if response.headers.get("content-type") == "application/pdf":
-            # The browser's own viewer needs what the policy forbids.
-            response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        if request.url.path.endswith(".pdf"):
+            # Shown in a frame of our own page. The PDF viewer needs what the policy forbids.
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
         return response
 
     # Added last, so it runs first. Rejects other hostnames, so a website cannot reach this server
