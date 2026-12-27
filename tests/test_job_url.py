@@ -23,6 +23,15 @@ from job_copilot.core.job_url import canonical_url, external_id_from_url, identi
         ("https://boards.greenhouse.io/acme/jobs/7?gh_src=q", "https://greenhouse.io/jobs/7"),
         ("https://job-boards.greenhouse.io/acme/jobs/7#app", "https://greenhouse.io/jobs/7"),
         (
+            "https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/Pune-India/AI-Engineer_R-7?q=ai",
+            "https://acme.wd1.myworkdayjobs.com/job/R-7",
+        ),
+        (
+            "https://acme.wd1.myworkdayjobs.com/Careers/job/AI-Engineer_R-7/apply/applyManually",
+            "https://acme.wd1.myworkdayjobs.com/job/R-7",
+        ),
+        ("https://acme.wd1.myworkdayjobs.com/Jobs", "https://acme.wd1.myworkdayjobs.com/Jobs"),
+        (
             "https://boards.greenhouse.io/embed/job_app?for=acme&token=7",
             "https://greenhouse.io/jobs/7",
         ),

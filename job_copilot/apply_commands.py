@@ -21,9 +21,12 @@ from job_copilot.ai.groq_client import (
 from job_copilot.ai.job_reader import JobReader
 from job_copilot.ai.resume_tailor import shows_city, tailor
 from job_copilot.automation.assistant import (
+    Ask,
+    Report,
     RunState,
     email_instead_of_form,
     fill_open_form,
+    find_problem,
     open_page,
 )
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
@@ -52,7 +55,7 @@ from job_copilot.core.application_email import (
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing, Reason
-from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
+from job_copilot.core.job_url import ATS_DOMAINS, PORTAL_DOMAINS, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Contact, load_resume
@@ -335,7 +338,8 @@ def _apply(
                 _prepare_email(data_dir, resume.contact, address, posting.title, body, pdf)
             elif not on_portal:
                 book = AnswerBook(conn, resume.contact, profile, match_answers(client))
-                fill_open_form(context, book, show_report, company=posting.company, resume=pdf)
+                report = _login_keeping_report(context, SessionVault(data_dir))
+                fill_open_form(context, book, report, company=posting.company, resume=pdf)
         except (BrowserError, Error, ValueError) as error:
             say(browser_problem(error) if isinstance(error, Error) else error)
         question = (
@@ -349,6 +353,23 @@ def _apply(
         else:
             say(f"Not marked as applied. To continue later: job-copilot --apply {link}")
     return Outcome.HANDLED
+
+
+def _login_keeping_report(context: BrowserContext, vault: SessionVault) -> Ask:
+    """Like `show_report`, but keeps a login the user just did at an employer for the next time."""
+
+    def report(page: Page, shown: Report) -> None:
+        show_report(page, shown)
+        if shown.state is not RunState.PAUSED_LOGIN:
+            return
+        page = current_page(context)
+        if find_problem(page) is None and identify_site(page.url) in ATS_DOMAINS:
+            try:
+                vault.save(session_key(page.url), dict(context.storage_state()))
+            except (OSError, VaultError) as error:
+                say(f"Your login could not be saved. {error}")
+
+    return report
 
 
 def _offer_profile_resume(context: BrowserContext, pdf: Path, full_name: str) -> None:

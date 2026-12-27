@@ -12,6 +12,7 @@ from job_copilot.automation.click_guard import (
     UnsafeClickError,
     choose_option,
     click_next,
+    close_list,
     open_list,
     submissions_blocked,
 )
@@ -119,6 +120,25 @@ def test_a_page_cannot_submit_itself_while_the_automation_works(site: Callable[.
         "document.forms[0].requestSubmit()"
     )
     assert page.evaluate("window.sent") is True
+
+
+def test_only_a_plain_list_button_is_opened(site: Callable[..., Page]) -> None:
+    page = site(
+        {
+            URL: f"<button type=button aria-haspopup=listbox {COUNT}>Home</button>"
+            f"<form><button aria-haspopup=listbox {COUNT}>Send</button></form>"
+            f"<button type=button aria-haspopup=menu {COUNT}>Menu</button>"
+        }
+    )
+    good, *unsafe = page.locator("button").element_handles()
+    open_list(good)
+    close_list(good)
+    assert clicks(page) == 1
+    for element in unsafe:
+        for action in (open_list, close_list):
+            with pytest.raises(UnsafeClickError):
+                action(element)
+    assert clicks(page) == 1
 
 
 def test_nothing_outside_the_guard_can_click_or_press_keys() -> None:

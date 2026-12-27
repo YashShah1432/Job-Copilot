@@ -222,6 +222,28 @@ def test_apply_can_lead_to_the_companys_own_form(world: World, site: Callable[..
 EMAIL_PAGE = "<p>To apply, send your resume to <a href='mailto:jobs@acme.com'>us</a>.</p><input>"
 
 
+def test_a_login_at_an_employer_is_kept_for_the_next_time(
+    world: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    form = "https://acme.wd1.myworkdayjobs.com/Careers/job/AI-Engineer_R-7/apply/applyManually"
+    site({LINKEDIN: job_data(), form: "<label>Password <input type=password></label>"})
+    saved: list[str] = []
+    monkeypatch.setattr(SessionVault, "save", lambda _, key, state: saved.append(key))
+
+    def go(tab: Page) -> str:
+        tab.goto(form)
+        return ""
+
+    def log_in(tab: Page) -> str:
+        assert "acme.wd1.myworkdayjobs.com" not in saved
+        tab.set_content("<label>First Name <input id=first></label>")
+        return ""
+
+    world.user.replies = {"Easy Apply": go, "Log in": log_in, "submit this application": "no"}
+    assert launch_app(["--apply", LINKEDIN]) == 0
+    assert "acme.wd1.myworkdayjobs.com" in saved
+
+
 def test_a_company_page_that_wants_an_email_gets_one_with_the_resume(
     world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:

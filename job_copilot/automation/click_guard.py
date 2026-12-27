@@ -24,6 +24,7 @@ _IS_PLAIN_OPTION = """el => el.getAttribute('role') === 'option'
   && !el.closest('button, a, input, [role=button], [role=link]')"""
 _IS_SEARCH_BOX = """el => el.matches('input[role=combobox]')
   && ['text', 'search'].includes(el.type) && !el.closest('button, a, [role=button], [role=link]')"""
+_IS_LIST_BUTTON = "el => el.matches('button[type=button][aria-haspopup=listbox]')"
 _BLOCK = """() => {
   window.__jobCopilotBlock = e => { e.preventDefault(); e.stopImmediatePropagation(); };
   window.addEventListener('submit', window.__jobCopilotBlock, true);
@@ -46,11 +47,18 @@ def click_next(page: Page, *, in_dialog: bool = False) -> bool:
     return True
 
 
-def open_list(search_box: ElementHandle) -> None:
-    """Open a searchable list by clicking its text box."""
-    if not search_box.evaluate(_IS_SEARCH_BOX):
-        raise UnsafeClickError("Not a searchable list")
-    search_box.click()
+def open_list(opener: ElementHandle) -> None:
+    """Open a list by clicking its search box, or the button that shows what is picked."""
+    if not opener.evaluate(_IS_SEARCH_BOX) and not opener.evaluate(_IS_LIST_BUTTON):
+        raise UnsafeClickError("Not a list")
+    opener.click()
+
+
+def close_list(opener: ElementHandle) -> None:
+    """Close a list that was opened with a button, without picking anything."""
+    if not opener.evaluate(_IS_LIST_BUTTON):
+        raise UnsafeClickError("Not a list")
+    opener.press("Escape")
 
 
 def choose_option(option: ElementHandle) -> None:

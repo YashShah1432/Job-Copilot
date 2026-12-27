@@ -7,7 +7,12 @@ from pathlib import Path
 
 from playwright.sync_api import ElementHandle, Error, FilePayload, Page
 
-from job_copilot.automation.click_guard import choose_option, open_list, submissions_blocked
+from job_copilot.automation.click_guard import (
+    choose_option,
+    close_list,
+    open_list,
+    submissions_blocked,
+)
 from job_copilot.automation.form_reader import Field, read_form
 from job_copilot.core.answers import AnswerBook, is_personal
 from job_copilot.core.text import contains_phrase, normalise
@@ -102,7 +107,7 @@ def _enter(field: Field, answers: list[str]) -> bool:
             return False
         _radio(element, choice).check(timeout=ACTION_TIMEOUT_MS)
         return True
-    if field.kind == "combobox":
+    if field.kind in ("combobox", "list"):
         return any(_pick_from_list(field, answer) for answer in answers)
     # Checkboxes are nearly always consent, and other uploads need the user's choice.
     return False
@@ -128,10 +133,11 @@ def _radio(first: ElementHandle, index: int) -> ElementHandle:
 
 
 def _pick_from_list(field: Field, answer: str) -> bool:
-    """Type into a searchable list and choose the one entry that fits."""
+    """Open a list, type into it if it can be searched, and choose the one entry that fits."""
     element, wanted = field.element, normalise(answer)
     open_list(element)
-    element.fill(answer, timeout=ACTION_TIMEOUT_MS)
+    if field.kind == "combobox":
+        element.fill(answer, timeout=ACTION_TIMEOUT_MS)
     deadline = time.monotonic() + LIST_WAIT_SECONDS
     while time.monotonic() < deadline:
         options = {
@@ -148,6 +154,9 @@ def _pick_from_list(field: Field, answer: str) -> bool:
         if len(close) > 1:
             break
         field.frame.wait_for_timeout(100)
+    if field.kind == "list":
+        close_list(element)
+        return False
     element.fill("", timeout=ACTION_TIMEOUT_MS)
     element.evaluate("el => el.blur()")
     return False

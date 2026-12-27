@@ -1,5 +1,6 @@
 """Read the job shown on a page: from the data sites publish for search engines, or its text."""
 
+import contextlib
 import html
 import json
 import re
@@ -12,8 +13,9 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import Page
+from playwright.sync_api import Error, Page
 
+from job_copilot.core.filters import work_mode
 from job_copilot.core.job_url import PORTAL_DOMAINS, external_id_from_url, identify_site
 from job_copilot.core.jobs import JobPosting
 
@@ -37,7 +39,9 @@ JOB_WAIT_SECONDS = 10
 LOGIN_CHECK_SECONDS = 5
 
 _CLOSED = re.compile(
-    r"no longer accepting applications|this job (?:has expired|is no longer available)", re.I
+    r"no longer accepting applications|this job (?:has expired|is no longer available)"
+    r"|the page you are looking for doesn['\u2019]t exist",
+    re.I,
 )
 # Portals and employers try out their listings with made-up companies such as "Test_Flipkart".
 _TEST_POSTING = re.compile(r"(?:\bat|\bCompany Name:)\s+Test_[A-Z]\w+")
@@ -161,6 +165,13 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
     name = _to_text(str((employer.get("name") if isinstance(employer, dict) else employer) or ""))
     if name:
         title = title.removeprefix(f"{name} - ")
+    location = cities[1] if cities else ", ".join(_cities(data.get("jobLocation")))
+    mode = "Remote" if data.get("jobLocationType") == "TELECOMMUTE" else None
+    if site == "workday":
+        # The legal name can come with a country or a number: "India: Acme", "0042 Acme".
+        name = re.sub(r"^(?:[A-Z]\w+:|\d+)\s+(?=\S)", "", name)
+        location = ", ".join(_workday_facts(page, "locations")) or location
+        mode = mode or work_mode(" ".join(_workday_facts(page, "remoteType")))
     return JobPage(
         # The expiry date is left out: every portal makes up its own, which would hide duplicates.
         JobPosting(
@@ -168,8 +179,8 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
             url=link,
             title=title,
             company=name,
-            location=cities[1] if cities else ", ".join(_cities(data.get("jobLocation"))),
-            work_mode="Remote" if data.get("jobLocationType") == "TELECOMMUTE" else None,
+            location=location,
+            work_mode=mode,
             # Only a portal's date shows how fresh the listing is. Company sites often keep the
             # date of the first posting.
             posted_at=_published(data.get("datePosted")) if site in PORTAL_DOMAINS else None,
@@ -202,6 +213,14 @@ def _from_indeed(page: Page, link: str) -> JobPage | None:
         ),
         description,
     )
+
+
+def _workday_facts(page: Page, name: str) -> list[str]:
+    """What Workday lists beside the description, which its job data has only in part."""
+    details = page.locator("[data-automation-id=job-posting-details]")
+    with contextlib.suppress(Error):  # the data is there before the page is
+        details.wait_for(timeout=JOB_WAIT_SECONDS * 1000)
+    return details.locator(f"[data-automation-id={name}] dd").all_inner_texts()
 
 
 def _from_greenhouse(page: Page, link: str) -> JobPage | None:

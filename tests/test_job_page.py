@@ -140,6 +140,39 @@ def test_greenhouse_tells_about_its_jobs_itself(
     assert job.description.splitlines() == ["Build agents & tools.", "Python"]
 
 
+@pytest.mark.parametrize(
+    "company", ["India: Acme Technology Private Limited", "0042 Acme Technology Private Limited"]
+)
+def test_workday_shows_more_on_the_page_than_in_its_data(
+    site: Callable[..., Page], company: str
+) -> None:
+    link = "https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/Pune-India/AI-Engineer_R-7"
+
+    def fact(name: str, *values: str) -> str:
+        shown = "".join(f"<dd>{value}</dd>" for value in values)
+        return f"<div data-automation-id={name}><dl><dt>{name}</dt>{shown}</dl></div>"
+
+    page = (
+        job_data(hiringOrganization={"name": company}, jobLocation={"address": "Pune, India"})
+        + "<div data-automation-id=job-posting-details>"
+        + fact("remoteType", "Hybrid")
+        + fact("locations", "Pune, India", "Hyderabad, India")
+        + "</div><div data-automation-id=similarJobsCard>"
+        + fact("locations", "Tokyo, Japan")
+        + "</div>"
+    )
+    job = read_job(site({link: page}), link).posting
+    assert job.company == "Acme Technology Private Limited"
+    assert (job.location, job.work_mode) == ("Pune, India, Hyderabad, India", "Hybrid")
+
+
+def test_a_missing_job_is_reported_as_closed(site: Callable[..., Page]) -> None:
+    link = "https://acme.wd1.myworkdayjobs.com/Careers/job/AI-Engineer_R-7"
+    page = site({link: "<p>The page you are looking for doesn't exist.</p>"})
+    with pytest.raises(JobPageError, match="closed"):
+        read_job(page, link)
+
+
 def test_a_company_page_without_greenhouse_is_read_as_usual(
     site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
 ) -> None:

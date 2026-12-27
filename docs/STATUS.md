@@ -6,8 +6,8 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 Build step 9 in [SPEC.md](SPEC.md) is under way. The 13 portals are done: five are searched (LinkedIn, Naukri,
 Hirist, Instahyre and Indeed) and eight are set aside for the user to look at in the end, because they add few
-suitable jobs. Greenhouse links are done too. Next are Workday
-and Keka, and last the Windows app (step 10).
+suitable jobs. Greenhouse links and Workday are done too. Next
+is Keka, and last the Windows app (step 10).
 The user has accounts on Hirist and Instahyre, with profiles filled in from the general resume. They
 applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site lets them in.
 
@@ -107,6 +107,10 @@ weekday there may be more, so count again before deciding:
   project described as work for an employer, or "3 backend services" for "3 AI features". The AI is told
   not to, and the user reads each email.
 - Greenhouse jobs on its European server (`eu.greenhouse.io`) are not read; its interface was not found.
+- **Workday's form was not tried on the real site**, since it needs an account per employer. It was tested with a
+  page built like it. "How did you hear about us?" and the lists of jobs and schools are left to the user.
+- A login saved for a Workday employer is used when the link itself leads there, not when Apply on LinkedIn
+  or another portal opens it.
 - Custom widgets are left to the user: yes/no buttons (Ashby), and Lever's location search.
 - A "Continue" button that sends the application by script, without a form, would pass the click
   guard. None is known.
@@ -141,6 +145,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-27: Added Workday: all places, remote or hybrid, the company's name without codes, one record per
+  job however the link looks, dropdown buttons, and saved logins per employer. Reading was tried on
+  Mastercard's real pages.
 - 2026-12-27: Greenhouse jobs can be read, on its own site and on company sites. Tried with real jobs of
   HackerRank, MongoDB and Databricks. On Greenhouse's newer forms the resume is attached again: the field
   was taken for one called "Dropbox".

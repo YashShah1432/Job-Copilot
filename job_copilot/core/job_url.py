@@ -59,6 +59,7 @@ _JOB_PATHS = {
     "instahyre": re.compile(r"/job-(\d+)-[^/]*/?"),
     "cutshort": re.compile(r"/job/(?:[^/]*-)?([A-Za-z0-9]{8})/?"),
     "greenhouse": re.compile(r"/[^/]+/jobs/(\d+)/?"),
+    "workday": re.compile(r"/(?:[^/]+/)*job/(?:[^/]+/)*[^/]*_([A-Za-z0-9-]+)(?:/apply(?:/.*)?)?/?"),
 }
 _JOB_QUERIES = {"linkedin": ("currentJobId",), "indeed": ("vjk", "jk"), "greenhouse": ("token",)}
 _JOB_LINKS = {
@@ -68,6 +69,7 @@ _JOB_LINKS = {
     "cutshort": "https://cutshort.io/job/{}",
     "indeed": "https://indeed.com/viewjob?jk={}",
     "greenhouse": "https://greenhouse.io/jobs/{}",
+    "workday": "https://{host}/job/{}",  # each employer has numbers of its own
 }
 
 
@@ -109,7 +111,7 @@ def canonical_url(url: str) -> str:
     """One stable form per job link, for comparing. Open the original link instead."""
     host = _host(url)
     if job_id := external_id_from_url(url):
-        return _JOB_LINKS[identify_site(url)].format(job_id)
+        return _JOB_LINKS[identify_site(url)].format(job_id, host=host)
 
     parts = urlsplit(url.strip())
     params = sorted(

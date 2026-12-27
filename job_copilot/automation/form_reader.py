@@ -10,16 +10,20 @@ from playwright.sync_api import ElementHandle, Error, Frame, Page
 from job_copilot.core.job_url import ATS_DOMAINS, employer_host, identify_site
 from job_copilot.core.text import plain
 
-type Kind = Literal["text", "long_text", "select", "radio", "checkbox", "combobox", "file"]
+type Kind = Literal["text", "long_text", "select", "radio", "checkbox", "combobox", "list", "file"]
 
 _FIELDS = "input, textarea, select"
+# Workday asks many questions with a button that opens a list. Elsewhere such a button is often a
+# menu, so it only counts there.
+_LIST_BUTTONS = ("workday",)
 # On these sites everything outside a pop-up is a search box.
 _POPUP_ONLY = ("linkedin", "naukri")
 
 # Sites often leave a field without a proper label, so the text around it is used instead.
 _DESCRIBE = r"""el => {
   const NOISE = new RegExp('^([*✱•:]+|\\(?(required|optional)\\)?|attach|browse|enter manually'
-    + '|(upload|choose|select)( a| your)? file|select\\.*|type (here|your response)\\.*'
+    + '|(upload|choose|select)( a| your)? files?( \\(.*\\))?|drop files? here|or'
+    + '|select\\.*|type (here|your response)\\.*'
     + '|(or )?drag and drop.*|accepted file types.*|dropbox|google drive|onedrive)$', 'i');
   const lines = text => (text || '').split('\n').map(line => line.trim())
     .filter(line => line && !NOISE.test(line));
@@ -41,7 +45,8 @@ _DESCRIBE = r"""el => {
         || !el.checkVisibility({visibilityProperty: true, opacityProperty: !choice})) return null;
   }
 
-  const kind = tag === 'select' ? 'select' : tag === 'textarea' ? 'long_text'
+  const kind = tag === 'button' ? 'list' : tag === 'select' ? 'select'
+    : tag === 'textarea' ? 'long_text'
     : el.getAttribute('role') === 'combobox' ? 'combobox'
     : ['radio', 'checkbox', 'file'].includes(type) ? type : 'text';
   const group = kind === 'radio' && el.name
@@ -70,7 +75,9 @@ _DESCRIBE = r"""el => {
     + labelledBy(el) + labelledBy(el.closest('[role=group]')));
   const picked = el.closest('[class*=control]')
     ?.querySelector('[class*=single-value], [class*=singleValue]');
-  const value = kind === 'select' ? (el.value && el.selectedOptions[0]?.text.trim() || '')
+  const shown = el.innerText?.trim() || '';
+  const value = kind === 'list' ? (/^select one$/i.test(shown) ? '' : shown)
+    : kind === 'select' ? (el.value && el.selectedOptions[0]?.text.trim() || '')
     : kind === 'radio' ? options[group.findIndex(e => e.checked)] || ''
     : kind === 'checkbox' ? (el.checked ? 'yes' : '')
     : kind === 'file' ? el.files[0]?.name || ''
@@ -108,7 +115,10 @@ def read_form(page: Page) -> list[Field]:
             continue
         # The page can redraw while it is read. What disappears is picked up on the next read.
         with contextlib.suppress(Error):
-            for element in frame.locator(_FIELDS).element_handles():
+            buttons = ", button[type=button][aria-haspopup=listbox]"
+            has_list_buttons = identify_site(frame.url) in _LIST_BUTTONS
+            wanted = _FIELDS + buttons * has_list_buttons
+            for element in frame.locator(wanted).element_handles():
                 about = element.evaluate(_DESCRIBE)
                 if about is None or not about["first"]:
                     continue

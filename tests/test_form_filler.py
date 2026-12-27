@@ -6,7 +6,13 @@ import pytest
 from playwright.sync_api import Page
 
 from job_copilot.automation import assistant
-from job_copilot.automation.assistant import Report, RunState, assist, open_page
+from job_copilot.automation.assistant import (
+    Report,
+    RunState,
+    assist,
+    fill_open_form,
+    open_page,
+)
 from job_copilot.automation.form_filler import fill_form
 from job_copilot.automation.form_reader import read_form
 from job_copilot.browser_commands import PRACTICE_FORM
@@ -208,6 +214,67 @@ def test_it_stops_at_a_login_page_and_saves_the_login(
     assert seen == [RunState.PAUSED_LOGIN, RunState.PAUSED_REVIEW]
     assert saved == ["yes"]
     assert page.context.pages[-1].locator("#n").input_value() == "Asha Rao"
+
+
+WORKDAY = "https://acme.wd1.myworkdayjobs.com/Careers/job/AI-Engineer_R-7/apply/applyManually"
+# As on Workday: the choices open in a list elsewhere on the page, and nothing is in a <form>.
+WORKDAY_STEP = """
+<label for=first>First Name<abbr>*</abbr></label><input id=first>
+<label for=device>Phone Device Type<abbr>*</abbr></label>
+<button id=device type=button aria-haspopup=listbox aria-label="Phone Device Type Select One">
+Select One</button>
+<label for=source>Shoe size<abbr>*</abbr></label>
+<button id=source type=button aria-haspopup=listbox>Select One</button>
+<div><h4>Resume/CV</h4><div><div>Drop file here</div><div>or</div>
+<button type=button>Select file</button><input id=cv type=file hidden></div>
+<div>Upload a file (5MB max)</div></div>
+<button id=next>Save and Continue</button>
+<script>
+for (const button of document.querySelectorAll('[aria-haspopup]')) button.onclick = () => {
+  const list = document.createElement('ul');
+  list.role = 'listbox';
+  for (const name of button.id === 'device' ? ['Home', 'Mobile', 'Mobile (work)'] : ['41', '42']) {
+    const item = list.appendChild(document.createElement('li'));
+    item.role = 'option';
+    item.textContent = name;
+    item.onclick = () => { button.textContent = name; list.remove(); };
+  }
+  document.onkeydown = e => { if (e.key === 'Escape') list.remove(); };
+  document.body.append(list);
+};
+next.onclick = () => {
+  document.body.innerHTML = '<button onclick="window.sent=1">Submit</button>';
+};
+</script>"""
+
+
+def test_a_workday_step_is_filled_and_never_submitted(
+    site: Callable[..., Page], book: AnswerBook, resume: Path
+) -> None:
+    book.remember("Phone Device Type", "Mobile", "", long_text=False)
+    page = site({WORKDAY: WORKDAY_STEP})
+    fields = {field.question: field for field in read_form(page)}
+    assert list(fields) == ["First Name", "Phone Device Type", "Shoe size", "Resume/CV"]
+    assert fields["Phone Device Type"].required
+    assert fields["Phone Device Type"].value == ""
+
+    result = fill_form(page, book, "Acme", resume)
+    assert [f.question for f in result.left] == ["Shoe size"]
+    assert page.locator("#device").inner_text() == "Mobile"
+    assert page.locator("[role=listbox]").count() == 0
+    assert page.locator("#cv").evaluate("e => e.files.length") == 1
+
+    states: list[RunState] = []
+    page.locator("#source").evaluate("e => { e.textContent = '42' }")
+    fill_open_form(page.context, book, lambda _, report: states.append(report.state))
+    assert page.locator("button").inner_text() == "Submit"
+    assert states[-1] is RunState.PAUSED_REVIEW
+    assert page.evaluate("window.sent") is None
+
+
+def test_list_buttons_on_other_sites_are_not_questions(site: Callable[..., Page]) -> None:
+    page = site({URL: "<button type=button aria-haspopup=listbox>English</button>"})
+    assert read_form(page) == []
 
 
 def test_a_check_that_ends_by_itself_is_only_waited_for(site: Callable[..., Page]) -> None:
