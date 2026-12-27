@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from job_copilot.core.filters import asks_for
-from job_copilot.core.match_score import best_first, match
+from job_copilot.core.match_score import best_first, match, says_little
 from job_copilot.core.requirements import AnyOfSkills, Experience, Requirements
 from job_copilot.core.settings import Config, Profile
 
@@ -96,8 +96,21 @@ def test_a_reading_by_an_older_version_is_left_out(broken: str) -> None:
     assert match(job(requirements_json=broken), CONFIG, PROFILE, NOW).is_estimate
 
 
+def test_an_almost_empty_description_comes_last() -> None:
+    text = "AI Engineer\nRemote\nPay: up to 35,000"
+    advert = job(Requirements(), jd_text=text, work_mode="Remote")
+    found = match(advert, CONFIG, PROFILE, NOW)
+    assert found.reasons[0].startswith("The description is almost empty.")
+    assert says_little(advert)
+    weak = job(wants("Python", "Java", "Go", "Rust"), jd_text="x" * 400)
+    assert found.percent < score(weak)
+    # A short text that names skills says enough.
+    assert not says_little(job(wants("Python"), jd_text="We need Python."))
+    assert not says_little(job(jd_text=None))
+
+
 def test_a_job_without_stated_skills_is_neither_good_nor_bad() -> None:
-    found = match(job(Requirements()), CONFIG, PROFILE, NOW)
+    found = match(job(Requirements(), jd_text="x" * 400), CONFIG, PROFILE, NOW)
     assert found.reasons[0] == "The description does not say which skills are required."
     assert 60 < found.percent < 90
 

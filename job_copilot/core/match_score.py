@@ -25,6 +25,7 @@ from job_copilot.core.text import contains_phrase, normalise
 # What each part can add. Together 100.
 _SKILLS, _TITLE, _EXPERIENCE, _PLACE, _AGE = 55, 20, 10, 10, 5
 _UNKNOWN = 0.6  # for what a job does not say
+_SHORT_TEXT = 300  # characters; shorter ones only repeat the title, the place and the pay
 _MANY_SKILLS = 6  # a description that names this many of the user's skills is about their work
 
 
@@ -48,6 +49,8 @@ class JobRow(Protocol):
 def match(job: JobRow, config: Config, profile: Profile, now: datetime) -> Match:
     needs = _requirements(job["requirements_json"])
     skills, about_skills = _skills(needs, job["jd_text"] or "", profile)
+    if says_little(job):
+        skills, about_skills = 0, "The description is almost empty. Look at who is behind it."
     title, about_title = _title(job["title"], config)
     place, about_place = _place(job, needs, profile)
     points = (
@@ -59,6 +62,13 @@ def match(job: JobRow, config: Config, profile: Profile, now: datetime) -> Match
     )
     reasons = [reason for reason in (about_skills, about_title, about_place) if reason]
     return Match(round(points), needs is None, reasons)
+
+
+def says_little(job: JobRow) -> bool:
+    """Whether the description is almost empty, as in some adverts that only collect resumes."""
+    needs = _requirements(job["requirements_json"])
+    text = (job["jd_text"] or "").strip()
+    return needs is not None and not needs.required_skills and len(text) < _SHORT_TEXT
 
 
 def best_first[Row: JobRow](

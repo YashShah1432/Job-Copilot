@@ -36,7 +36,7 @@ from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing
 from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
-from job_copilot.core.match_score import Match, best_first, match
+from job_copilot.core.match_score import Match, best_first, match, says_little
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume
 from job_copilot.core.resume_versions import VERSIONS, load_versions
@@ -292,7 +292,9 @@ def _check(desk: Desk, job_id: int, text: str) -> None:
 
 def _make_resumes(desk: Desk) -> int:
     """Returns how many checked jobs have a resume now."""
-    checked = {row["id"]: row for row in desk.waiting() if desk.is_checked(row)}
+    checked = {
+        row["id"]: row for row in desk.waiting() if desk.is_checked(row) and not says_little(row)
+    }
     ready = 0
     for job_id, job in list(checked.items())[: desk.config.resumes_in_advance]:
         console().check()

@@ -242,7 +242,8 @@ skills, education, graduation year, location, notice period, work authorisation)
 ### Match score (`core/match_score.py`)
 From 0 to 100, worked out by code: required skills held (55), title (20), experience (10), place (10) and age
 (5). It only decides the order of jobs, never whether one is suitable. Before the description is checked it is an
-estimate, and shown as "about".
+estimate, and shown as "about". A description under 300 characters that names no skill gets nothing for skills and
+no resume in advance: such adverts mostly collect resumes.
 
 ### Fresher mode (`fresher_mode`, optional)
 Skips titles with tags such as senior, sr, lead, manager, director, principal, staff, head, architect,

@@ -159,6 +159,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Tried with the user's real data: search on LinkedIn, Naukri, Hirist, Unstop, Y Combinator and Indeed, then
+  12 jobs read, 5 resumes for $0.015. Jobs with an almost empty description now come last and get no resume in
+  advance: they were 4 of the 5 best before.
 - 2026-12-28: Jobs on SmartRecruiters and Taleo can be read, so `--apply` works with their links. Fields that a site
   builds as components are read too. SmartRecruiters shows a slider check before its form, and Taleo a login or
   "Apply as Guest": both are for the user. What comes after them was not seen, only tested on made-up pages. iCIMS

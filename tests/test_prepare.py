@@ -14,6 +14,7 @@ from job_copilot.ai.groq_client import InvalidAnswerError
 from job_copilot.core.budget import DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
+from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import Resume
 from job_copilot.core.settings import Config, save_settings
 from job_copilot.main import launch_app
@@ -74,6 +75,17 @@ def test_jobs_with_a_known_text_are_prepared_without_a_browser(
     world.ai_calls.clear()
     assert launch_app(["--prepare"]) == 0
     assert world.ai_calls == []  # everything is there already
+
+
+@pytest.mark.usefixtures("no_visits")
+def test_an_almost_empty_advert_gets_no_resume_in_advance(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found(world, "AI Engineer", text="AI Engineer. Remote. Pay: up to 35,000")
+    monkeypatch.setattr(prepare_commands, "JobReader", lambda _: lambda _: Requirements())
+    assert launch_app(["--prepare"]) == 0
+    assert statuses(world) == ["READY"]  # still offered, only last
+    assert world.resumes() == 0
 
 
 def test_applying_uses_the_prepared_resume(world: World, site: Callable[..., Page]) -> None:
