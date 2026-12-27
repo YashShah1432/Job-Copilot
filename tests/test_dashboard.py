@@ -26,6 +26,14 @@ from job_copilot.core import health
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.company_boards import BoardError, FoundBoard
 from job_copilot.core.database import DATABASE_NAME, open_database
+from job_copilot.core.documents import (
+    CoverLetter,
+    InterviewQuestion,
+    InterviewSheet,
+    SkillProof,
+    load_document,
+    save_document,
+)
 from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.resume import load_resume
@@ -204,6 +212,52 @@ def test_insights_are_empty_at_first_and_then_count(client: TestClient) -> None:
     client.post("/api/jobs/2/standing", json={"kind": "TEST"})
     total = client.get("/api/insights").json()["total"]
     assert (total["applied"], total["answered"], total["good"]) == (1, 1, 1)
+
+
+def test_a_letter_can_be_changed_and_forgotten(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("job_copilot.document_commands.build_letter_pdf", lambda *_: b"%PDF-1.4")
+    assert client.get("/api/jobs/1").json()["letter"] is None
+    assert client.get("/api/jobs/1/letter.pdf").status_code == 404
+    changed = client.put("/api/jobs/1/letter", json={"text": "Dear team, hello."}).json()
+    assert changed["letter"]["text"] == "Dear team, hello.\n"
+    assert client.get("/api/jobs/1/letter.pdf").content == b"%PDF-1.4"
+    assert client.delete("/api/jobs/1/letter").json()["letter"] is None
+    assert client.put("/api/jobs/99/letter", json={"text": "x"}).status_code == 404
+
+
+def test_letter_and_interview_sheet_on_the_page(
+    address: tuple[str, Runner], browser: Browser, data_dir: Path
+) -> None:
+    url, _ = address
+    sheet = InterviewSheet(
+        introduction="I build things.",
+        skills=[
+            SkillProof(skill="Python", points=["Acme: Cleaned data."]),
+            SkillProof(skill="Go", points=[]),
+        ],
+        questions=[InterviewQuestion(question=f"Why {ATTACK}?", points=[])],
+        to_ask=["What comes next?"],
+    )
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        save_document(conn, 3, sheet)
+        save_document(conn, 3, CoverLetter(text="Dear team,\n\nhello.\n"))
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    page.goto(f"{url}/#jobs")
+    page.get_by_role("button", name="onerror").click()
+    page.get_by_text("Interview sheet").click()
+    expect(page.locator(".sheet")).to_contain_text(f"Why {ATTACK}?")
+    expect(page.locator(".sheet")).to_contain_text("Not in your resume.")
+    assert page.evaluate("window.hacked") is None
+    page.get_by_text("Cover letter", exact=True).click()
+    page.get_by_label("Cover letter").fill("Changed")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.locator("#toast")).to_contain_text("Saved.")
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        assert load_document(conn, 3, CoverLetter) == CoverLetter(text="Changed\n")
+    page.close()
 
 
 def test_a_site_set_aside_is_not_listed(client: TestClient) -> None:

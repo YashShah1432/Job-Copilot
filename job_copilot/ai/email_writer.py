@@ -1,5 +1,6 @@
 """Write the email for a job that takes applications by email. Facts come from the resume only."""
 
+import contextlib
 import re
 
 from pydantic import BaseModel, ConfigDict
@@ -14,6 +15,7 @@ from job_copilot.core.text import contains_phrase, normalise, plain
 
 MAX_OUTPUT_TOKENS = 2_000
 MAX_CHARACTERS = 1_100
+MAX_ATTEMPTS = 2
 
 # Words that raise the user's level or responsibility.
 _CLAIMS = frozenset(
@@ -55,26 +57,27 @@ def write_email(
 ) -> str:
     """The complete text of the email."""
     middle = _plain_paragraphs(resume)
-    try:
-        draft = client.ask(
-            client.settings.tailor_model,
-            INSTRUCTIONS,
-            f"JOB: {title} at {company or 'a company'}\n\n{resume_for_ai(resume)}\n\n"
-            f"<job_description>\n{without_markers(jd_text)[:MAX_JD_CHARACTERS]}\n"
-            "</job_description>",
-            EmailDraft,
-            MAX_OUTPUT_TOKENS,
-        )
-        # The AI adds this word whatever it is told. Without it the claim is only more modest.
-        written = [
-            re.sub(r"\bextensive (?=tests\b|testing\b)", "", plain(p))
-            for p in draft.paragraphs
-            if p.strip()
-        ]
-        if _is_truthful(written, resume, needs, title, company):
-            middle = written
-    except (AiError, DailyBudgetReachedError):
-        pass  # the plain version is good enough
+    request = (
+        f"JOB: {title} at {company or 'a company'}\n\n{resume_for_ai(resume)}\n\n"
+        f"<job_description>\n{without_markers(jd_text)[:MAX_JD_CHARACTERS]}\n"
+        "</job_description>"
+    )
+    correction = ""
+    with contextlib.suppress(AiError, DailyBudgetReachedError):  # the plain version will do
+        for _ in range(MAX_ATTEMPTS):
+            draft = client.ask(
+                client.settings.tailor_model,
+                INSTRUCTIONS,
+                request + correction,
+                EmailDraft,
+                MAX_OUTPUT_TOKENS,
+            )
+            written = [_more_modest(plain(p)) for p in draft.paragraphs if p.strip()]
+            problems = _problems(written, resume, needs, title, company)
+            if not problems:
+                middle = written
+                break
+            correction = f"\n\nAn earlier version was refused: {'; '.join(problems)}. Avoid that."
     contact = resume.contact
     opening = f"I am applying for the {title} position{f' at {company}' if company else ''}."
     links = [f"{link.text}: {link.url}" for link in contact.links]
@@ -83,15 +86,51 @@ def write_email(
     return "\n\n".join(["Dear Hiring Team,", opening, *middle, closing, signature]) + "\n"
 
 
-def _is_truthful(
+def _more_modest(text: str) -> str:
+    """The AI adds this word whatever it is told. Without it the claim is only more modest."""
+    text = re.sub(r"\ban extensive (?=[^aeiou\W])", "a ", text)
+    return re.sub(r"\bextensive ", "", text)
+
+
+def _problems(
     paragraphs: list[str], resume: Resume, needs: Requirements, title: str, company: str
-) -> bool:
+) -> list[str]:
+    """Why the text cannot be used. Empty if every claim in it is also in the resume."""
     # The title may name tools or a level that the applicant does not have.
     text = " ".join(paragraphs).replace(title, "")
     # "I" is a capitalised word like the names of tools and companies.
     facts = f"{resume_for_ai(resume)}\n{company}\nI"
     terms = {normalise(skill) for group in needs.required_skills for skill in group.any_of}
-    return 0 < len(text) <= MAX_CHARACTERS and _is_supported(text, facts, terms)
+    if not text.strip():
+        return ["it was empty"]
+    problems = ["it was too long"] if len(text) > MAX_CHARACTERS else []
+    if claims := _unsupported(text, facts, terms):
+        problems.append(f"the resume does not say {', '.join(claims)}")
+    return problems + _misplaced(text, resume)
+
+
+def _misplaced(text: str, resume: Resume) -> list[str]:
+    """Skills said to be used at a company or in a project whose entry does not show them."""
+    places = {
+        normalise(job.company): normalise(f"{job.role} {' '.join(job.bullets)}")
+        for job in resume.experience
+    } | {
+        normalise(project.name): normalise(" ".join([*project.technologies, *project.bullets]))
+        for project in resume.projects
+    }
+    listed = [skill for group in resume.skills for skill in group.skills]
+    listed += [skill for project in resume.projects for skill in project.technologies]
+    skills = {normalise(skill) for skill in listed}
+    problems: list[str] = []
+    here: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        said = normalise(sentence)
+        # A sentence that names no place goes on about the last one. Names are often shortened.
+        here = [place for place in places if contains_phrase(said, place.split()[0])] or here
+        shown = " ".join(places[place] for place in here)
+        wrong = {s for s in skills if contains_phrase(said, s) and not contains_phrase(shown, s)}
+        problems += [f"{skill} was not used at {here[0]}" for skill in sorted(wrong) if here]
+    return problems
 
 
 def _numbers(text: str) -> set[str]:
@@ -99,22 +138,20 @@ def _numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+(?:[.,]\d+)*[+%]?", text))
 
 
-def _is_supported(text: str, facts: str, terms: set[str]) -> bool:
-    """Whether every number, name, tool and level in the text also appears in the facts."""
+def _unsupported(text: str, facts: str, terms: set[str]) -> list[str]:
+    """Every number, name, tool and level in the text that does not appear in the facts."""
     said, known = normalise(text), normalise(facts)
     known_words = set(known.split())
     numbers = _numbers(facts)
     # "20+" may become "20", but never the other way round.
-    if not _numbers(text) <= numbers | {number.rstrip("+") for number in numbers}:
-        return False
-    if any(contains_phrase(said, t) and not contains_phrase(known, t) for t in terms):
-        return False
-    if (set(said.split()) & _CLAIMS) - known_words:
-        return False
+    found = _numbers(text) - numbers - {number.rstrip("+") for number in numbers}
+    found |= {t for t in terms if contains_phrase(said, t) and not contains_phrase(known, t)}
+    found |= (set(said.split()) & _CLAIMS) - known_words
     # Capitalised words inside a sentence are names of tools, companies or people.
     names = re.findall(r"(?<![.!?] )(?<!^)\b\w*[A-Z][\w+#]*", text)
     words = {normalise(name) for name in names}
-    return all(word in known_words or word.removesuffix("s") in known_words for word in words)
+    found |= {w for w in words if not {w, w.removesuffix("s")} & known_words}
+    return sorted(found)
 
 
 def _plain_paragraphs(resume: Resume) -> list[str]:

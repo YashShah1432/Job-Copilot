@@ -22,9 +22,15 @@ from job_copilot.browser_commands import log_in, practise
 from job_copilot.commands import initialise, save_gmail_login
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
 from job_copilot.core.application_email import EmailError, load_gmail_account
-from job_copilot.core.budget import AiBudget
+from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.company_boards import SUGGESTIONS, BoardError, FoundBoard, find_boards
 from job_copilot.core.database import DATABASE_NAME, open_database, transaction, utc_text
+from job_copilot.core.documents import (
+    CoverLetter,
+    delete_document,
+    load_document,
+    save_document,
+)
 from job_copilot.core.health import code_state
 from job_copilot.core.insights import insights
 from job_copilot.core.job_list import VIEWS, export_csv, job_details, list_jobs
@@ -45,7 +51,13 @@ from job_copilot.core.schedule import ScheduleError, schedule, scheduled_time, u
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
 from job_copilot.core.vault import SessionVault, VaultError
 from job_copilot.daily_commands import last_result
-from job_copilot.prepare_commands import find_prepared_resume, is_checked, prepare_jobs
+from job_copilot.document_commands import save_letter_pdf, write_letter, write_sheet
+from job_copilot.prepare_commands import (
+    find_prepared_resume,
+    is_checked,
+    open_desk,
+    prepare_jobs,
+)
 from job_copilot.reply_commands import check_replies, write_follow_up
 from job_copilot.search_commands import ALL, find_jobs, oldest_allowed
 from job_copilot.ui.runs import AlreadyRunningError, Runner
@@ -73,6 +85,10 @@ class Standing(BaseModel):
 
 class Reminder(BaseModel):
     decision: Literal["draft", "dismiss"]
+
+
+class ChangedLetter(BaseModel):
+    text: str = Field(min_length=1, max_length=6000)
 
 
 class Points(BaseModel):
@@ -357,6 +373,47 @@ def remind(job_id: int, reminder: Reminder) -> dict[str, Any]:
         return asdict(write_follow_up(conn, get_user_data_dir(), job_id))
 
 
+@router.post("/jobs/{job_id}/letter")
+def make_letter(job_id: int) -> dict[str, Any]:
+    """Write a cover letter for this job, unless there is one."""
+    with open_desk() as desk:
+        write_letter(desk, job_id)
+        return job_details(desk.conn, job_id)
+
+
+@router.put("/jobs/{job_id}/letter")
+def change_letter(job_id: int, letter: ChangedLetter) -> dict[str, Any]:
+    with _database() as conn:
+        JobStore(conn).get(job_id)
+        save_document(conn, job_id, CoverLetter(text=letter.text.strip() + "\n"))
+        return job_details(conn, job_id)
+
+
+@router.delete("/jobs/{job_id}/letter")
+def forget_letter(job_id: int) -> dict[str, Any]:
+    with _database() as conn:
+        delete_document(conn, job_id, CoverLetter)
+        return job_details(conn, job_id)
+
+
+@router.get("/jobs/{job_id}/letter.pdf")
+def letter_pdf(job_id: int) -> FileResponse:
+    data_dir = get_user_data_dir()
+    with _database() as conn:
+        letter = load_document(conn, job_id, CoverLetter)
+    if letter is None:
+        raise HTTPException(404, "There is no cover letter for this job.")
+    path = save_letter_pdf(data_dir, job_id, letter.text)
+    return FileResponse(path, media_type="application/pdf")
+
+
+@router.post("/jobs/{job_id}/interview")
+def make_interview_sheet(job_id: int) -> dict[str, Any]:
+    with open_desk() as desk:
+        write_sheet(desk, job_id)
+        return job_details(desk.conn, job_id)
+
+
 @router.get("/resumes/{resume_id}.pdf")
 def tailored_resume(resume_id: int) -> FileResponse:
     with _database() as conn:
@@ -536,4 +593,13 @@ def connect_groq(groq: GroqKey) -> dict[str, bool]:
 
 
 # Their messages are written for the user and never contain secrets.
-SHOWN_ERRORS = (AiError, BoardError, EmailError, ScheduleError, LatexError, VaultError, ValueError)
+SHOWN_ERRORS = (
+    AiError,
+    BoardError,
+    DailyBudgetReachedError,
+    EmailError,
+    LatexError,
+    ScheduleError,
+    VaultError,
+    ValueError,
+)

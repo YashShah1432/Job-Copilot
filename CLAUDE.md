@@ -24,6 +24,8 @@ uv run job-copilot --search [SITE]    # find new jobs on every site, on one, or 
 uv run job-copilot --prepare          # check jobs and make resumes in advance, asks nothing; costs money
 uv run job-copilot --daily            # both of these with nobody there; what Windows starts; costs money
 uv run job-copilot --next             # go through the jobs that were found; costs money
+uv run job-copilot --letter URL       # cover letter for a known job; costs money
+uv run job-copilot --interview URL    # interview sheet for a known job; costs money
 uv run job-copilot --gmail            # the user connects Gmail, for drafts and reading answers
 uv run job-copilot --replies          # look in Gmail for answers from companies (read-only)
 uv run job-copilot --apply URL        # one job: read, check, tailor, fill; costs money
@@ -46,14 +48,14 @@ job_copilot/main.py       command-line options; *commands.py files do the work
 job_copilot/console.py    messages and questions, for the terminal or the dashboard
 job_copilot/packaged.py   what is different in the Windows program: no terminal, errors.log
 job_copilot/core/         paths, health, database, jobs, company boards, settings, AI budget, filters, verifier, import,
-                          resume and its versions, answers, application emails, mailbox (reads Gmail), replies,
+                          resume and its versions, answers, application emails, mailbox (reads Gmail), replies, documents, insights,
                           vault (encrypted logins), run lock, schedule (Windows task), notification
-job_copilot/ai/           Groq client, JD extraction, tailoring, email writing
-job_copilot/compiler/     LaTeX to one-page PDF
+job_copilot/ai/           Groq client, JD extraction, tailoring, email and letter writing, interview questions
+job_copilot/compiler/     LaTeX to PDF: one-page resume, cover letter
 job_copilot/automation/   browser, job search, job page reader, assistant (one application), form reader and
                           filler, sent (was it submitted?), click guard
 job_copilot/ui/           server (access), api (routes), runs (one run at a time), window, static (the page)
-job_copilot/templates/    bundled resume template and practice form
+job_copilot/templates/    bundled resume and letter templates and practice form
 packaging/                PyInstaller build and icon of the Windows program
 tests/                    pytest suite
 ```

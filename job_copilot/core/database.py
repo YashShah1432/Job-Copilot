@@ -94,6 +94,14 @@ MIGRATIONS = (
       drafted INTEGER NOT NULL, decided_at TEXT NOT NULL
     );
     """,
+    """
+    CREATE TABLE documents (
+      id INTEGER PRIMARY KEY,
+      job_id INTEGER NOT NULL REFERENCES jobs(id),
+      kind TEXT NOT NULL, content_json TEXT NOT NULL, created_at TEXT NOT NULL,
+      UNIQUE (job_id, kind)
+    );
+    """,
 )
 
 

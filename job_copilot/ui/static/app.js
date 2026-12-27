@@ -361,7 +361,8 @@ async function jobsPage(chosen) {
     kind === "waiting" && !search.value && h("p", {}, "Jobs that fit your settings appear here after a search."),
     kind === "waiting" && !search.value && button("Find new jobs", () => start("search"), "go"));
 
-  async function show(id) {
+  /** `part` is what to open, such as the letter that was just written. */
+  async function show(id, part) {
     const job = await api("GET", `/jobs/${id}`);
     current = id;
     list.querySelectorAll(".job").forEach((row) => row.setAttribute("aria-current", String(Number(row.dataset.id) === id)));
@@ -401,11 +402,51 @@ async function jobsPage(chosen) {
       applied && answers(job, () => show(id)),
       facts && h("dl", { class: "facts" }, facts),
       job.notes.length > 0 && h("div", {}, h("h3", {}, "Worth knowing"), job.notes.map((note) => h("p", { class: "soft" }, note))),
+      job.jd_text && letterPart(job), job.jd_text && interviewPart(job),
       job.jd_text ? h("details", {}, h("summary", {}, "Full description"), h("p", { class: "jd" }, job.jd_text))
         : h("p", { class: "soft small" }, "The description is read when the job is opened."),
       h("details", {}, h("summary", {}, "History"), h("dl", { class: "facts small" }, job.events.map((event) => [
         h("dt", { class: "num" }, new Date(event.created_at).toLocaleString()), h("dd", {}, STATUSES[event.status] ?? event.status)]))));
     detail.scrollTop = 0;
+    const opened = part && detail.querySelector(`[data-part=${part}]`);
+    if (opened) { opened.open = true; opened.scrollIntoView({ block: "nearest" }); }
+  }
+
+  function letterPart(job) {
+    if (!job.letter) {
+      return h("div", {}, button("Write a cover letter", async () => {
+        toast("Writing it. This takes some seconds."); await api("POST", `/jobs/${job.id}/letter`); await show(job.id, "letter");
+      }));
+    }
+    const text = h("textarea", { rows: "14", "aria-label": "Cover letter", value: job.letter.text });
+    const save = () => api("PUT", `/jobs/${job.id}/letter`, { text: text.value });
+    return h("details", { "data-part": "letter" }, h("summary", {}, "Cover letter"), h("div", { class: "stack" },
+      h("p", { class: "soft small" }, "Filled in where a form asks for one. It only says what your resume says. Change it as you like."), text,
+      h("div", { class: "row" },
+        button("Save", async () => { await save(); toast("Saved."); }),
+        button("See it as a page", async () => { await save(); showPdf("Cover letter", `/api/jobs/${job.id}/letter.pdf`); }),
+        button("Write it again", async () => {
+          if (!confirm("Replace this letter with a new one?")) return;
+          await api("DELETE", `/jobs/${job.id}/letter`); await api("POST", `/jobs/${job.id}/letter`); await show(job.id, "letter");
+        }, "quiet"))));
+  }
+
+  function interviewPart(job) {
+    const make = async () => {
+      toast("Getting it ready. This takes some seconds."); await api("POST", `/jobs/${job.id}/interview`); await show(job.id, "interview");
+    };
+    const sheet = job.interview;
+    if (!sheet) return h("div", {}, button("Get ready for the interview", make));
+    const points = (list) => h("ul", {}, list.map((point) => h("li", {}, point)));
+    return h("details", { "data-part": "interview" }, h("summary", {}, "Interview sheet"), h("div", { class: "stack sheet" },
+      h("h3", {}, "Tell me about yourself"), h("p", {}, sheet.introduction),
+      sheet.questions.length > 0 && [h("h3", {}, "Questions they may ask"), h("p", { class: "soft small" }, "Below each one is what you can talk about, from your resume."),
+        h("ol", {}, sheet.questions.map((item) => h("li", {}, h("b", {}, item.question), points(item.points))))],
+      sheet.skills.length > 0 && [h("h3", {}, "What they ask for, and your proof"),
+        sheet.skills.map((item) => h("div", {}, h("b", {}, item.skill), item.points.length ? points(item.points)
+          : h("p", { class: "soft" }, "Not in your resume. Say so honestly, and what you know that comes close.")))],
+      h("h3", {}, "Questions you can ask"), points(sheet.to_ask),
+      h("div", {}, button("Make it again", make, "quiet"))));
   }
 
   /** What the company answered, by email or in another way. */

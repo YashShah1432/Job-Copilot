@@ -10,6 +10,7 @@ from job_copilot import (
     browser_commands,
     commands,
     daily_commands,
+    document_commands,
     prepare_commands,
     reply_commands,
     search_commands,
@@ -70,6 +71,10 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
     mode.add_argument(
         "--replies", action="store_true", help="look in your Gmail for answers from companies"
     )
+    mode.add_argument("--letter", metavar="URL", help="write a cover letter for a known job")
+    mode.add_argument(
+        "--interview", metavar="URL", help="get ready for the interview for a known job"
+    )
     mode.add_argument("--next", action="store_true", help="go through the jobs that were found")
     mode.add_argument("--fill", metavar="URL", help="fill in an application; you submit it")
     mode.add_argument(
@@ -98,6 +103,10 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         return commands.make_general_resume()
     if args.confirm_points:
         return browser_commands.confirm_points()
+    if args.letter:
+        return document_commands.show_letter(args.letter)
+    if args.interview:
+        return document_commands.show_sheet(args.interview)
     if args.replies:
         return reply_commands.check_replies()
     if args.daily:

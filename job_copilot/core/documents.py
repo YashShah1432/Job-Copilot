@@ -64,6 +64,10 @@ def save_document(conn: sqlite3.Connection, job_id: int, document: BaseModel) ->
     )
 
 
+def delete_document(conn: sqlite3.Connection, job_id: int, document: type[BaseModel]) -> None:
+    conn.execute("DELETE FROM documents WHERE job_id = ? AND kind = ?", (job_id, _KINDS[document]))
+
+
 def resume_points(resume: Resume) -> list[str]:
     """Every point of the resume, with the place where the work was done."""
     return [

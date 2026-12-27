@@ -128,6 +128,41 @@ def test_a_number_may_only_become_more_modest() -> None:
 def test_an_exaggerating_word_is_dropped() -> None:
     assert "Built Finder with testing." in written(["Built Finder with extensive testing."])
 
+    assert "Wrote a big set of tests." in written(["Wrote an extensive big set of tests."])
+
+
+@pytest.mark.parametrize(
+    ("answer", "is_used"),
+    [
+        ("At Acme & Sons I cleaned records using Python.", True),
+        ("At Acme I built dashboards in Power BI. In my project Finder I used Flask.", True),
+        ("At Acme I cleaned records with Flask.", False),
+        ("I was an intern at Acme. I also used LangChain there.", False),
+        ("I built Finder with Flask and LangChain.", False),
+        ("I built Finder and Chatter with Flask and LangChain.", True),
+        ("I use Python, Flask and LangChain.", True),
+    ],
+)
+def test_a_skill_is_only_used_where_the_resume_shows_it(answer: str, is_used: bool) -> None:
+    assert (answer in written([answer])) is is_used
+
+
+def test_the_ai_gets_one_more_try_and_hears_what_was_wrong() -> None:
+    answers = [["I worked at Google with kubernetes."], ["I cleaned records using Python."]]
+    asked: list[str] = []
+
+    def ask(_: str, __: str, request: str, *___: object) -> EmailDraft:
+        asked.append(request)
+        return EmailDraft(paragraphs=answers[len(asked) - 1])
+
+    client = cast(GroqClient, SimpleNamespace(ask=ask, settings=SimpleNamespace(tailor_model="m")))
+    needs = Requirements(required_skills=[AnyOfSkills(any_of=["kubernetes"])])
+    text = write_email(client, RESUME, "JD", needs, "Engineer", "Globex")
+    assert "I cleaned records using Python." in text
+    assert "refused" not in asked[0]
+    assert "the resume does not say google, kubernetes" in asked[1]
+    assert len(asked) == 2
+
 
 @pytest.mark.parametrize(
     "answer",

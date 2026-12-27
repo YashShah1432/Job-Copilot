@@ -59,6 +59,7 @@ from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import Contact, Resume, load_resume
 from job_copilot.core.text import plural
 from job_copilot.core.vault import SessionVault, VaultError, session_key
+from job_copilot.document_commands import LetterForForm
 from job_copilot.prepare_commands import (
     CONFIRM_FIRST,
     KNOWN_ERRORS,
@@ -250,6 +251,7 @@ def _fill_in_tab(desk: Desk, context: BrowserContext, job: sqlite3.Row) -> _Open
             lambda _, report: reports.append(report),
             company=job["company"],
             resume=pdf,
+            letter=LetterForForm(desk, job["id"]),
         )
         page = current_page(context)
     except (Error, ValueError) as error:
@@ -511,7 +513,8 @@ def _apply_with(
                 else:
                     keep_login(page, shown)
 
-            fill_open_form(context, book, report, company=company, resume=pdf)
+            letter = LetterForForm(desk, job_id)
+            fill_open_form(context, book, report, company=company, resume=pdf, letter=letter)
     except (BrowserError, Error, ValueError) as error:
         say(browser_problem(error) if isinstance(error, Error) else error)
     if by_email:

@@ -133,6 +133,12 @@ Verification. Paste the password in the terminal. It is tested and saved in encr
 
 Without it, the email is shown in the terminal and saved in `~/.job-copilot/emails`.
 
+## Cover letter and interview
+
+A form that asks for a cover letter gets one, made only from what your resume says. Read it before you submit.
+On the Jobs page you can also write one yourself, change it, and get ready for an interview: likely questions,
+what to talk about, and what the job asks for that your resume does not show.
+
 ## Insights
 
 The Insights page of the dashboard shows which skills you miss most often, which sites and kinds of jobs bring

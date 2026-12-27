@@ -135,6 +135,8 @@ thead th { color: var(--soft); font-size: .875rem; font-weight: 600; }
 .facts dt { color: var(--soft); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 summary { cursor: pointer; font-weight: 600; padding: .25rem 0; }
+.sheet ul, .sheet ol { margin: .3rem 0 0; padding-left: 1.3rem; }
+.sheet ol > li { margin-bottom: .75rem; } .sheet li { overflow-wrap: anywhere; }
 .badge { padding: .15rem .65rem; border-radius: 8px; font-size: .875rem; font-weight: 600; background: var(--mint); }
 .badge.no { background: #e4e9e2; color: var(--soft); }
 .badge.wait { background: #ffe39a; }

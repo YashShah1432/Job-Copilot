@@ -13,7 +13,12 @@ from playwright.sync_api import BrowserContext, Error, Page
 
 from job_copilot.automation.browser import current_page
 from job_copilot.automation.click_guard import click_next, submissions_blocked
-from job_copilot.automation.form_filler import fill_form
+from job_copilot.automation.form_filler import (
+    Letter,
+    fill_form,
+    is_letter_field,
+    is_resume_upload,
+)
 from job_copilot.automation.form_reader import Field, read_form
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import find_application_email
@@ -83,6 +88,7 @@ def fill_open_form(
     *,
     company: str = "",
     resume: Path | None = None,
+    letter: Letter | None = None,
 ) -> RunState:
     """Fill the form in the newest tab, step by step. Never submits.
 
@@ -99,9 +105,12 @@ def fill_open_form(
                 return problem
             continue
 
-        result = fill_form(page, book, company, resume)
-        if any(f.kind == "file" for f in result.filled):
-            resume = None  # once is enough, even if a step is shown again
+        result = fill_form(page, book, company, resume, letter)
+        # Uploading once is enough, even if a step is shown again.
+        if any(is_resume_upload(f) for f in result.filled):
+            resume = None
+        if any(f.kind == "file" and is_letter_field(f) for f in result.filled):
+            letter = None
         questions = _questions(page)
         if not questions and moved_on:
             break  # the last step only shows a summary

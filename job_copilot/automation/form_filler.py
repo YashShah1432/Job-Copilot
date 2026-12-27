@@ -4,6 +4,7 @@ import contextlib
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from playwright.sync_api import ElementHandle, Error, FilePayload, Page
 
@@ -30,17 +31,30 @@ class FillResult:
     left: list[Field]
 
 
-def fill_form(page: Page, book: AnswerBook, company: str, resume: Path | None) -> FillResult:
+class Letter(Protocol):
+    """A cover letter that is only written once a form asks for it. None if there is none."""
+
+    def text(self) -> str | None: ...
+    def pdf(self) -> Path | None: ...
+
+
+def fill_form(
+    page: Page,
+    book: AnswerBook,
+    company: str,
+    resume: Path | None,
+    letter: Letter | None = None,
+) -> FillResult:
     filled = []
     with submissions_blocked(page):
         # Upload first: a site that reads the resume may replace what was typed before.
         if resume:
-            uploads = [f for f in read_form(page) if _is_resume_upload(f) and not f.value]
+            uploads = [f for f in read_form(page) if is_resume_upload(f) and not f.value]
             filled = [f for f in uploads if _upload(f, resume, book.full_name)]
             if filled:
                 page.wait_for_timeout(UPLOAD_WAIT_MS)
 
-        left = []
+        left: list[Field] = []
         done = {field.question for field in filled}
         fields = read_form(page)
         typed = [f for f in fields if not f.value and f.kind not in ("file", "checkbox")]
@@ -49,6 +63,13 @@ def fill_form(page: Page, book: AnswerBook, company: str, resume: Path | None) -
             if field.value or (field.kind == "file" and field.question in done):
                 continue
             answers = [] if is_personal(field.question) else book.find(field.question, company)
+            if not answers and letter and is_letter_field(field):
+                if field.kind == "file":
+                    pdf = letter.pdf()
+                    uploaded = pdf and _upload(field, pdf, book.full_name, "Cover_Letter")
+                    (filled if uploaded else left).append(field)
+                    continue
+                answers = [text] if (text := letter.text()) else []
             if answers and _answer(field, answers):
                 filled.append(field)
             else:
@@ -62,21 +83,28 @@ def fill_form(page: Page, book: AnswerBook, company: str, resume: Path | None) -
     return FillResult([f for f in filled if f.question not in blank], left)
 
 
-def _is_resume_upload(field: Field) -> bool:
+def is_resume_upload(field: Field) -> bool:
     words = normalise(field.question)
     wanted = any(contains_phrase(words, name) for name in ("resume", "cv", "curriculum vitae"))
     return field.kind == "file" and wanted and not contains_phrase(words, "autofill")
 
 
-def upload_file(resume: Path, full_name: str) -> FilePayload:
-    """The resume under a neutral name: ours shows which company it was made for."""
-    name = "_".join([*full_name.split(), "Resume.pdf"])
-    return FilePayload(name=name, mimeType="application/pdf", buffer=resume.read_bytes())
+def is_letter_field(field: Field) -> bool:
+    words = normalise(field.question)
+    named = any(contains_phrase(words, name) for name in ("cover letter", "covering letter"))
+    return field.kind in ("long_text", "file") and named
 
 
-def _upload(field: Field, resume: Path, full_name: str) -> bool:
+def upload_file(pdf: Path, full_name: str, kind: str = "Resume") -> FilePayload:
+    """The file under a neutral name: ours shows which company it was made for."""
+    name = "_".join([*full_name.split(), f"{kind}.pdf"])
+    return FilePayload(name=name, mimeType="application/pdf", buffer=pdf.read_bytes())
+
+
+def _upload(field: Field, pdf: Path, full_name: str, kind: str = "Resume") -> bool:
     with contextlib.suppress(Error):
-        field.element.set_input_files(upload_file(resume, full_name), timeout=ACTION_TIMEOUT_MS)
+        payload = upload_file(pdf, full_name, kind)
+        field.element.set_input_files(payload, timeout=ACTION_TIMEOUT_MS)
         return True
     return False
 

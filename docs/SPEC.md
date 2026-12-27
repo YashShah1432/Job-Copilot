@@ -179,6 +179,17 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **Reminder:** without a real answer for `follow_up_days` (default 7), the dashboard offers to write a short email
   with fixed words and the resume that was sent. It goes to the drafts, once per job. The user sends it.
 
+### Cover letter and interview sheet
+- **Cover letter:** written like the application emails (`ai/email_writer.py`), so the same check drops every claim
+  that is not in the resume. It is only written when a form has a field or upload for one, or on request, and kept
+  per job in `documents`. The user can change it. Forms get it as text, or as `First_Last_Cover_Letter.pdf`.
+- The check of these texts also looks at the place: a skill may only be named with a company or project whose
+  entry in the resume shows it. A refused text is written once more, with the reasons. Then the plain version is
+  used.
+- **Interview sheet:** code finds the resume points that prove each required skill and says where there is none. The
+  AI only writes questions and picks point numbers. It never writes answers. Without AI, simple questions are used.
+- Both use the resume that was made for the job, and need confirmed resume points.
+
 ### Insights
 - `core/insights.py` works everything out from the saved jobs, without AI.
 - **Missing skills** are counted in jobs that suit the user or failed only on skills. First come the ones that
@@ -409,6 +420,13 @@ CREATE TABLE follow_ups (             -- reminders that were written or not want
   drafted INTEGER NOT NULL, decided_at TEXT NOT NULL
 );
 
+CREATE TABLE documents (              -- cover letter and interview sheet of a job
+  id INTEGER PRIMARY KEY,
+  job_id INTEGER NOT NULL REFERENCES jobs(id),
+  kind TEXT NOT NULL, content_json TEXT NOT NULL, created_at TEXT NOT NULL,
+  UNIQUE (job_id, kind)
+);
+
 CREATE TABLE searches (               -- when each job title was last searched
   portal TEXT NOT NULL, title TEXT NOT NULL, searched_at TEXT NOT NULL,
   PRIMARY KEY (portal, title)
@@ -445,6 +463,8 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/resumes/{id}.pdf` | A tailored resume |
 | `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
 | `GET, PUT /api/daily` | When the daily search runs, or `null` for off, and its last result |
+| `POST, PUT, DELETE /api/jobs/{id}/letter`; `GET .../letter.pdf` | Write, change or forget the cover letter |
+| `POST /api/jobs/{id}/interview` | Make the interview sheet |
 | `GET /api/insights` | Missing skills, results per site and kind of job, why jobs were left out |
 | `GET /api/replies`; `DELETE /api/replies/{id}` | Last answers and silent applications; an email about something else |
 | `POST /api/jobs/{id}/standing`, `/reminder` | What the user heard; write a reminder, or `dismiss` it |
@@ -462,7 +482,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 - Automating login, OTP or MFA
 - Hirect; mobile apps
 - Multiple users, hosting, or cloud sync
-- Cover letters, recruiter messaging, interview preparation
+- Messages to recruiters
 - LLM providers other than Groq
 - Installers for macOS and Linux (the code stays portable; packaging is Windows first)
 
@@ -480,4 +500,4 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 10. Windows packaging, with its own window (Chromium downloaded on first run) (done)
 11. Less work per application and more insight, one at a time: companies to watch, match score, jobs
     prepared in advance, noticing sent applications, daily search, replies and follow-ups, skill gaps and
-    results, cover letter and interview sheet, more kinds of forms
+    results, cover letter and interview sheet (done), more kinds of forms

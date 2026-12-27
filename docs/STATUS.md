@@ -157,6 +157,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Emails and letters can no longer credit a company with a skill that was used elsewhere. The AI gets a
+  second try with the reasons, so the plain version is needed less often (0 of 6 real jobs, before 2 of 3).
+- 2026-12-28: Cover letters, filled in where a form asks for one, and interview sheets with likely questions and the
+  resume points to talk about. Both on the Jobs page, or with `--letter` and `--interview`.
 - 2026-12-28: The new Insights page shows missing skills, results per site and kind of job, and why jobs were left
   out.
 - 2026-12-28: `--replies` finds answers from companies in Gmail (read-only, by fixed rules) and shows them per job.

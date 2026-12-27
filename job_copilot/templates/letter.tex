@@ -1,0 +1,28 @@
+\documentclass[a4paper,11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage[english]{babel}
+\input{glyphtounicode}
+\usepackage[default]{lato}
+
+\pagestyle{empty}
+\raggedright
+\setlength{\parindent}{0in}
+\setlength{\parskip}{10pt}
+\pdfgentounicode=1
+
+\begin{document}
+
+{\large\bfseries << name >>}
+
+<< date >>
+
+<% for lines in paragraphs %>
+<% for line in lines %>
+<< line >><% if not loop.last %>\\<% endif %>
+
+<% endfor %>
+\par
+<% endfor %>
+\end{document}

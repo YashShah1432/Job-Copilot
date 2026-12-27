@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -85,8 +86,30 @@ def _finalize(value: object) -> str:
 
 
 def render(resume: Resume, *, size: int = 11, show_city: bool = True) -> str:
+    environment = _environment()
+    environment.filters["url"] = safe_url
+    environment.filters["icon"] = lambda name: _Tex(_ICONS.get(name.casefold(), r"\faLink"))
+    template = environment.get_template("resume.tex")
+    return template.render(r=resume, size=size, show_city=show_city)
+
+
+def build_letter_pdf(name: str, text: str, day: date | None = None) -> bytes:
+    """A letter with its paragraphs and line breaks as they are in the text."""
+    day = day or datetime.now().date()
+    paragraphs = [
+        [line for line in paragraph.splitlines() if line.strip()]
+        for paragraph in re.split(r"\n\s*\n", text)
+    ]
+    template = _environment().get_template("letter.tex")
+    tex = template.render(
+        name=name, date=f"{day.day} {day:%B %Y}", paragraphs=[p for p in paragraphs if p]
+    )
+    return compile_pdf(tex)
+
+
+def _environment() -> Environment:
     # Autoescape is for HTML; LaTeX escaping happens in _finalize.
-    environment = Environment(  # noqa: S701
+    return Environment(  # noqa: S701
         loader=FileSystemLoader(get_bundle_dir() / "templates"),
         variable_start_string="<<",
         variable_end_string=">>",
@@ -98,10 +121,6 @@ def render(resume: Resume, *, size: int = 11, show_city: bool = True) -> str:
         undefined=StrictUndefined,
         finalize=_finalize,
     )
-    environment.filters["url"] = safe_url
-    environment.filters["icon"] = lambda name: _Tex(_ICONS.get(name.casefold(), r"\faLink"))
-    template = environment.get_template("resume.tex")
-    return template.render(r=resume, size=size, show_city=show_city)
 
 
 def compile_pdf(tex: str) -> bytes:

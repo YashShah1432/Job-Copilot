@@ -31,6 +31,8 @@ Write {MAX_QUESTIONS} questions that an interviewer for this job would probably 
 - Two about the applicant's own work, going into how something from the resume was done.
 - One about a requirement of the job that the resume does not show.
 - One about working with others or handling a problem.
+- Never assume something that the resume does not say, such as a team, customers or a release.
+  Entries that start with a project's name were built alone.
 - One plain sentence each, ending with a question mark. No answers, no hints, no numbering.
 - points: the numbers of one to three resume points that the applicant can talk about in the
   answer. Leave it empty if none of them fits.

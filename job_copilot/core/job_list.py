@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Sequence
 from typing import Any
 
+from job_copilot.core.documents import CoverLetter, InterviewSheet, load_document
 from job_copilot.core.jobs import JobStatus
 from job_copilot.core.replies import ReplyStore
 
@@ -73,6 +74,8 @@ def job_details(conn: sqlite3.Connection, job_id: int) -> dict[str, Any]:
     )
     replies = ReplyStore(conn)
     job["replies"], job["standing"] = replies.of_job(job_id), replies.standing(job_id)
+    job["letter"] = load_document(conn, job_id, CoverLetter)
+    job["interview"] = load_document(conn, job_id, InterviewSheet)
     job["events"] = _all(
         conn,
         "SELECT status, detail, created_at FROM job_events WHERE job_id = ? ORDER BY id",
