@@ -48,8 +48,9 @@ Internshala, Unstop, Y Combinator. Each can be switched on or off. Hirect is exc
 
 A site with very few suitable jobs is set aside (`SET_ASIDE` in `core/job_url.py`): it is not listed and only
 searched when named. The user decides about these at the end. Count the jobs before building a site.
-Set aside so far: Cutshort (built), Weekday, Wellfound, Internshala, Unstop, Y Combinator and
-Glassdoor (not built). Glassdoor belongs to the same company as Indeed and shows the same jobs.
+Set aside so far: Cutshort (built), Weekday, Wellfound, Internshala, Unstop, Y Combinator,
+Glassdoor and FoundIt (not built). Glassdoor shows the same jobs as Indeed, and FoundIt mostly copies of
+LinkedIn jobs.
 
 ### External ATS
 Greenhouse, Lever and Ashby first; then Workday, Keka, SmartRecruiters, iCIMS, Taleo and generic
@@ -377,5 +378,5 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 6. One link from start to finish: LinkedIn and Naukri (done)
 7. Job search on LinkedIn and Naukri (done)
 8. Dashboard (done)
-9. Other portals one at a time (Hirist, Instahyre and Indeed done, seven set aside), then Greenhouse links, Workday and Keka
+9. Other portals one at a time (Hirist, Instahyre and Indeed done, eight set aside), then Greenhouse links, Workday and Keka
 10. Windows packaging, with its own window (Chromium downloaded on first run)

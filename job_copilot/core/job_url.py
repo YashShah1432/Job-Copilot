@@ -18,7 +18,7 @@ PORTAL_DOMAINS = {
     "unstop": ("unstop.com",),
     "ycombinator": ("workatastartup.com", "ycombinator.com"),
 }
-# Sites with too few suitable jobs for now. They are not listed, and only searched when named.
+# Sites that add too few suitable jobs for now. They are not listed, and only searched when named.
 SET_ASIDE = {
     "cutshort",
     "weekday",
@@ -27,6 +27,7 @@ SET_ASIDE = {
     "unstop",
     "ycombinator",
     "glassdoor",  # shows the same jobs as Indeed
+    "foundit",  # mostly copies of LinkedIn jobs
 }
 ATS_DOMAINS = {
     "greenhouse": ("greenhouse.io",),
