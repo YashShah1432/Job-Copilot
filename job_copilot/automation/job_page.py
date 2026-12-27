@@ -185,6 +185,8 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
     if site == "workday":
         # The legal name can come with a country or a number: "India: Acme", "0042 Acme".
         name = re.sub(r"^(?:[A-Z]\w+:|\d+)\s+(?=\S)", "", name)
+        # Some leave it empty, but their address starts with it.
+        name = name or (urlsplit(link).hostname or "").split(".")[0].capitalize()
         location = ", ".join(_workday_facts(page, "locations")) or location
         mode = mode or work_mode(" ".join(_workday_facts(page, "remoteType")))
     return JobPage(

@@ -95,6 +95,14 @@ def test_unstop_says_closed_on_the_button_only(site: Callable[..., Page]) -> Non
     assert read_job(site({link: text}), link).posting.title == "AI Engineer"
 
 
+def test_workday_employers_without_a_name_are_named_after_their_address(
+    site: Callable[..., Page],
+) -> None:
+    link = "https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/Pune/AI-Engineer_R-287694"
+    page = site({link: job_data(hiringOrganization={"@type": "Organization", "name": ""})})
+    assert read_job(page, link).posting.company == "Acme"
+
+
 def test_the_login_button_of_unstop_is_not_a_real_button(site: Callable[..., Page]) -> None:
     link = "https://unstop.com/jobs/ai-engineer-acme-1893778"
     assert is_logged_out(site({link: "<div role=button> Login </div>"}), link)
