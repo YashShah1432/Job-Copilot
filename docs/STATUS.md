@@ -6,7 +6,8 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 Build step 9 in [SPEC.md](SPEC.md) is under way. The 13 portals are done: five are searched (LinkedIn, Naukri,
 Hirist, Instahyre and Indeed) and eight are set aside for the user to look at in the end, because they add few
-suitable jobs. Next are Greenhouse links, then Workday and Keka, and last the Windows app (step 10).
+suitable jobs. Greenhouse links are done too. Next are Workday
+and Keka, and last the Windows app (step 10).
 The user has accounts on Hirist and Instahyre, with profiles filled in from the general resume. They
 applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site lets them in.
 
@@ -105,7 +106,7 @@ weekday there may be more, so count again before deciding:
 - **Emails are still written by the AI**, and their check compares words, not meaning. It cannot notice a
   project described as work for an employer, or "3 backend services" for "3 AI features". The AI is told
   not to, and the user reads each email.
-- `--apply` cannot read Greenhouse pages, which publish no job data.
+- Greenhouse jobs on its European server (`eu.greenhouse.io`) are not read; its interface was not found.
 - Custom widgets are left to the user: yes/no buttons (Ashby), and Lever's location search.
 - A "Continue" button that sends the application by script, without a form, would pass the click
   guard. None is known.
@@ -140,6 +141,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-27: Greenhouse jobs can be read, on its own site and on company sites. Tried with real jobs of
+  HackerRank, MongoDB and Databricks. On Greenhouse's newer forms the resume is attached again: the field
+  was taken for one called "Dropbox".
 - 2026-12-27: Set FoundIt aside without building it. Nearly all its new jobs are copies that lead to LinkedIn,
   and it refused every second search, even 25 seconds later.
 - 2026-12-27: Set Glassdoor aside without building it. For the same title and day it showed nearly the same jobs

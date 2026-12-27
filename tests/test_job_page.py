@@ -93,6 +93,61 @@ def test_another_job_that_indeed_selects_is_not_taken_for_this_one(
         read_job(site({page_address(link): indeed_page()}), link)
 
 
+GREENHOUSE = {
+    "title": "AI Engineer ",
+    "company_name": "Acme Careers",
+    "location": {"name": "Hybrid in Bangalore, India"},
+    "first_published": "2026-10-14T07:32:28-04:00",
+    "content": "&lt;p&gt;Build agents &amp;amp; tools.&lt;/p&gt;&lt;li&gt;Python&lt;/li&gt;",
+}
+
+
+@pytest.mark.parametrize(
+    ("link", "page"),
+    [
+        ("https://job-boards.greenhouse.io/acme/jobs/7", "<p>Apply for this job</p>"),
+        ("https://boards.greenhouse.io/embed/job_app?for=acme&token=7", "<p>Apply</p>"),
+        (
+            "https://acme.com/careers?gh_jid=7",
+            "<p>Hi</p><iframe src='https://job-boards.greenhouse.io/embed/job_app?for=acme&v=x'>",
+        ),
+        (
+            "https://acme.com/careers?gh_jid=7",
+            "<script src='https://boards.greenhouse.io/embed/job_board/js?for=acme'></script>",
+        ),
+        (
+            "https://acme.com/careers/ai-engineer--7000007",
+            "<iframe src='https://job-boards.greenhouse.io/embed/job_app?for=acme'></iframe>",
+        ),
+    ],
+)
+def test_greenhouse_tells_about_its_jobs_itself(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch, link: str, page: str
+) -> None:
+    asked: list[tuple[str, str]] = []
+
+    def answer(_: Page, board: str, number: str) -> dict[str, Any]:
+        asked.append((board, number))
+        return GREENHOUSE
+
+    monkeypatch.setattr(job_page, "_ask_greenhouse", answer)
+    job = read_job(site({link: page}), link)
+    assert asked == [("acme", "7000007" if "--" in link else "7")]
+    assert (job.posting.title, job.posting.company) == ("AI Engineer", "Acme")
+    assert job.posting.location == "Hybrid in Bangalore, India"
+    # Companies keep the date of the first posting for months, so it does not count.
+    assert job.posting.posted_at is None
+    assert job.description.splitlines() == ["Build agents & tools.", "Python"]
+
+
+def test_a_company_page_without_greenhouse_is_read_as_usual(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(job_page, "_ask_greenhouse", lambda *_: pytest.fail("asked"))
+    link = "https://acme.com/careers?gh_jid=7"
+    assert read_job(site({link: job_data()}), link).posting.title == "AI Engineer"
+
+
 def test_the_published_job_data_is_used(site: Callable[..., Page]) -> None:
     job = read_job(site({NAUKRI: job_data()}), NAUKRI)
     assert job.posting.portal == "naukri"

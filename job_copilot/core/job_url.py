@@ -58,14 +58,16 @@ _JOB_PATHS = {
     "hirist": re.compile(r"/j/(?:[^/]*-)?(\d+)(?:\.html)?/?"),
     "instahyre": re.compile(r"/job-(\d+)-[^/]*/?"),
     "cutshort": re.compile(r"/job/(?:[^/]*-)?([A-Za-z0-9]{8})/?"),
+    "greenhouse": re.compile(r"/[^/]+/jobs/(\d+)/?"),
 }
-_JOB_QUERIES = {"linkedin": ("currentJobId",), "indeed": ("vjk", "jk")}
+_JOB_QUERIES = {"linkedin": ("currentJobId",), "indeed": ("vjk", "jk"), "greenhouse": ("token",)}
 _JOB_LINKS = {
     "linkedin": "https://linkedin.com/jobs/view/{}",
     "hirist": "https://hirist.com/j/{}",
     "instahyre": "https://instahyre.com/job-{}",
     "cutshort": "https://cutshort.io/job/{}",
     "indeed": "https://indeed.com/viewjob?jk={}",
+    "greenhouse": "https://greenhouse.io/jobs/{}",
 }
 
 

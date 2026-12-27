@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Page
 
@@ -57,6 +57,10 @@ _INDEED_JOB = """() => {
   };
 }"""
 _INDEED_MODES = {"REMOTE_ALWAYS": "Remote", "REMOTE_HYBRID": "Hybrid"}
+# Greenhouse's public list of the jobs a company has on its board.
+_GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards/{}/jobs/{}"
+# On a company's own site, the board's name is only in the address of the embedded form or script.
+_EMBEDDED_BOARD = re.compile(r"\.greenhouse\.io/embed/[^?]*\?(?:[^#]*&)?for=([\w-]+)")
 # Headings around the description on pages that publish no job data.
 _START = re.compile(r"^(?:about the job|job description|about the role)$", re.I)
 _END = re.compile(
@@ -121,6 +125,7 @@ def read_job(page: Page, link: str) -> JobPage:
         if _CLOSED.search(text):
             raise JobPageError("This job is closed.")
         job = _from_indeed(page, link) if identify_site(link) == "indeed" else None
+        job = job or _from_greenhouse(page, link)
         if job := job or _from_job_data(page, link) or _from_text(page.title(), text, link):
             if _TEST_POSTING.search(job.description):
                 raise JobPageError("This is a test posting, not a real job.")
@@ -197,6 +202,46 @@ def _from_indeed(page: Page, link: str) -> JobPage | None:
         ),
         description,
     )
+
+
+def _from_greenhouse(page: Page, link: str) -> JobPage | None:
+    """Jobs on Greenhouse's own pages, and on company sites that show them from there."""
+    parts = urlsplit(link)
+    query = parse_qs(parts.query)
+    if identify_site(link) == "greenhouse":
+        number = external_id_from_url(link)
+        board = query.get("for", [parts.path.strip("/").split("/")[0]])[0]
+    else:
+        in_path = re.search(r"(\d{6,})/?$", parts.path)
+        number = query.get("gh_jid", [in_path and in_path[1]])[0]
+        embedded = page.locator("[src*='greenhouse.io/embed/']") if number else None
+        sources = [str(item.get_attribute("src")) for item in embedded.all()] if embedded else []
+        board = next((found[1] for src in sources if (found := _EMBEDDED_BOARD.search(src))), "")
+    if not number or not re.fullmatch(r"\d+", number) or not re.fullmatch(r"[\w-]+", board):
+        return None
+    job = _ask_greenhouse(page, board, number)
+    company = _to_text(job.get("company_name") or board)
+    return JobPage(
+        JobPosting(
+            portal=identify_site(link),
+            url=link,
+            title=_to_text(job["title"]),
+            company=re.sub(r"\s+Careers?$", "", company),
+            location=(job.get("location") or {}).get("name") or "",
+            is_priority=True,
+        ),
+        _to_text(job["content"]),
+    )
+
+
+def _ask_greenhouse(page: Page, board: str, number: str) -> dict[str, Any]:
+    answer = page.context.request.get(_GREENHOUSE.format(board, number))
+    if answer.status == 404:
+        raise JobPageError("This job is closed.")
+    job = answer.json() if answer.ok else None
+    if not isinstance(job, dict) or not job.get("title") or not job.get("content"):
+        raise JobPageError("Greenhouse did not give the job's description. Try again later.")
+    return job
 
 
 def _job_postings(script: str) -> Iterator[dict[str, Any]]:
