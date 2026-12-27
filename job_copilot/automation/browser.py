@@ -1,13 +1,19 @@
 """The visible browser window. It runs as itself: no stealth and no hidden mode."""
 
 import contextlib
+import subprocess
+import sys
+import time
 from collections.abc import Iterator
+from pathlib import Path
 
+from playwright._impl._driver import compute_driver_executable, get_driver_env
 from playwright.sync_api import BrowserContext, Error, Page, StorageState, sync_playwright
 
 from job_copilot.core.vault import SessionState
 
 TIMEOUT_MS = 15_000
+_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
 class BrowserError(Exception):
@@ -31,11 +37,14 @@ def current_page(context: BrowserContext) -> Page:
 @contextlib.contextmanager
 def open_browser(session: SessionState | None = None) -> Iterator[BrowserContext]:
     with sync_playwright() as playwright:
+        if not _is_installed(Path(playwright.chromium.executable_path)):
+            _download_chromium()
         try:
             browser = playwright.chromium.launch(headless=False, args=["--start-maximized"])
         except Error as error:
             raise BrowserError(
-                "Chromium did not start. If it is missing, run: uv run playwright install chromium"
+                "The browser did not start. Close other programs or restart the computer, "
+                "then try again."
             ) from error
         state = (
             StorageState(cookies=session["cookies"], origins=session["origins"])
@@ -52,3 +61,34 @@ def open_browser(session: SessionState | None = None) -> Iterator[BrowserContext
             # The user may have closed the window already.
             with contextlib.suppress(Error):
                 browser.close()
+
+
+def _is_installed(chromium: Path) -> bool:
+    # Playwright leaves this file when it is done. Without it, a download was broken off.
+    return chromium.exists() and (chromium.parents[1] / "INSTALLATION_COMPLETE").exists()
+
+
+def _download_chromium() -> None:
+    """Get the browser that belongs to this version of Playwright, from Playwright's own server."""
+    from job_copilot.console import console, say  # it needs this module too
+
+    say("Downloading the browser that JobCopilot works in. This is needed once, for a few minutes.")
+    process = subprocess.Popen(  # noqa: S603 - fixed arguments
+        [*compute_driver_executable(), "install", "--no-shell", "chromium"],
+        env=get_driver_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=_NO_WINDOW,
+    )
+    try:
+        while process.poll() is None:
+            console().check()  # ends this if the user pressed Stop
+            time.sleep(0.5)
+    finally:
+        process.kill()
+    if process.returncode != 0:
+        raise BrowserError(
+            "The browser could not be downloaded. Check your internet connection and try again."
+        )
+    say("The browser is ready.")
