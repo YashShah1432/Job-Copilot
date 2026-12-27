@@ -70,6 +70,10 @@ _PRESS_APPLY = {
     "nothing yet.",
     "indeed": "Press Apply with Indeed or Apply on company site in the browser window. That opens "
     "a form\nand sends nothing yet.",
+    "unstop": "Press Quick Apply in the browser window. Read what it shows before you confirm "
+    "anything:\nUnstop can take details from your profile there.",
+    "ycombinator": "Press Apply in the browser window. You may have to log in once more, and then "
+    "write\na short message to the founders.",
     "naukri": "Naukri can send your application as soon as you press Apply, with the resume saved "
     "in your\nNaukri profile.\n"
     "When you are ready, press Apply in the browser window and answer Naukri's questions.",

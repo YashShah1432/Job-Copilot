@@ -32,6 +32,18 @@ from job_copilot.core.job_url import canonical_url, external_id_from_url, identi
         ),
         ("https://acme.wd1.myworkdayjobs.com/Jobs", "https://acme.wd1.myworkdayjobs.com/Jobs"),
         (
+            "https://unstop.com/jobs/ai-engineer-acme-1893778?ref=x",
+            "https://unstop.com/jobs/1893778",
+        ),
+        (
+            "https://www.ycombinator.com/companies/acme/jobs/a8q0HAf-ai-engineer",
+            "https://ycombinator.com/jobs/a8q0HAf",
+        ),
+        (
+            "https://www.workatastartup.com/jobs/122585",
+            "https://workatastartup.com/jobs/122585",
+        ),
+        (
             "https://acme.keka.com/JobDetails/42?source=linkedin",
             "https://acme.keka.com/careers/jobdetails/42",
         ),

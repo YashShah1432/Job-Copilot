@@ -4,9 +4,9 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-All build steps in [SPEC.md](SPEC.md) are done. Of the 13 portals, five are searched (LinkedIn, Naukri,
-Hirist, Instahyre and Indeed) and eight are set aside for the user to look at in the end, because they add few
-suitable jobs. Greenhouse links, Workday and Keka are done too,
+All build steps in [SPEC.md](SPEC.md) are done. Of the 13 portals, seven are searched (LinkedIn,
+Naukri, Hirist, Instahyre, Indeed, Unstop and Y Combinator) and six are set aside for the user to look at in
+the end, because they add few suitable jobs. Greenhouse links, Workday and Keka are done too,
 and JobCopilot can be built as a Windows program with its own window.
 
 What is left is for the user: decide about the sites that were set aside, and try the parts under Known
@@ -23,8 +23,8 @@ weekday there may be more, so count again before deciding:
 | Weekday | none for 8 titles; most of its jobs arrive in batches some days late |
 | Wellfound | 3 on 17 pages; cannot be sorted by date |
 | Internshala | 1 to 3 for 6 topics |
-| Unstop | none among the newest 180 jobs |
-| Y Combinator | few jobs in India, without dates |
+| Unstop | none among the newest 180 jobs; built on 2026-12-28 at the user's request |
+| Y Combinator | 25 jobs in India, the newest 11 days old; built on 2026-12-28 at the user's request |
 | Indeed | 11 for 2 titles, first page only |
 | Instahyre | 25 a day in the last 7 days, 21 a day in the last 14, without repeated posts |
 | FoundIt | 20 of 31 for 2 titles on 2026-12-27, but 27 of the 31 were copies of LinkedIn jobs; it refuses a second search |
@@ -72,7 +72,7 @@ weekday there may be more, so count again before deciding:
 
 ## Known Issues / Tech Debt
 
-- Naukri and Hirist show only the day of posting, so there a job from yesterday counts as within 24 hours. It can
+- Naukri, Hirist and Unstop show only the day of posting, so there a job from yesterday counts as within 24 hours. It can
   be up to 47 hours old. LinkedIn shows hours, so there the limit is exact.
 - **Indeed checks for robots often:** on 2026-12-26 mostly from the second page on, and after about 15 visits
   in half an hour on the first one too. Sometimes the check ends by itself. If not, the user does it in the
@@ -127,6 +127,9 @@ weekday there may be more, so count again before deciding:
 - **Hirist, Instahyre and Cutshort were only tried without an account.** Not tested: their logins in the
   app. They are assumed to send the resume saved in the user's profile there, so the user is told to check
   that. The user has applied on Hirist in their own browser, where the job then shows "Applied".
+- **Unstop and Y Combinator were only tried without an account.** Not tested: their logins in the app and what
+  follows after Quick Apply or Apply. With the 24-hour limit, Unstop gives a job now and then and Y Combinator
+  mostly none: its newest job in India was 11 days old on 2026-12-28.
 - **Cutshort is set aside** (user decision): it lists about 30 new jobs a day, and few suit the user. Its list
   can also be over a day old. On 2026-12-26 it still showed the copy made the day before, so with the 24-hour
   limit nothing was left. The search then says how old the list is.
@@ -151,6 +154,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Added Unstop and Y Combinator at the user's request: search, job pages and login. Tried on the
+  real sites without an account: 61 jobs read on Unstop and 25 on Y Combinator. Titles that share a search
+  page now need one visit. Remote jobs only for people in another country, such as "Remote (US)", are left out.
 - 2026-12-27: Step 10: the dashboard has its own window, a missing Chromium is downloaded, and
   `packaging/job_copilot.spec` builds `JobCopilot.exe`. Resumes are now shown inside the page. The program was
   tried on this computer with made-up data: start, second start, resume view, practice form, Stop, closing,

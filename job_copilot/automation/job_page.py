@@ -32,7 +32,7 @@ _LOGIN_STEP = re.compile(r"/(?:n?login|log-in|sign-?in|authwall|checkpoint|uas|a
 # "1 day ago" means yesterday here. Elsewhere it means 24 to 48 hours ago.
 _COUNTS_CALENDAR_DAYS = {"naukri", "hirist"}
 # These publish the needed experience as a number, which their description may leave out.
-_PUBLISHES_MONTHS = {"hirist", "instahyre", "cutshort"}
+_PUBLISHES_MONTHS = {"hirist", "instahyre", "cutshort", "unstop"}
 # Pages often load the description after everything else.
 JOB_WAIT_SECONDS = 10
 # Hirist first shows every page as it does to visitors.
@@ -41,8 +41,8 @@ LOGIN_CHECK_SECONDS = 5
 _CLOSED = re.compile(
     r"no longer accepting applications|this job (?:has expired|is no longer available)"
     r"|the page you are looking for doesn['\u2019]t exist"
-    r"|the job posting is not available anymore",
-    re.I,
+    r"|the job posting is not available anymore|^\s*application closed\s*$",
+    re.I | re.M,
 )
 # Portals and employers try out their listings with made-up companies such as "Test_Flipkart".
 _TEST_POSTING = re.compile(r"(?:\bat|\bCompany Name:)\s+Test_[A-Z]\w+")
@@ -131,6 +131,7 @@ def read_job(page: Page, link: str) -> JobPage:
             raise JobPageError("This job is closed.")
         job = _from_indeed(page, link) if identify_site(link) == "indeed" else None
         job = job or _from_greenhouse(page, link) or _from_keka(page, link)
+        job = job or _from_ycombinator(page, link)
         if job := job or _from_job_data(page, link) or _from_text(page.title(), text, link):
             if _TEST_POSTING.search(job.description):
                 raise JobPageError("This is a test posting, not a real job.")
@@ -297,6 +298,41 @@ def _from_keka(page: Page, link: str) -> JobPage | None:
     )
 
 
+def _from_ycombinator(page: Page, link: str) -> JobPage | None:
+    """Both of its sites. What they publish for search engines has no place and no experience."""
+    if identify_site(link) != "ycombinator":
+        return None
+    if page.get_by_text("Page not found", exact=True).count():
+        raise JobPageError("This job is closed.")
+    holder = page.locator("[data-page]").first
+    shown = json.loads(holder.get_attribute("data-page") or "{}") if holder.count() else {}
+    job, company = (shown.get("props", {}).get(name) or {} for name in ("job", "company"))
+    scripts = page.locator("script[type='application/ld+json']").all_text_contents()
+    data = next((found for script in scripts for found in _job_postings(script)), {})
+    description = _to_text(str(job.get("descriptionHtml") or data.get("description") or ""))
+    if not description or not job.get("title"):
+        return None
+    years = str(job.get("minExperience") or "")
+    if _YEARS.search(years) and not _YEARS.search(description):
+        description += f"\n\nExperience: {years}"
+    if pay := job.get("salaryRange"):
+        description += f"\n\nPay: {pay}"
+    location = re.sub(r"\bIN\b", "India", str(job.get("location") or ""))
+    return JobPage(
+        JobPosting(
+            portal="ycombinator",
+            url=link,
+            title=_to_text(str(job["title"])),
+            company=str(company.get("name") or ""),
+            location=location,
+            work_mode=work_mode(location),
+            posted_at=_published(data.get("datePosted")),
+            is_priority=True,
+        ),
+        description,
+    )
+
+
 def _job_postings(script: str) -> Iterator[dict[str, Any]]:
     try:
         # Some sites put raw line breaks inside the text.
@@ -351,6 +387,9 @@ def posted_time(shown: str, portal: str, now: datetime) -> datetime | None:
         return _published(shown)
     if re.search(r"\bjust now\b|\btoday\b|\bfew (?:minutes|hours) ago\b", shown, re.I):
         return now
+    if day := re.search(r"\b([A-Z][a-z]{2} \d{1,2}, \d{4})\b", shown):
+        with contextlib.suppress(ValueError):
+            return _end_of(datetime.strptime(day[1], "%b %d, %Y").date(), now)
     age = re.search(r"(\d+)\+?\s*(minute|hour|day|week|month|year)s?\s+ago", shown, re.I)
     if age is None:
         return None
@@ -368,6 +407,8 @@ def _published(value: object) -> datetime | None:
         moment = datetime.fromisoformat(text)
     except ValueError:
         return None
+    if moment.tzinfo and moment.time() == clock.min:  # only the day is known
+        return min(moment + timedelta(days=1, microseconds=-1), datetime.now(UTC))
     return moment if moment.tzinfo else _end_of(moment.date(), datetime.now(UTC))
 
 

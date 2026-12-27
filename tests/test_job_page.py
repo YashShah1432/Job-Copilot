@@ -1,3 +1,4 @@
+import html
 import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -65,6 +66,69 @@ def indeed_page(key: str = "a8e233114fad765e", **changes: Any) -> str:
     }
     data = json.dumps({"autoOpenTwoPaneViewjobResponse": {"body": body}})
     return f"<script>window._initialData={data}</script><p>Other jobs</p>"
+
+
+def test_unstop_publishes_the_day_as_midnight(site: Callable[..., Page]) -> None:
+    link = "https://unstop.com/jobs/ai-engineer-acme-1893778"
+    data = job_data(
+        datePosted="2026-12-17T00:00:00+05:30",
+        experienceRequirements={"monthsOfExperience": 12},
+        jobLocation=[{"address": {"addressLocality": "Pune"}}],
+    )
+    job = read_job(site({link: data}), link)
+    assert job.posting.posted_at is not None
+    # At any time of that day, so the end of it.
+    assert job.posting.posted_at.isoformat() == "2026-12-17T23:59:59.999999+05:30"
+    assert "Experience: 1+ years" in job.description
+    unknown = job_data(experienceRequirements={"monthsOfExperience": "NaN"})
+    assert "Experience" not in read_job(site({link: unknown}), link).description
+
+
+def test_unstop_says_closed_on_the_button_only(site: Callable[..., Page]) -> None:
+    link = "https://unstop.com/jobs/ai-engineer-acme-1893778"
+    with pytest.raises(JobPageError, match="closed"):
+        read_job(site({link: job_data() + "<button>Application Closed</button>"}), link)
+    # Words like these inside a description mean nothing.
+    text = job_data() + "<p>The last application closed a big deal.</p>"
+    assert read_job(site({link: text}), link).posting.title == "AI Engineer"
+
+
+def ycombinator_page(job: dict[str, Any], more: str = "") -> str:
+    props = {"props": {"job": job, "company": {"name": "Acme"}}}
+    return f"<div data-page='{html.escape(json.dumps(props))}'></div>{more}"
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://www.ycombinator.com/companies/acme/jobs/a8q0HAf-ai-engineer",
+        "https://www.workatastartup.com/jobs/122585",
+    ],
+)
+def test_both_sites_of_ycombinator_are_read(site: Callable[..., Page], link: str) -> None:
+    job = {"title": "AI Engineer", "location": "IN / Remote (IN)", "minExperience": "3+ years"}
+    if "workatastartup" in link:
+        page = ycombinator_page(job | {"descriptionHtml": "<p>Build agents.</p><p>SQL</p>"})
+    else:
+        published = job_data(
+            description="<p>Build agents.</p><p>SQL</p>",
+            datePosted="2026-11-13T15:16:49Z",
+            jobLocation=[{"address": {"addressLocality": None, "addressCountry": "IN"}}],
+        )
+        page = ycombinator_page(job | {"description": "Build *agents*."}, published)
+    found = read_job(site({link: page}), link)
+    posting = found.posting
+    assert (posting.title, posting.company) == ("AI Engineer", "Acme")
+    assert (posting.location, posting.work_mode) == ("India / Remote (India)", "Remote")
+    assert found.description.splitlines() == ["Build agents.", "SQL", "", "Experience: 3+ years"]
+    if "workatastartup" not in link:
+        assert posting.posted_at == datetime(2026, 11, 13, 15, 16, 49, tzinfo=UTC)
+
+
+def test_a_job_that_ycombinator_no_longer_has_is_closed(site: Callable[..., Page]) -> None:
+    link = "https://www.ycombinator.com/companies/acme/jobs/a8q0HAf-ai-engineer"
+    with pytest.raises(JobPageError, match="closed"):
+        read_job(site({link: "<h1>Page not found</h1>"}), link)
 
 
 def test_indeed_shows_the_job_beside_the_search_results(site: Callable[..., Page]) -> None:

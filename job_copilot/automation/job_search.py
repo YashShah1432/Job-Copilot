@@ -14,6 +14,7 @@ from job_copilot.automation.job_page import posted_time
 from job_copilot.core.filters import work_mode
 from job_copilot.core.jobs import JobPosting
 from job_copilot.core.settings import Config, Profile
+from job_copilot.core.text import normalise
 
 RESULTS_WAIT_MS = 10_000
 _NAUKRI_AGES = (1, 3, 7, 15, 30)
@@ -88,6 +89,34 @@ def _indeed_address(title: str, config: Config, _: Profile) -> str:
         query["fromage"] = str(math.ceil(config.posted_within_hours / 24))
     # Only the first page: its robots.txt rules out the others.
     return f"https://in.indeed.com/jobs?{urlencode(query | {'sort': 'date'})}"
+
+
+# Unstop cannot sort a text search by date. Its lists per role show new jobs first, after a few
+# promoted ones. The first role with a word of the title is used.
+_UNSTOP_ROLES = (
+    (
+        r"ai|ml|aiml|genai|llm|nlp|machine learning|artificial intelligence",
+        "machine-learning-engineering",
+    ),
+    (r"data scien\w+", "data-science"),
+    (r"data analy\w+", "data-analysis"),
+    (r"full ?stack|me[ar]n", "full-stack-development"),
+    (r"front ?end|react|angular", "frontend-development"),
+    (r"back ?end|python|java|node", "backend-development"),
+    (r"software|sde|developer", "software-development"),
+)
+
+
+def _unstop_address(title: str, _config: Config, _profile: Profile) -> str:
+    words = normalise(title)
+    role = next((r for terms, r in _UNSTOP_ROLES if re.search(rf"\b(?:{terms})\b", words)), None)
+    query = {"roles": role} if role else {"searchTerm": title}
+    return f"https://unstop.com/job?{urlencode(query | {'oppstatus': 'open'})}"
+
+
+def _ycombinator_address(_title: str, _config: Config, _profile: Profile) -> str:
+    # Its lists per role are the same as this one, which has all jobs in India.
+    return "https://www.ycombinator.com/jobs/location/india"
 
 
 def _cutshort_address(_title: str, _config: Config, _profile: Profile) -> str:
@@ -183,6 +212,44 @@ SEARCH_PAGES = {
         }""",
         pause_factor=4,  # it checks for robots when pages follow each other quickly
         is_public=True,
+    ),
+    "unstop": SearchPage(
+        _unstop_address,
+        "a.item[href*='/jobs/']",
+        """card => {
+          const text = name => card.querySelector(name)?.textContent.trim();
+          const modes = { 'in office': 'On-site', hybrid: 'Hybrid', 'work from home': 'Remote' };
+          const [first, ...rest] = (text('.job_location') ?? '').split('|').map(s => s.trim());
+          const mode = modes[first.toLowerCase()];
+          const place = (mode ? rest : [first, ...rest]).join(', ');
+          return {
+            url: card.origin + card.pathname, title: text('h3'), company: text('p'),
+            location: place && mode ? `${place} (${mode})` : place || mode,
+            posted: [...card.querySelectorAll('label')].map(label => label.textContent.trim())
+              .find(label => label.startsWith('Posted')),
+            minYears: Number(
+              /(\\d+)\\s*(?:-\\s*\\d+\\s*)?years?/.exec(card.textContent)?.[1]
+            ) || null,
+          };
+        }""",
+        is_public=True,
+    ),
+    "ycombinator": SearchPage(
+        _ycombinator_address,
+        "a[href*='/companies/'][href*='/jobs/']",
+        """card => {
+          const page = JSON.parse(document.querySelector('[data-page]')?.dataset.page ?? '{}');
+          const job = page.props?.jobPostings?.find(job => job.url === card.pathname);
+          if (!job) return {};
+          return {
+            url: card.origin + job.url, title: job.title, company: job.companyName,
+            location: job.location?.replace(/\\bIN\\b/g, 'India'),
+            posted: job.createdAt && job.createdAt + ' ago',
+            minYears: parseInt(job.minExperience) || null,
+          };
+        }""",
+        is_public=True,
+        has_every_title=True,
     ),
     "cutshort": SearchPage(
         _cutshort_address,

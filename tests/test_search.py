@@ -1,5 +1,6 @@
 """Search on made-up result pages, then going through the jobs that were found."""
 
+import html
 import json
 import re
 from collections.abc import Callable
@@ -116,6 +117,21 @@ def search(world: World, monkeypatch: pytest.MonkeyPatch) -> World:  # noqa: F81
     return world
 
 
+def unstop_card(number: int, title: str, place: str, years: str, posted: str) -> str:
+    return (
+        f"<a class='item opp_{number}' href='/jobs/some-job-{number}'><h3> {title} </h3>"
+        f"<p>Acme</p><div><span>{years}</span></div><div><span> Full Time </span></div>"
+        f"<div><span class='single-wrap job_location'> {place}</span></div>"
+        f"<label> Posted {posted} </label><label> 11 days left </label></a>"
+    )
+
+
+def ycombinator_page(*jobs: dict[str, Any]) -> str:
+    data = html.escape(json.dumps({"props": {"jobPostings": jobs}}))
+    links = "".join(f"<a href='{job['url']}'>{job['title']}</a><a>Apply</a>" for job in jobs)
+    return f"<div data-page='{data}'>{links}</div>"
+
+
 def jobs(world: World) -> dict[str, str]:  # noqa: F811
     with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
         return {row["title"]: row["status"] for row in conn.execute("SELECT * FROM jobs")}
@@ -135,6 +151,7 @@ def test_the_addresses_ask_for_new_jobs_only() -> None:
     assert address("indeed") == (
         "https://in.indeed.com/jobs?q=AI+Engineer&l=India&fromage=1&sort=date"
     )
+    assert address("ycombinator") == "https://www.ycombinator.com/jobs/location/india"
     # Cutshort asks programs not to use its text search. This page has the jobs of every title.
     assert address("cutshort") == "https://cutshort.io/jobs/startup-jobs"
     assert address("instahyre").endswith(
@@ -231,6 +248,104 @@ def test_indeed_jobs_are_read_with_their_exact_time(site: Callable[..., Page]) -
     assert (first.location, first.work_mode) == ("Remote", "Remote")
     assert (second.location, second.work_mode) == ("Pune, Maharashtra", "Hybrid")
     assert (third.location, third.work_mode) == ("Pune, Maharashtra", None)
+
+
+@pytest.mark.parametrize(
+    ("title", "wanted"),
+    [
+        ("GenAI Engineer", "roles=machine-learning-engineering"),
+        ("Artificial Intelligence Engineer", "roles=machine-learning-engineering"),
+        ("Data Science", "roles=data-science"),
+        ("Data Analyst", "roles=data-analysis"),
+        ("MERN Developer", "roles=full-stack-development"),
+        ("Python Developer", "roles=backend-development"),
+        ("SDE", "roles=software-development"),
+        ("Maintenance Technician", "searchTerm=Maintenance+Technician"),
+    ],
+)
+def test_unstop_is_asked_for_the_role_that_fits_a_title(title: str, wanted: str) -> None:
+    link = SEARCH_PAGES["unstop"].address(title, CONFIG, PROFILE)
+    assert link.startswith("https://unstop.com/job?")
+    assert wanted in link
+
+
+def test_unstop_jobs_are_read_with_the_day_they_were_posted(site: Callable[..., Page]) -> None:
+    cards = (
+        unstop_card(
+            1,
+            "AI Engineer",
+            "In Office | Pune, Mumbai",
+            "<b>1 -</b><b> 4 </b> years",
+            "Dec 24, 2026",
+        ),
+        unstop_card(
+            2, "ML Engineer", "Work from Home", "No prior experience required", "Dec 23, 2026"
+        ),
+        unstop_card(3, "Data Analyst", "Hybrid | Pune", "<b>2 </b> years", "soon"),
+    )
+    page = site({address("unstop"): "".join(cards)})
+    first, second, third = read_results(page, "unstop", NOW)
+    assert first.url == "https://unstop.com/jobs/some-job-1"
+    assert (first.title, first.company, first.location) == ("AI Engineer", "Acme", "Pune, Mumbai")
+    assert (first.work_mode, first.min_years) == ("Onsite", 1)
+    assert first.posted_at is not None
+    # Only the day is known, so it counts as posted when that day ended.
+    assert first.posted_at.astimezone().strftime("%Y-%m-%d %H:%M") == "2026-12-24 23:59"
+    assert (second.work_mode, second.location, second.min_years) == ("Remote", "Remote", None)
+    assert (third.work_mode, third.location, third.min_years) == ("Hybrid", "Pune", 2)
+    assert third.posted_at is None
+
+
+def test_ycombinator_jobs_are_read_from_the_data_in_its_page(site: Callable[..., Page]) -> None:
+    common = {"companyName": "Acme", "createdAt": "11 days", "minExperience": "Any (new grads ok)"}
+    found = [
+        common
+        | {"title": "AI Engineer ", "url": "/companies/acme/jobs/a8q0HAf-ai", "location": "IN"},
+        common
+        | {
+            "title": "ML Engineer",
+            "url": "/companies/acme/jobs/b8q0HAf-ml",
+            "location": "Bengaluru, KA, IN / Remote (IN)",
+            "createdAt": "about 1 month",
+            "minExperience": "5+ years",
+        },
+    ]
+    page = site({address("ycombinator"): ycombinator_page(*found)})
+    first, second = read_results(page, "ycombinator", NOW)
+    assert first.url == "https://www.ycombinator.com/companies/acme/jobs/a8q0HAf-ai"
+    assert (first.title, first.company, first.location) == ("AI Engineer", "Acme", "India")
+    assert (first.posted_at, first.min_years) == (NOW - timedelta(days=11), None)
+    assert (second.work_mode, second.min_years) == ("Remote", 5)
+    assert "Bengaluru" in (second.location or "")
+    assert second.posted_at == NOW - timedelta(days=30)
+
+
+def test_titles_that_share_a_page_need_one_visit(
+    search: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = CONFIG.model_copy(
+        update={"job_titles": ["AI Engineer", "ML Engineer", "GenAI Engineer", "Data Analyst"]}
+    )
+    save_settings(search.data_dir / "config.json", config)
+    day = f"{date.today():%b %d, %Y}"
+    pages = {
+        SEARCH_PAGES["unstop"].address(title, config, PROFILE): unstop_card(
+            number, title, "In Office | Pune", "", day
+        )
+        for number, title in enumerate(("ML Engineer", "Data Analyst"))
+    }
+    site(pages)
+    visited = []
+
+    def count_and_open(context: BrowserContext, link: str) -> RunState | None:
+        visited.append(link)
+        return open_page(context, link)
+
+    monkeypatch.setattr(search_commands, "open_page", count_and_open)
+    search.logged_in = False  # visitors can search too
+    assert launch_app(["--search", "unstop"]) == 0
+    assert visited == list(pages)
+    assert set(jobs(search)) == {"ML Engineer", "Data Analyst"}
 
 
 def test_cutshort_needs_one_visit_for_all_titles(
@@ -372,7 +487,7 @@ def test_search_needs_a_login_and_a_known_portal(
     search.logged_in = False
     assert launch_app(["--search", "naukri"]) == 1
     assert "--login naukri" in capsys.readouterr().out
-    assert launch_app(["--search", "unstop"]) == 1
+    assert launch_app(["--search", "wellfound"]) == 1
     assert "linkedin, naukri" in capsys.readouterr().out
 
 

@@ -59,8 +59,7 @@ Internshala, Unstop, Y Combinator. Each can be switched on or off. Hirect is exc
 
 A site with very few suitable jobs is set aside (`SET_ASIDE` in `core/job_url.py`): it is not listed and only
 searched when named. The user decides about these at the end. Count the jobs before building a site.
-Set aside so far: Cutshort (built), Weekday, Wellfound, Internshala, Unstop, Y Combinator,
-Glassdoor and FoundIt (not built). Glassdoor shows the same jobs as Indeed, and FoundIt mostly copies of
+Set aside so far: Cutshort (built), Weekday, Wellfound, Internshala, Glassdoor and FoundIt (not built). Glassdoor shows the same jobs as Indeed, and FoundIt mostly copies of
 LinkedIn jobs.
 
 ### External ATS
@@ -74,8 +73,11 @@ cannot be automated, hand it to the user and carry on with the run.
 - Titles that mean the same are searched once. Each run searches `max_searches_per_run` (default 5)
   titles per portal, starting with those searched longest ago, with a 5-second pause between pages (10 on
   Hirist, as its robots.txt asks).
-- Hirist, Instahyre, Indeed and Cutshort show their jobs to visitors, so they are searched without the
-  user's login.
+- Hirist, Instahyre, Indeed, Unstop, Y Combinator and Cutshort show their jobs to visitors, so they are
+  searched without the user's login.
+- Unstop cannot sort a text search by date, but its lists per role show new jobs first. So a title is searched
+  by its role (`_UNSTOP_ROLES`), and titles with the same role need one visit. Its cards show only the day.
+- Y Combinator has one page with all its jobs in India, about 25, which serves every title.
 - Instahyre's cards show no dates, but a newer job has a higher number. The search opens a few job pages,
   each ruling out half of the rest, to find where the age limit lies.
 - Indeed's robots.txt rules out further result pages and `/viewjob`. So only the first page per title is
@@ -113,6 +115,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   the user agrees, JobCopilot first replaces that resume with the tailored one. It leaves Naukri's own
   questions to the user.
 - **Hirist, Instahyre, Cutshort:** treated like Naukri, but the user puts the tailored resume in the profile.
+- **Unstop, Y Combinator:** the user opens the form with the site's own button. Y Combinator's form is on
+  `workatastartup.com` and asks for a message to the founders.
 - **Hirist's** cards show no
   company, only sometimes in the title, so a duplicate may only be noticed when the job page is read.
 - **Resume name:** always `First_Last_Resume.pdf`. The local name shows the company, so it is not sent.
@@ -394,5 +398,5 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 6. One link from start to finish: LinkedIn and Naukri (done)
 7. Job search on LinkedIn and Naukri (done)
 8. Dashboard (done)
-9. Other portals one at a time (Hirist, Instahyre and Indeed done, eight set aside), then Greenhouse links, Workday and Keka (done)
+9. Other portals one at a time (Hirist, Instahyre, Indeed, Unstop and Y Combinator done, six set aside), then Greenhouse links, Workday and Keka (done)
 10. Windows packaging, with its own window (Chromium downloaded on first run) (done)

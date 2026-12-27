@@ -24,8 +24,6 @@ SET_ASIDE = {
     "weekday",
     "wellfound",
     "internshala",
-    "unstop",
-    "ycombinator",
     "glassdoor",  # shows the same jobs as Indeed
     "foundit",  # mostly copies of LinkedIn jobs
 }
@@ -60,6 +58,11 @@ _JOB_PATHS = {
     "cutshort": re.compile(r"/job/(?:[^/]*-)?([A-Za-z0-9]{8})/?"),
     "greenhouse": re.compile(r"/[^/]+/jobs/(\d+)/?"),
     "workday": re.compile(r"/(?:[^/]+/)*job/(?:[^/]+/)*[^/]*_([A-Za-z0-9-]+)(?:/apply(?:/.*)?)?/?"),
+    "unstop": re.compile(r"/jobs/(?:[^/]*-)?(\d+)/?"),
+    # The company's page on ycombinator.com, or a number on workatastartup.com.
+    "ycombinator": re.compile(
+        r"/(?:companies/[^/]+/jobs/(?=\w{7}\b)|jobs/(?=\d+/?$))(\w+)(?:-[^/]*)?/?"
+    ),
     "keka": re.compile(r"/(?:careers/)?(?:jobdetails|applyjob)/(\d+)/?", re.I),
 }
 _JOB_QUERIES = {"linkedin": ("currentJobId",), "indeed": ("vjk", "jk"), "greenhouse": ("token",)}
@@ -71,6 +74,8 @@ _JOB_LINKS = {
     "indeed": "https://indeed.com/viewjob?jk={}",
     "greenhouse": "https://greenhouse.io/jobs/{}",
     "workday": "https://{host}/job/{}",  # each employer has numbers of its own
+    "unstop": "https://unstop.com/jobs/{}",
+    "ycombinator": "https://{host}/jobs/{}",
     "keka": "https://{host}/careers/jobdetails/{}",
 }
 

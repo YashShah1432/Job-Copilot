@@ -87,16 +87,21 @@ def _search(
     pause = PAUSE_MS * search.pause_factor
     known: dict[int, datetime] = {}
     seen: set[str] = set()
+    visited: set[str] = set()
     skipped: Counter[str] = Counter()
     new = 0
     say(f"\nSearching {portal}")
     chosen = store.titles_to_search(portal, titles, config.max_searches_per_run)
     if search.has_every_title:
         chosen = [EVERY_TITLE]
-    for number, title in enumerate(chosen):
-        if number:
-            current_page(context).wait_for_timeout(pause)
+    for title in chosen:
         address = search.address(title, config, profile)
+        if address in visited:  # on some sites similar titles share a page
+            store.mark_searched(portal, title)
+            continue
+        if visited:
+            current_page(context).wait_for_timeout(pause)
+        visited.add(address)
         problem = open_page(context, address)
         if problem is RunState.PAUSED_BLOCKED and not user_passed_check(context):
             say("  The site is limiting visits or checking for robots. Try again much later.")

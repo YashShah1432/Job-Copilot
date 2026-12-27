@@ -3,8 +3,9 @@
 A desktop assistant that finds jobs, checks each job description against your profile, tailors your
 resume to it, and fills in the application. **You always review and submit it yourself.**
 
-It finds jobs on LinkedIn, Naukri, Hirist, Instahyre and Indeed. From a link, it also reads jobs on
-Greenhouse, Workday, Keka and many company sites, and it fills in forms on Greenhouse, Lever, Ashby and Keka.
+It finds jobs on LinkedIn, Naukri, Hirist, Instahyre, Indeed, Unstop and Y Combinator. From a link, it also
+reads jobs on Greenhouse, Workday, Keka and many company sites, and it fills in forms on Greenhouse, Lever,
+Ashby and Keka.
 
 ## Open the dashboard
 
@@ -17,7 +18,7 @@ offers to restart it.
 
 To start it without PowerShell, build it once as a Windows program (see [below](#windows-program)).
 
-1. **Accounts:** log in to LinkedIn, Naukri, Hirist, Instahyre and Indeed, once each.
+1. **Accounts:** log in to the job sites you want to use, once each.
    Connect Gmail if you like.
 2. **Resume:** check the texts that were drafted for you, and confirm them. Each resume picks from them what
    is closest to the job.
@@ -59,8 +60,8 @@ This opens a made-up application form and fills it in. Nothing is sent and no an
 
 Log in once. A browser window opens and you log in yourself, with your email (Google
 sign-in may refuse an automated browser). The window closes by itself, and the login is saved in encrypted
-form. Do the same for `naukri`, `hirist`, `instahyre` and `indeed`.
-Hirist, Instahyre and Indeed can be searched without a login; you need it there only to apply.
+form. Do the same for `naukri`, `hirist`, `instahyre`, `indeed`, `unstop` and
+`ycombinator`. All but LinkedIn and Naukri can be searched without a login; you need it there only to apply.
 Indeed often checks for robots. Do the check in the browser window yourself, then press Continue.
 
 ```powershell
