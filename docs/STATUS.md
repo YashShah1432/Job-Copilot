@@ -4,10 +4,13 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-Build step 9 in [SPEC.md](SPEC.md) is under way. The 13 portals are done: five are searched (LinkedIn, Naukri,
+All build steps in [SPEC.md](SPEC.md) are done. Of the 13 portals, five are searched (LinkedIn, Naukri,
 Hirist, Instahyre and Indeed) and eight are set aside for the user to look at in the end, because they add few
-suitable jobs. Greenhouse links, Workday and Keka are done too.
-Last is the Windows app (step 10).
+suitable jobs. Greenhouse links, Workday and Keka are done too,
+and JobCopilot can be built as a Windows program with its own window.
+
+What is left is for the user: decide about the sites that were set aside, and try the parts under Known
+Issues that need their accounts.
 The user has accounts on Hirist and Instahyre, with profiles filled in from the general resume. They
 applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site lets them in.
 
@@ -57,6 +60,7 @@ weekday there may be more, so count again before deciding:
 | 2026-12-23 | The Gmail app password is saved encrypted by `--gmail` | Safer than plain text in `.env` |
 | 2026-12-24 | The dashboard asks for news every second instead of using an event stream | Simpler, survives reloads |
 | 2026-12-24 | The dashboard opens in the system browser until packaging | No new dependency yet |
+| 2026-12-27 | Own window with pywebview; one folder built with PyInstaller | Uses the Edge parts Windows already has; a folder starts faster than a single file |
 | 2026-12-24 | Pay is read by code, not AI | One more AI field made half of the requests fail |
 | 2026-12-24 | AI only links a form question to a saved one; code checks the details | A wrong match would give a wrong answer |
 | 2026-12-24 | Sites that show their search to visitors are searched without the login | Spares the user's account; same page for everyone |
@@ -95,8 +99,10 @@ weekday there may be more, so count again before deciding:
 - **Not tested on the real sites:** filling LinkedIn's Easy Apply, and replacing the resume in a Naukri
   profile. Reading jobs and saved logins do work there while logged in.
 - The user has connected Gmail. Not tested: saving a draft there.
-- The Restart button does not install new dependencies. After an update that adds one, end JobCopilot with
-  Ctrl+C and start it with `uv run job-copilot`.
+- The Restart button does not install new dependencies. After an update that adds one, close JobCopilot and
+  start it with `uv run job-copilot`.
+- The Windows program is not signed, so Windows may warn about it on another computer. It must be built again
+  after a change to the code. It was not tried with the user's real logins, nor on a computer without MiKTeX.
 - LinkedIn's search is read in its new "AI-powered" layout only. If the user is moved back to the old
   one, or a site changes its cards, the search reports "no results".
 - A first resume must still be made as a file, and job entries can only be added there. The AI models are
@@ -145,6 +151,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-27: Step 10: the dashboard has its own window, a missing Chromium is downloaded, and
+  `packaging/job_copilot.spec` builds `JobCopilot.exe`. Resumes are now shown inside the page. The program was
+  tried on this computer with made-up data: start, second start, resume view, practice form, Stop, closing,
+  and a first start that had to download Chromium (80 seconds).
 - 2026-12-27: Added Keka: jobs are read from the page, closed jobs are reported, and the form is filled up to
   its captcha, which is left to the user. Tried on real pages of three employers without filling anything in.
   An answer that is too long for a field is now left to the user instead of being cut off.

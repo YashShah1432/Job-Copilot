@@ -3,7 +3,8 @@
 A desktop assistant that finds jobs, checks each job description against your profile, tailors your
 resume to it, and fills in the application. **You always review and submit it yourself.**
 
-It finds jobs on LinkedIn, Naukri, Hirist, Instahyre and Indeed; the other portals will follow.
+It finds jobs on LinkedIn, Naukri, Hirist, Instahyre and Indeed. From a link, it also reads jobs on
+Greenhouse, Workday, Keka and many company sites, and it fills in forms on Greenhouse, Lever, Ashby and Keka.
 
 ## Open the dashboard
 
@@ -11,19 +12,21 @@ It finds jobs on LinkedIn, Naukri, Hirist, Instahyre and Indeed; the other porta
 uv run job-copilot
 ```
 
-It opens in your browser. Keep the PowerShell window open while you use it. After an update, a bar at the
-top of the page offers to restart it.
+It opens in its own window. Close that window to end it. After an update, a bar at the top of the page
+offers to restart it.
 
-1. **Accounts:** log in to LinkedIn, Naukri, Hirist, Instahyre and Indeed, once each. You can log in to
-   the other sites too, but their search is still being built. Connect Gmail if you like.
+To start it without PowerShell, build it once as a Windows program (see [below](#windows-program)).
+
+1. **Accounts:** log in to LinkedIn, Naukri, Hirist, Instahyre and Indeed, once each.
+   Connect Gmail if you like.
 2. **Resume:** check the texts that were drafted for you, and confirm them. Each resume picks from them what
    is closest to the job.
 3. **Settings:** choose your roles, cities, sites and limits.
 4. **Today:** press **Find new jobs**, then **Start applying**. JobCopilot asks you here whenever it needs
    you, and fills in forms in a second browser window. You check everything and submit.
 
-The page only works in the browser that JobCopilot opened. To get a new one, press Ctrl+C in the PowerShell
-window and start it again.
+If Windows cannot show the window, the dashboard opens in your browser instead. Then keep the PowerShell
+window open, and press Ctrl+C there to end it.
 
 Everything below does the same from the command line.
 
@@ -135,13 +138,27 @@ Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync
-uv run playwright install chromium   # the browser, if it is not installed yet
 uv run job-copilot --check
 uv run job-copilot --init     # then fill in ~/.job-copilot/profile.json
 uv run job-copilot --status
 uv run job-copilot          # open the dashboard
 uv run pytest
 ```
+
+The browser it fills in forms with is downloaded the first time it is needed.
+
+### Windows program
+
+This makes a program that needs neither Python nor PowerShell:
+
+```powershell
+uv run pyinstaller packaging/job_copilot.spec --noconfirm
+```
+
+Open `dist\JobCopilot\JobCopilot.exe`. Keep the whole `JobCopilot` folder together; you can move it where you
+like and pin the program to the taskbar. It uses the same data and logins as before. After a change to the
+code, close it and build it again. If something fails, `~/.job-copilot/errors.log` has the details. Making
+resumes needs MiKTeX or TeX Live.
 
 Your data stays in `~/.job-copilot`, outside this repository. Set `JOB_COPILOT_DATA_DIR` to move it.
 

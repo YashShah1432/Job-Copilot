@@ -23,7 +23,8 @@ resume to it, and fills in the application. **The user always submits.**
 ## 2. Architecture
 
 ```text
-Main thread         FastAPI + uvicorn on 127.0.0.1; the dashboard opens in the system browser
+Main thread         JobCopilot's own window (pywebview, with Edge's WebView2), which shows the dashboard
+Server thread       FastAPI + uvicorn on 127.0.0.1
 Run thread          one run at a time -> portal/ATS adapter -> Playwright sync API (headed)
 Shared              SQLite (WAL, one connection per thread), `Runner` (state, question, messages)
 ```
@@ -37,7 +38,17 @@ Shared              SQLite (WAL, one connection per thread), `Runner` (state, qu
 | `ui/` | FastAPI server, `Runner`, and the dashboard (plain HTML, CSS and JavaScript, no build step) |
 
 The terminal and the dashboard share the same code. Messages and questions go through `console.py`,
-which sends them to whichever one started the run. An own window (pywebview) comes with packaging.
+which sends them to whichever one started the run.
+
+**Window and program (`ui/window.py`, `packaged.py`, `packaging/`):**
+- Closing the window ends the program. During a run it asks first, then lets the run close its browser.
+- A second start brings the open window to the front. Without WebView2, the dashboard opens in the system
+  browser instead, where Ctrl+C in the terminal ends it.
+- PyInstaller builds `dist/JobCopilot/JobCopilot.exe`, which needs no Python or terminal. It uses the same
+  data folder and logins as the version from source. Problems go to `errors.log` in the data folder, with
+  the ends of web addresses removed because they can hold login tokens.
+- Chromium is not part of the program. If it is missing, the first run downloads it.
+- MiKTeX or TeX Live must be installed separately, because it makes the PDFs.
 
 **Pipeline:** discover -> dedupe -> extract JD -> verify -> tailor -> compile -> fill -> user reviews
 and submits -> user marks applied.
@@ -384,4 +395,4 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 7. Job search on LinkedIn and Naukri (done)
 8. Dashboard (done)
 9. Other portals one at a time (Hirist, Instahyre and Indeed done, eight set aside), then Greenhouse links, Workday and Keka (done)
-10. Windows packaging, with its own window (Chromium downloaded on first run)
+10. Windows packaging, with its own window (Chromium downloaded on first run) (done)
