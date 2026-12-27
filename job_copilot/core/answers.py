@@ -16,7 +16,7 @@ _PERSONAL = re.compile(
     r"|disab\w+|veterans?|military|religio\w+|castes?|marital|nationality|citizen\w*"
     r"|visas?|sponsor\w*|authori[sz]\w+|legally|work permit|criminal|convict\w+|felony"
     r"|consent\w*|agree|agreements?|divers\w+|acknowledge\w*|certify|declar\w+|privacy|terms"
-    r"|date of birth|dob|age|aadha+r|pan|passport|ssn|social security|bank|password|otp)\b"
+    r"|date of birth|dob|age|aadha+r|pan|passport|ssn|social security|bank|password|otp|captcha)\b"
 )
 _ABOUT_COMPANY = re.compile(r"\b(?:why|us|our|this (?:role|position|job|company|team))\b")
 # Mentions the company, but the answer is the same everywhere.
@@ -37,8 +37,8 @@ _FACTS = {
     "github": _YOU + "github" + _LINK,
     "leetcode": _YOU + "leetcode" + _LINK,
     "city": _YOU + r"(?:current )?(?:city|location|location city|city of residence)",
-    "notice": _YOU + r"(?:current )?notice period(?: in days| days)?",
-    "years": r"(?:total )?(?:years of (?:work )?experience|work experience in years)"
+    "notice": _YOU + r"(?:current )?notice period(?: in days| days)?|available to join in days",
+    "years": r"(?:total )?(?:years of (?:work )?experience|(?:work )?experience in years)"
     r"|total (?:work )?experience(?: in years)?",
     "degree": r"(?:highest )?(?:degree|qualification|education|education level|level of education)",
     "college": r"(?:college|university|institution|school)(?: name)?",

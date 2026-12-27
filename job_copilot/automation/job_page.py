@@ -40,7 +40,8 @@ LOGIN_CHECK_SECONDS = 5
 
 _CLOSED = re.compile(
     r"no longer accepting applications|this job (?:has expired|is no longer available)"
-    r"|the page you are looking for doesn['\u2019]t exist",
+    r"|the page you are looking for doesn['\u2019]t exist"
+    r"|the job posting is not available anymore",
     re.I,
 )
 # Portals and employers try out their listings with made-up companies such as "Test_Flipkart".
@@ -129,7 +130,7 @@ def read_job(page: Page, link: str) -> JobPage:
         if _CLOSED.search(text):
             raise JobPageError("This job is closed.")
         job = _from_indeed(page, link) if identify_site(link) == "indeed" else None
-        job = job or _from_greenhouse(page, link)
+        job = job or _from_greenhouse(page, link) or _from_keka(page, link)
         if job := job or _from_job_data(page, link) or _from_text(page.title(), text, link):
             if _TEST_POSTING.search(job.description):
                 raise JobPageError("This is a test posting, not a real job.")
@@ -261,6 +262,39 @@ def _ask_greenhouse(page: Page, board: str, number: str) -> dict[str, Any]:
     if not isinstance(job, dict) or not job.get("title") or not job.get("content"):
         raise JobPageError("Greenhouse did not give the job's description. Try again later.")
     return job
+
+
+def _from_keka(page: Page, link: str) -> JobPage | None:
+    """Keka publishes no job data, but builds the pages of all employers alike."""
+    if identify_site(link) != "keka":
+        return None
+
+    def text(selector: str) -> str:
+        found = page.locator(selector).first
+        return found.inner_text().strip() if found.count() else ""
+
+    title = text(".job-details-container h1")
+    description = text(".job-description-container")
+    if not title or not description:
+        return None
+    years = text(".ki-user-tie + span")
+    if years and not _YEARS.search(description):
+        description += f"\n\nExperience: {years}" + ("" if _YEARS.search(years) else " years")
+    # The employer is only named for certain in the links to share the job.
+    share = page.locator("a[href*='linkedin.com/shareArticle']").first
+    shared = parse_qs(urlsplit(share.get_attribute("href") or "").query) if share.count() else {}
+    company, hiring, _ = shared.get("title", [""])[0].partition(" is hiring for ")
+    return JobPage(
+        JobPosting(
+            portal="keka",
+            url=link,
+            title=title,
+            company=_to_text(company) if hiring else "",
+            location=text(".ki-location + span"),
+            is_priority=True,
+        ),
+        description,
+    )
 
 
 def _job_postings(script: str) -> Iterator[dict[str, Any]]:

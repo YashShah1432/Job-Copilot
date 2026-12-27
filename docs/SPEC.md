@@ -96,6 +96,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **Indeed:** Apply opens a form in the browser, which is filled like any other form.
 - **Workday:** every employer needs an account of its own, which the user creates. A login done during an
   application is saved for that employer. Questions asked with a button that opens a list are filled too.
+- **Keka:** its form asks for the text in a picture (a captcha). It is never read, filled in or remembered;
+  the user types it.
 - **Naukri:** Apply can send the application at once, with the resume in the user's Naukri profile. If
   the user agrees, JobCopilot first replaces that resume with the tailored one. It leaves Naukri's own
   questions to the user.
@@ -381,5 +383,5 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 6. One link from start to finish: LinkedIn and Naukri (done)
 7. Job search on LinkedIn and Naukri (done)
 8. Dashboard (done)
-9. Other portals one at a time (Hirist, Instahyre and Indeed done, eight set aside), then Greenhouse links and Workday (done), and Keka
+9. Other portals one at a time (Hirist, Instahyre and Indeed done, eight set aside), then Greenhouse links, Workday and Keka (done)
 10. Windows packaging, with its own window (Chromium downloaded on first run)

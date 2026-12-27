@@ -94,7 +94,11 @@ def _enter(field: Field, answers: list[str]) -> bool:
         element.fill(answers[0], timeout=ACTION_TIMEOUT_MS)
         # Leave the field, as a user would, because that is when a site checks it.
         element.evaluate("el => el.blur()")
-        return bool(element.input_value())
+        value = element.input_value()
+        if len(value) < len(answers[0]) and answers[0].startswith(value):  # it was cut off
+            element.fill("", timeout=ACTION_TIMEOUT_MS)
+            return False
+        return bool(value)
     if field.kind == "select":
         choice = _match(answers, field.options)
         if choice is None:

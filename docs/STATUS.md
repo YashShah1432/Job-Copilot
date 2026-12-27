@@ -6,8 +6,8 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 Build step 9 in [SPEC.md](SPEC.md) is under way. The 13 portals are done: five are searched (LinkedIn, Naukri,
 Hirist, Instahyre and Indeed) and eight are set aside for the user to look at in the end, because they add few
-suitable jobs. Greenhouse links and Workday are done too. Next
-is Keka, and last the Windows app (step 10).
+suitable jobs. Greenhouse links, Workday and Keka are done too.
+Last is the Windows app (step 10).
 The user has accounts on Hirist and Instahyre, with profiles filled in from the general resume. They
 applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site lets them in.
 
@@ -145,6 +145,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-27: Added Keka: jobs are read from the page, closed jobs are reported, and the form is filled up to
+  its captcha, which is left to the user. Tried on real pages of three employers without filling anything in.
+  An answer that is too long for a field is now left to the user instead of being cut off.
 - 2026-12-27: Added Workday: all places, remote or hybrid, the company's name without codes, one record per
   job however the link looks, dropdown buttons, and saved logins per employer. Reading was tried on
   Mastercard's real pages.

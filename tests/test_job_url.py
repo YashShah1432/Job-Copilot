@@ -32,6 +32,14 @@ from job_copilot.core.job_url import canonical_url, external_id_from_url, identi
         ),
         ("https://acme.wd1.myworkdayjobs.com/Jobs", "https://acme.wd1.myworkdayjobs.com/Jobs"),
         (
+            "https://acme.keka.com/JobDetails/42?source=linkedin",
+            "https://acme.keka.com/careers/jobdetails/42",
+        ),
+        (
+            "https://acme.keka.com/careers/applyjob/42",
+            "https://acme.keka.com/careers/jobdetails/42",
+        ),
+        (
             "https://boards.greenhouse.io/embed/job_app?for=acme&token=7",
             "https://greenhouse.io/jobs/7",
         ),

@@ -35,14 +35,21 @@ _DESCRIBE = r"""el => {
 
   const ignored = ['hidden', 'submit', 'button', 'reset', 'image', 'search', 'password'];
   if (tag === 'input' && ignored.includes(type)) return null;
-  if (el.disabled || el.readOnly || el.closest('[aria-hidden=true], [inert]')) return null;
+  // The select2 script hides the real list and shows its own beside it.
+  const shownInstead = el.matches('.select2-hidden-accessible') && el.nextElementSibling;
+  const seen = shownInstead || el;
+  if (el.disabled || el.readOnly || seen.closest('[aria-hidden=true], [inert]')) return null;
   // Uploads are normally hidden behind a button. Other hidden fields are traps for bots.
-  if (type !== 'file') {
-    const box = el.getBoundingClientRect();
+  if (type === 'file') {
+    // A form can have a second upload for small screens, hidden together with its button.
+    const offered = e => e.checkVisibility() || Boolean(e.parentElement?.checkVisibility());
+    if (!offered(el) && [...root.querySelectorAll('input[type=file]')].some(offered)) return null;
+  } else {
+    const box = seen.getBoundingClientRect();
     // Styled choices, and lists that show the picked entry, keep the real field transparent.
     const choice = ['radio', 'checkbox'].includes(type) || el.getAttribute('role') === 'combobox';
     if (box.width < 2 || box.height < 2 || box.right + scrollX <= 0 || box.bottom + scrollY <= 0
-        || !el.checkVisibility({visibilityProperty: true, opacityProperty: !choice})) return null;
+        || !seen.checkVisibility({visibilityProperty: true, opacityProperty: !choice})) return null;
   }
 
   const kind = tag === 'button' ? 'list' : tag === 'select' ? 'select'
@@ -66,10 +73,13 @@ _DESCRIBE = r"""el => {
     if ([...box.querySelectorAll('input:not([type=hidden]), textarea, select')]
         .some(e => !group.includes(e) && !e.closest('[aria-hidden=true]'))) break;
     if (!group.every(e => box.contains(e))) continue;
+    const choices = [...options, ...[...box.querySelectorAll('option')].map(o => o.text.trim())];
     question = lines(labelledBy(box))[0]
-      || lines(box.innerText).find(line => !options.includes(line)) || '';
+      || lines(box.innerText).find(line => !choices.includes(line)) || '';
   }
   question ||= el.placeholder || '';
+  if (!question && kind === 'select' && options.length && options.every(o => /^\+\d/.test(o)))
+    question = 'Country code';
 
   const starred = /[*✱]/.test(question + (el.labels?.[0]?.innerText || '')
     + labelledBy(el) + labelledBy(el.closest('[role=group]')));

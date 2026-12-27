@@ -60,6 +60,7 @@ _JOB_PATHS = {
     "cutshort": re.compile(r"/job/(?:[^/]*-)?([A-Za-z0-9]{8})/?"),
     "greenhouse": re.compile(r"/[^/]+/jobs/(\d+)/?"),
     "workday": re.compile(r"/(?:[^/]+/)*job/(?:[^/]+/)*[^/]*_([A-Za-z0-9-]+)(?:/apply(?:/.*)?)?/?"),
+    "keka": re.compile(r"/(?:careers/)?(?:jobdetails|applyjob)/(\d+)/?", re.I),
 }
 _JOB_QUERIES = {"linkedin": ("currentJobId",), "indeed": ("vjk", "jk"), "greenhouse": ("token",)}
 _JOB_LINKS = {
@@ -70,6 +71,7 @@ _JOB_LINKS = {
     "indeed": "https://indeed.com/viewjob?jk={}",
     "greenhouse": "https://greenhouse.io/jobs/{}",
     "workday": "https://{host}/job/{}",  # each employer has numbers of its own
+    "keka": "https://{host}/careers/jobdetails/{}",
 }
 
 

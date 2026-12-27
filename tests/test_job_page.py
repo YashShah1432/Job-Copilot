@@ -166,9 +166,53 @@ def test_workday_shows_more_on_the_page_than_in_its_data(
     assert (job.location, job.work_mode) == ("Pune, India, Hyderabad, India", "Hybrid")
 
 
-def test_a_missing_job_is_reported_as_closed(site: Callable[..., Page]) -> None:
-    link = "https://acme.wd1.myworkdayjobs.com/Careers/job/AI-Engineer_R-7"
-    page = site({link: "<p>The page you are looking for doesn't exist.</p>"})
+@pytest.mark.parametrize(
+    ("experience", "shown"),
+    [("0-1", "Experience: 0-1 years"), ("3 Years", "Experience: 3 Years"), ("", None)],
+)
+def test_keka_jobs_are_read_from_the_page(
+    site: Callable[..., Page], experience: str, shown: str | None
+) -> None:
+    link = "https://acme.keka.com/careers/jobdetails/42"
+
+    def fact(icon: str, text: str) -> str:
+        return f"<div><span class='icon {icon}'></span> <span>{text}</span></div>" if text else ""
+
+    page = (
+        "<a href='http://www.linkedin.com/shareArticle?mini=true&url=https://acme.keka.com/42"
+        "&title=Acme%20Pvt.%20Ltd%20is%20hiring%20for%20AI%20Engineer'></a>"
+        "<div class=job-details-container><span>ACME/7</span><h1> AI Engineer </h1>"
+        + fact("ki-user-tie", experience)
+        + fact("ki-location", "Pune, Mumbai")
+        + fact("ki-briefcase", "Full-Time")
+        + "<div class='job-description-container '><p>Build chatbots.</p><p>Python</p></div>"
+        "<button>Apply for this job</button></div>"
+        "<p>SIMILAR OPENINGS</p><h1>Sales Manager</h1>"
+    )
+    job = read_job(site({link: page}), link)
+    assert job.posting.title == "AI Engineer"
+    assert (job.posting.company, job.posting.location) == ("Acme Pvt. Ltd", "Pune, Mumbai")
+    lines = [line for line in job.description.splitlines() if line]
+    assert lines == ["Build chatbots.", "Python", *([shown] if shown else [])]
+
+
+@pytest.mark.parametrize(
+    ("link", "message"),
+    [
+        (
+            "https://acme.wd1.myworkdayjobs.com/Careers/job/AI-Engineer_R-7",
+            "The page you are looking for doesn't exist.",
+        ),
+        (
+            "https://acme.keka.com/careers/jobdetails/1",
+            "The Job posting is not available anymore",
+        ),
+    ],
+)
+def test_a_missing_job_is_reported_as_closed(
+    site: Callable[..., Page], link: str, message: str
+) -> None:
+    page = site({link: f"<p>{message}</p>"})
     with pytest.raises(JobPageError, match="closed"):
         read_job(page, link)
 

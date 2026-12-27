@@ -272,6 +272,55 @@ def test_a_workday_step_is_filled_and_never_submitted(
     assert page.evaluate("window.sent") is None
 
 
+# As on Keka: a hidden <select> behind a styled one, a second upload that is not shown, and a
+# picture to read.
+KEKA_FORM = """
+<style>.hidden-select { position: absolute; width: 1px; height: 1px; overflow: hidden }</style>
+<form onsubmit="window.sent = 1; return false">
+<div><a>Upload resume</a> <span>*</span><p>10MB max file size</p><input id=cv type=file></div>
+<div style="display:none"><a>Upload Resume/CV<input id=copy type=file></a></div>
+<div><label for=phone>Mobile Phone <span>*</span></label>
+  <div><div><select id=code class="hidden-select select2-hidden-accessible" aria-hidden=true
+    onchange="shown.textContent = this.value"><option></option><option>+93</option>
+    <option>+91</option></select><span class=select2><span id=shown>Select</span></span></div>
+  <div><input id=number maxlength=13 required placeholder="Mobile Phone"></div></div></div>
+<div><label for=join>Available To Join (in days)</label><input id=join></div>
+<img alt=Captcha><div><input id=captcha placeholder=Captcha required></div>
+<input type=submit value="Apply Now"></form>"""
+
+
+def test_a_keka_form_leaves_the_captcha_to_the_user(
+    site: Callable[..., Page], book: AnswerBook, resume: Path
+) -> None:
+    page = site({"https://acme.keka.com/careers/applyjob/42": KEKA_FORM})
+    questions = [field.question for field in read_form(page)]
+    assert questions == [
+        "Upload resume",
+        "Country code",
+        "Mobile Phone",
+        "Available To Join (in days)",
+        "Captcha",
+    ]
+    assert not book.remember("Captcha", "x7Kp2", "", long_text=False)
+    assert book.remember("Country code", "+91", "", long_text=False)
+
+    result = fill_form(page, book, "Acme", resume)
+    assert [f.question for f in result.left] == ["Captcha"]
+    assert page.locator("#shown").inner_text() == "+91"
+    assert page.locator("#cv").evaluate("e => e.files.length") == 1
+    assert page.locator("#copy").evaluate("e => e.files.length") == 0
+    assert page.evaluate("window.sent") is None
+
+
+def test_an_answer_that_does_not_fit_is_left_to_the_user(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    page = site({URL: "<label>Email <input maxlength=5></label>"})
+    result = fill_form(page, book, "", None)
+    assert [f.question for f in result.left] == ["Email"]
+    assert page.locator("input").input_value() == ""
+
+
 def test_list_buttons_on_other_sites_are_not_questions(site: Callable[..., Page]) -> None:
     page = site({URL: "<button type=button aria-haspopup=listbox>English</button>"})
     assert read_form(page) == []
