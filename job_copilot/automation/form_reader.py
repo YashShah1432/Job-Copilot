@@ -20,7 +20,7 @@ _POPUP_ONLY = ("linkedin", "naukri")
 _DESCRIBE = r"""el => {
   const NOISE = new RegExp('^([*✱•:]+|\\(?(required|optional)\\)?|attach|browse|enter manually'
     + '|(upload|choose|select)( a| your)? file|select\\.*|type (here|your response)\\.*'
-    + '|(or )?drag and drop.*|accepted file types.*)$', 'i');
+    + '|(or )?drag and drop.*|accepted file types.*|dropbox|google drive|onedrive)$', 'i');
   const lines = text => (text || '').split('\n').map(line => line.trim())
     .filter(line => line && !NOISE.test(line));
   const root = el.getRootNode();

@@ -29,6 +29,27 @@ def resume(tmp_path: Path) -> Path:
     return path
 
 
+def test_ways_to_upload_are_not_taken_for_the_question(
+    site: Callable[..., Page], book: AnswerBook, resume: Path
+) -> None:
+    def upload(name: str, label: str, other: str) -> str:
+        return (
+            f"<div role=group aria-labelledby=l-{name}><div id=l-{name}>{label}</div><div>"
+            f"<button type=button>Attach</button><label for={name}>Attach</label>"
+            f"<input id={name} type=file style='opacity:0'><button type=button>{other}</button>"
+            "<button type=button>Enter manually</button></div><p>Accepted file types: pdf</p></div>"
+        )
+
+    # As on Greenhouse, where each button stands on its own line.
+    form = "<style>button, label { display: block }</style>"
+    form += upload("cover", "Cover Letter", "Google Drive") + upload("cv", "Resume/CV*", "Dropbox")
+    page = site({URL: form})
+    assert [field.question for field in read_form(page)] == ["Cover Letter", "Resume/CV"]
+    fill_form(page, book, "Acme", resume)
+    files = page.locator("input").evaluate_all("all => all.map(e => e.files.length)")
+    assert files == [0, 1]
+
+
 def test_questions_are_read_from_every_layout(site: Callable[..., Page]) -> None:
     fields = {field.question: field for field in read_form(site({URL: FORM}))}
     assert list(fields) == [
