@@ -19,7 +19,15 @@ PORTAL_DOMAINS = {
     "ycombinator": ("workatastartup.com", "ycombinator.com"),
 }
 # Sites with too few suitable jobs for now. They are not listed, and only searched when named.
-SET_ASIDE = {"cutshort", "weekday", "wellfound", "internshala", "unstop", "ycombinator"}
+SET_ASIDE = {
+    "cutshort",
+    "weekday",
+    "wellfound",
+    "internshala",
+    "unstop",
+    "ycombinator",
+    "glassdoor",  # shows the same jobs as Indeed
+}
 ATS_DOMAINS = {
     "greenhouse": ("greenhouse.io",),
     "lever": ("lever.co",),

@@ -5,7 +5,7 @@ Read at the start of every task. Update `Latest Changes` at the end.
 ## Current Focus
 
 Build step 9 in [SPEC.md](SPEC.md) is under way: the other 11 portals one at a time. Hirist, Instahyre and
-Indeed are done. Next is Glassdoor, then FoundIt, and after them Greenhouse links, Workday and Keka. For each
+Indeed are done. Next is FoundIt, and after it Greenhouse links, Workday and Keka. For each
 site the suitable jobs are counted first; a site with very few is set aside for the user to look at in the
 end. The user has accounts on Hirist and Instahyre, with profiles filled in from the general resume. They
 applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site lets them in.
@@ -24,7 +24,7 @@ weekday there may be more, so count again before deciding:
 | Indeed | 11 for 2 titles, first page only |
 | Instahyre | 25 a day in the last 7 days, 21 a day in the last 14, without repeated posts |
 | FoundIt | 37 AI Engineer jobs for 0-1 years in 24 hours, not checked one by one; it refused the next page |
-| Glassdoor | not counted; it opens in the visible browser |
+| Glassdoor | 4 of 26 for 1 title on 2026-12-27; 14 of the 15 jobs on Indeed's page were there too |
 
 ## Architecture Decisions
 
@@ -140,6 +140,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-27: Set Glassdoor aside without building it. For the same title and day it showed nearly the same jobs
+  as Indeed, and it checked for robots from the second page on.
 - 2026-12-27: Counted Instahyre's suitable jobs per day by title, seniority, place and 1 year of experience.
   Dates come from 69 opened job pages and the job numbers between them. No code changed.
 - 2026-12-27: Added Indeed: search and job pages. Its search was tried on the real site: 15 jobs read with
