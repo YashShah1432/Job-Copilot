@@ -142,7 +142,10 @@ def connect_gmail() -> int:
     except (EmailError, EOFError, OSError, ValueError, VaultError) as error:
         print(error)
         return 1
-    print("Gmail works. Application emails will appear in your drafts. You always send them.")
+    print(
+        "Gmail works. Emails will appear in your drafts, and you always send them.\n"
+        "To look for answers from companies, run: job-copilot --replies"
+    )
     return 0
 
 

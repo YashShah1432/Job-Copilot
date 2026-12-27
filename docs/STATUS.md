@@ -101,7 +101,7 @@ weekday there may be more, so count again before deciding:
 - `--fill` does not check the job first; `--apply` does.
 - **Not tested on the real sites:** filling LinkedIn's Easy Apply, and replacing the resume in a Naukri
   profile. Reading jobs and saved logins do work there while logged in.
-- The user has connected Gmail. Not tested: saving a draft there.
+- The user has connected Gmail. Not tested there: saving a draft, and looking for answers.
 - The Restart button does not install new dependencies. After an update that adds one, close JobCopilot and
   start it with `uv run job-copilot`.
 - The Windows program is not signed, so Windows may warn about it on another computer. It must be built again
@@ -157,6 +157,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: The new Insights page shows missing skills, results per site and kind of job, and why jobs were left
+  out.
+- 2026-12-28: `--replies` finds answers from companies in Gmail (read-only, by fixed rules) and shows them per job.
+  After a week without one, the dashboard offers to write a reminder into the drafts.
 - 2026-12-28: Daily search: Windows starts `--daily` at a time from Settings. It searches, prepares the best jobs
   and shows a notification. Off by default. Only one run at a time now, also between dashboard and terminal.
 - 2026-12-28: Jobs can be prepared in advance (`--prepare`, or Prepare resumes): checked and given a resume without

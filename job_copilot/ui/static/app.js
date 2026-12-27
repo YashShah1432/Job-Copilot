@@ -18,8 +18,12 @@ const REASONS = {
   EDUCATION_MISMATCH: "Education", WORK_MODE_MISMATCH: "Work mode", LOCATION_MISMATCH: "Location",
   AUTHORISATION_MISMATCH: "Work permit", NOTICE_MISMATCH: "Notice period", PAY_MISMATCH: "Pay too low", SKILLS_MISMATCH: "Missing skills",
 };
+const STANDINGS = {
+  RECEIVED: "They received it", OTHER: "They wrote to you", TEST: "Test to do", INTERVIEW: "Interview", OFFER: "Offer",
+  REJECTED: "Rejected", NONE: "No answer",
+};
 const TASKS = {
-  search: "Looking for new jobs", prepare: "Checking jobs and making resumes", next: "Going through your jobs", apply: "Working on your link",
+  search: "Looking for new jobs", prepare: "Checking jobs and making resumes", replies: "Looking for answers in your Gmail", next: "Going through your jobs", apply: "Working on your link",
   login: "Waiting for you to log in", practice: "Practice form",
 };
 const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form", continue: "Continue" };
@@ -141,12 +145,13 @@ async function start(task, target = "") {
 // Pages. Each returns a function that ends it, if it has something to end.
 
 async function todayPage() {
-  let [info, daily] = await Promise.all([api("GET", "/overview"), api("GET", "/daily")]);
+  let [info, daily, replies] = await Promise.all([api("GET", "/overview"), api("GET", "/daily"), api("GET", "/replies")]);
   const now = h("section", { class: "card now", "aria-live": "polite" });
   const log = h("pre", { class: "log", tabindex: "0", "aria-label": "What JobCopilot did" });
   const side = h("div", { class: "stack" });
   const setup = h("section", { class: "card stack" });
-  const main = h("div", { class: "stack" }, setup, now);
+  const news = h("div", { class: "news" });
+  const main = h("div", { class: "stack" }, setup, now, news);
   fill(view, h("div", { class: "today" }, main, side));
   let shown = "";
 
@@ -190,7 +195,8 @@ async function todayPage() {
         h("div", { class: "row choices" }, question.choices.length
           ? question.choices.map((choice, n) => button(CHOICES[choice] ?? choice, answer(choice), n ? "" : "go"))
           : button("Done, continue", answer(""), "go")),
-      ] : [h("p", { class: "soft" }, "Leave the browser window open. You will be asked here when you are needed.")]),
+      ] : [h("p", { class: "soft" }, run.task === "replies" ? "This takes some seconds. Nothing in your mail is changed."
+        : "Leave the browser window open. You will be asked here when you are needed.")]),
       log);
   }
 
@@ -202,6 +208,21 @@ async function todayPage() {
     const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     log.textContent = run.lines.join("\n").trim() || "Starting";
     if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  function drawNews() {
+    fill(news,
+    (info.counts.APPLIED || replies.latest.length > 0) && h("section", { class: "card stack" }, h("h2", {}, "News from companies"),
+      replies.latest.slice(0, 5).map((reply) => h("p", { class: "small" },
+        h("span", { class: `badge ${standingClass(reply.kind)}` }, STANDINGS[reply.kind]), ` ${reply.company}, ${reply.title}, ${ago(reply.received_at)}`)),
+      !replies.latest.length && h("p", { class: "soft small" }, "Nobody has answered yet, as far as JobCopilot knows."),
+      h("div", {}, info.gmail ? button("Check my mail", () => start("replies")) : h("a", { class: "button", href: "#accounts" }, "Connect Gmail")),
+      !info.gmail && h("p", { class: "soft small" }, "Then JobCopilot can look for interview calls and rejections.")),
+    replies.silent.length > 0 && h("section", { class: "card stack" }, h("h2", {}, "Ask for news?"),
+      h("p", { class: "soft small" }, "Nobody answered these applications for a while. JobCopilot can write a short reminder, and you send it."),
+      replies.silent.slice(0, 5).map((job) => h("div", {}, h("p", {}, h("b", {}, job.company), `, ${job.title}, applied ${ago(job.applied_at)}`),
+        h("div", { class: "row" }, button("Write a reminder", () => remind(job.job_id, refresh)),
+          button("Not needed", async () => { await api("POST", `/jobs/${job.job_id}/reminder`, { decision: "dismiss" }); await refresh(); }, "quiet"))))));
   }
 
   function drawSide() {
@@ -251,8 +272,12 @@ async function todayPage() {
     fill(setup, h("h2", {}, "Before you can apply"), ...steps);
   }
 
+  const refresh = async () => {
+    [info, daily, replies] = await Promise.all([api("GET", "/overview"), api("GET", "/daily"), api("GET", "/replies")]);
+    drawSide(); drawNews();
+  };
   const update = async (ended) => {
-    if (ended) { info = await api("GET", "/overview"); drawSide(); drawSetup(); shown = ""; }
+    if (ended) { await refresh(); drawSetup(); shown = ""; }
     draw();
   };
   // The daily search works outside this window, so look again when the user comes back.
@@ -260,12 +285,12 @@ async function todayPage() {
     if (run.state !== "IDLE") return;
     try {
       const before = info.waiting + info.prepared;
-      [info, daily] = await Promise.all([api("GET", "/overview"), api("GET", "/daily")]);
+      await refresh();
       if (before !== info.waiting + info.prepared && run.state === "IDLE") shown = "";
-      drawSide(); draw();
+      draw();
     } catch { /* shown when the user does something */ }
   };
-  drawSetup(); drawSide(); draw();
+  drawSetup(); drawSide(); drawNews(); draw();
   run.listeners.add(update);
   window.addEventListener("focus", lookAgain);
   return () => { run.listeners.delete(update); window.removeEventListener("focus", lookAgain); };
@@ -275,6 +300,16 @@ function bar(percent) {
   const element = h("i");
   element.style.width = `${percent}%`;
   return element;
+}
+
+const standingClass = (kind) => (kind === "REJECTED" ? "no" : ["TEST", "INTERVIEW", "OFFER"].includes(kind) ? "wait" : "");
+
+/** An email that asks for news. The user checks it, adds an address if needed, and sends it. */
+async function remind(id, again) {
+  const written = await api("POST", `/jobs/${id}/reminder`, { decision: "draft" });
+  const place = written.in_gmail ? "It is in your Gmail drafts" : `It is saved as ${written.path}`;
+  toast(`${place}. ${written.to ? "Check it and send it." : "Add the recruiter's address, then send it."}`);
+  await again();
 }
 
 const VIEWS = { waiting: "Waiting", review: "To confirm", applied: "Applied", skipped: "Skipped", failed: "Not readable", all: "All" };
@@ -312,7 +347,7 @@ async function jobsPage(chosen) {
   h("span", {}, [job.company, job.location].filter(Boolean).join(", ") || "Company not shown"),
   h("span", { class: "small soft" }, [
     job.match && matchText(job.match), job.portals.map(portal).join(", "),
-    kind === "waiting" ? ago(job.posted_at) : (REASONS[job.reason_code] ?? STATUSES[job.status]),
+    kind === "waiting" ? ago(job.posted_at) : (STANDINGS[job.standing] ?? REASONS[job.reason_code] ?? STATUSES[job.status]),
   ].filter(Boolean).join(" · ")));
 
   const pager = (found) => h("div", { class: "row spread small soft pager" },
@@ -348,6 +383,7 @@ async function jobsPage(chosen) {
         h("p", {}, [job.company, job.location, job.work_mode].filter(Boolean).join(", "))),
       h("div", { class: "row" },
         h("span", { class: `badge ${applied ? "" : job.status === "AWAITING_REVIEW" ? "wait" : "no"}` }, STATUSES[job.status]),
+        job.standing && h("span", { class: `badge ${standingClass(job.standing)}` }, STANDINGS[job.standing]),
         !applied && h("span", { class: "badge" }, matchText(job.match)),
         h("span", { class: "small soft" }, `Posted ${ago(job.posted_at)}`)),
       !applied && !job.reason_code && h("p", { class: "soft" }, job.match.why.join(" ")),
@@ -362,6 +398,7 @@ async function jobsPage(chosen) {
         !applied && job.status !== "AWAITING_REVIEW" && button("I already applied", decide("applied", "Mark this job as applied?"), "quiet"),
         applied && button("I did not apply", decide("undo"), "quiet"),
         ["SKIPPED_BY_USER", "FAILED"].includes(job.status) && button("Put back in the list", decide("retry"), "quiet")),
+      applied && answers(job, () => show(id)),
       facts && h("dl", { class: "facts" }, facts),
       job.notes.length > 0 && h("div", {}, h("h3", {}, "Worth knowing"), job.notes.map((note) => h("p", { class: "soft" }, note))),
       job.jd_text ? h("details", {}, h("summary", {}, "Full description"), h("p", { class: "jd" }, job.jd_text))
@@ -371,9 +408,59 @@ async function jobsPage(chosen) {
     detail.scrollTop = 0;
   }
 
+  /** What the company answered, by email or in another way. */
+  const answers = (job, again) => h("div", { class: "stack" }, h("h3", {}, "Their answers"),
+    job.replies.map((reply) => h("div", { class: "row spread" },
+      h("p", { class: "small" }, h("b", {}, STANDINGS[reply.kind]), ` ${ago(reply.received_at)}. `, reply.sender && `${reply.sender}: `, reply.subject),
+      button(reply.sender ? "Not about this job" : "Remove", async () => { await api("DELETE", `/replies/${reply.id}`); await again(); await load(); }, "quiet"))),
+    !job.replies.length && h("p", { class: "soft small" }, "None found so far."),
+    h("div", { class: "row" }, h("label", { class: "row small" }, "I heard from them:", h("select", {
+      onchange: press(async (event) => {
+        await api("POST", `/jobs/${job.id}/standing`, { kind: event.target.value }); await again(); await load();
+      }),
+    }, h("option", { value: "" }, "Choose"), ["TEST", "INTERVIEW", "OFFER", "REJECTED", "NONE"].map((kind) => h("option", { value: kind }, STANDINGS[kind])))),
+    button("Write a reminder", () => remind(job.id, again), "quiet")));
+
   let typing;
   search.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { page = 1; load().catch((e) => toast(e.message, true)); }, 250); });
   await load();
+}
+
+const KINDS = { ai: "AI jobs", data: "Data jobs", software: "Software jobs", other: "Other jobs" };
+
+async function insightsPage() {
+  const found = await api("GET", "/insights");
+  const { total } = found;
+  const share = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : "");
+  const table = (label, rows, name) => h("div", { class: "scroll" }, h("table", {},
+    h("thead", {}, h("tr", {}, [label, "Found", "Suitable", "Applied", "Answered", "Good news"].map((title) => h("th", { scope: "col" }, title)))),
+    h("tbody", {}, rows.map((row) => h("tr", {}, h("th", { scope: "row" }, name(row.name)),
+      [row.found, row.suitable, row.applied].map((value) => h("td", {}, value)),
+      h("td", {}, row.answered, " ", h("span", { class: "soft small" }, share(row.answered, row.applied))),
+      h("td", {}, row.good, " ", h("span", { class: "soft small" }, share(row.good, row.applied))))))));
+  const skills = (list, note) => h("div", { class: "skills" }, list.map((skill) => h("div", {},
+    h("div", { class: "row spread" }, h("b", {}, skill.skill), h("span", { class: "soft small num" }, note(skill))),
+    h("div", { class: "meter" }, bar((100 * skill.jobs) / found.jobs_read)))));
+  const of = (skill) => `${skill.jobs} of ${plural(found.jobs_read, "job")}`;
+  if (!total.found) {
+    fill(view, head("Insights"), h("section", { class: "card empty" }, h("h2", {}, "Nothing to show yet"),
+      h("p", {}, "After a search, this page shows which skills you miss most often and which sites bring answers."), button("Find new jobs", () => start("search"), "go")));
+    return;
+  }
+  fill(view, head("Insights", "What the jobs found so far say about your search."),
+    h("section", { class: "card stack" }, h("h2", {}, "Skills you miss most often"),
+      found.gaps.length ? [
+        h("p", { class: "soft" }, "Counted in jobs that suit you or failed only on skills. Learning the first ones opens the most jobs. If you already know one, add it to your skills in ", h("a", { href: "#settings" }, "Settings"), "."),
+        skills(found.gaps, (gap) => of(gap) + (gap.opens ? `, ${gap.opens} would suit you with it` : "")),
+      ] : h("p", { class: "soft" }, found.jobs_read ? "None. You have every skill these jobs ask for." : "No description has been checked yet.")),
+    found.strengths.length > 0 && h("section", { class: "card stack" }, h("h2", {}, "Your skills that are asked for most"), skills(found.strengths, of)),
+    h("section", { class: "card stack" }, h("h2", {}, "What leads to answers"),
+      total.applied ? h("p", { class: "soft" }, `You applied to ${plural(total.applied, "job")}. ${total.answered} got a real answer, ${total.good} of them a test, an interview or an offer.${total.applied < 20 ? " With so few, the numbers can still be chance." : ""}`)
+        : h("p", { class: "soft" }, "The last three columns fill up once you apply."),
+      table("Site", found.sites, portal), table("Kind of job", found.kinds, (kind) => KINDS[kind])),
+    found.left_out.length > 0 && h("section", { class: "card stack" }, h("h2", {}, "Why jobs were left out"),
+      h("dl", { class: "facts num" }, found.left_out.map(([reason, jobs]) => [h("dt", {}, REASONS[reason] ?? reason), h("dd", {}, jobs)])),
+      h("p", { class: "soft small" }, "If a reason surprises you, change it in ", h("a", { href: "#settings" }, "Settings"), ".")));
 }
 
 /** Edits a list of similar things, such as projects. `row` makes the fields of one of them. */
@@ -536,9 +623,9 @@ async function accountsPage() {
   fill(view, 
     head("Accounts", "Logins are encrypted and can only be read by your Windows user on this computer."),
     h("div", { class: "accounts" }, info.portals.map(site),
-      h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Gmail drafts"),
+      h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Gmail"),
         h("span", { class: `badge ${info.gmail ? "" : "no"}` }, info.gmail ? "Connected" : "Optional")),
-      h("p", { class: "soft small" }, "For jobs that want an email. It is put in your drafts with the resume, and you send it."),
+      h("p", { class: "soft small" }, "Puts emails in your drafts, which you send. Also looks for answers: only emails that name a company you applied to are read, on this computer, and they stay unread."),
       h("form", { class: "stack", onsubmit: press(async () => {
         await api("POST", "/gmail", { password: password.value });
         toast("Gmail works."); await accountsPage();
@@ -651,7 +738,7 @@ async function settingsPage() {
     number(config, "watched_within_days", "Published within (days)", "Companies leave jobs online for long. The limit in hours above is only for job sites.", { min: "1" })),
   group("Daily search",
     h("div", { class: "wide" }, h("label", { class: "check" }, isDaily, "Look for new jobs every day by itself, and prepare the best ones"),
-      h("p", { class: "hint" }, "Windows starts it while you are logged in to this computer. Browser windows open for some minutes; leave them alone. A message tells you when there is something new. It never applies to anything.")),
+      h("p", { class: "hint" }, "Windows starts it while you are logged in to this computer. Browser windows open for some minutes; leave them alone. If Gmail is connected, it looks for answers too. A message tells you when there is something new. It never applies to anything.")),
     h("label", {}, h("b", {}, "Time"), at, h("p", { class: "hint" }, "If the computer is off then, it runs as soon as you are back."))),
   group("Links to do first", tags(config, "priority_urls", "Job links", "They are opened before the jobs from the search, in this order.")),
   group("About you",
@@ -669,6 +756,7 @@ async function settingsPage() {
     number(config, "max_applications_per_day", "Applications per site and day", "More can get your account restricted.", required),
     number(config, "max_searches_per_run", "Roles searched each time", "The others follow next time.", required),
     number(config, "resumes_in_advance", "Resumes made in advance", "For the best jobs, when you press Prepare resumes. Each costs about $0.002.", required),
+    number(config, "follow_up_days", "Offer a reminder after (days)", "For applications that nobody answered.", { required: true, min: "1" }),
     number(config, "forms_at_once", "Forms filled side by side", "For jobs on company sites that have a finished resume. 1 means one by one.", { required: true, min: "1" }),
     h("label", {}, h("b", {}, "AI limit per day ($)"), h("input", { type: "number", min: "0", step: "0.1", required: true, value: Number(config.daily_ai_budget_usd),
       onchange: (event) => { config.daily_ai_budget_usd = event.target.value; } }), h("p", { class: "hint" }, "Work stops when it is reached."))),
@@ -693,7 +781,7 @@ async function showUpdate() {
   }));
 }
 
-const PAGES = { today: todayPage, jobs: jobsPage, resume: resumePage, answers: answersPage, accounts: accountsPage, settings: settingsPage };
+const PAGES = { today: todayPage, jobs: jobsPage, insights: insightsPage, resume: resumePage, answers: answersPage, accounts: accountsPage, settings: settingsPage };
 let leave;
 let visit = 0;
 

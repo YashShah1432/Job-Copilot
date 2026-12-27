@@ -11,6 +11,7 @@ from job_copilot import (
     commands,
     daily_commands,
     prepare_commands,
+    reply_commands,
     search_commands,
 )
 from job_copilot.console import say
@@ -66,10 +67,15 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="search and prepare without asking anything; what the daily search runs",
     )
+    mode.add_argument(
+        "--replies", action="store_true", help="look in your Gmail for answers from companies"
+    )
     mode.add_argument("--next", action="store_true", help="go through the jobs that were found")
     mode.add_argument("--fill", metavar="URL", help="fill in an application; you submit it")
     mode.add_argument(
-        "--gmail", action="store_true", help="save application emails in your Gmail drafts"
+        "--gmail",
+        action="store_true",
+        help="connect Gmail, for drafts and to look for answers",
     )
     mode.add_argument("--practice", action="store_true", help="try the form filler safely")
     parser.add_argument(
@@ -92,6 +98,8 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         return commands.make_general_resume()
     if args.confirm_points:
         return browser_commands.confirm_points()
+    if args.replies:
+        return reply_commands.check_replies()
     if args.daily:
         return daily_commands.run_daily()
     if work := _browser_work(args):

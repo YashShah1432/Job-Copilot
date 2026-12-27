@@ -2,19 +2,24 @@
 
 import json
 import logging
+import sqlite3
 import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from job_copilot.console import say, use_console
+from job_copilot.core.application_email import EmailError, load_gmail_account
 from job_copilot.core.database import utc_text
 from job_copilot.core.notification import notify
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.replies import GOOD_NEWS
+from job_copilot.core.resume import load_resume
 from job_copilot.core.run_lock import BusyError, RunLock
 from job_copilot.core.text import plural
 from job_copilot.packaged import LOG_NAME
 from job_copilot.prepare_commands import KNOWN_ERRORS, open_desk, prepare_jobs
+from job_copilot.reply_commands import LABELS, look_for_replies
 from job_copilot.search_commands import ALL, find_jobs
 
 _LOG = logging.getLogger(__name__)
@@ -54,20 +59,24 @@ class DailyResult:
     prepared: int
     has_problems: bool
     lines: list[str]
+    answers: list[str] = field(default_factory=list)  # such as "Acme: interview"
 
     @property
     def title(self) -> str:
+        if self.answers:
+            return "; ".join(self.answers[:2])
         return f"{plural(self.new, 'new job')} for you" if self.new else "No new jobs today"
 
     @property
     def text(self) -> str:
+        new = f"{plural(self.new, 'new job')}." if self.new and self.answers else ""
         ready = f"{plural(self.prepared, 'job')} ready with a resume." if self.prepared else ""
         problem = (
             "Something needs you, for example a site where you must log in again."
             if self.has_problems
             else ""
         )
-        return " ".join(filter(None, [ready, problem, "Open JobCopilot to go on."]))
+        return " ".join(filter(None, [new, ready, problem, "Open JobCopilot to go on."]))
 
 
 def run_daily() -> int:
@@ -84,7 +93,7 @@ def run_daily() -> int:
                 return 1
             time.sleep(CHECK_SECONDS)
     _save(data_dir, result)
-    if result.new or result.has_problems:
+    if result.new or result.answers or result.has_problems:
         notify(result.title, result.text)
     return 1 if result.has_problems else 0
 
@@ -93,11 +102,14 @@ def _search_and_prepare(data_dir: Path) -> DailyResult:
     started = utc_text()
     listener = Unattended()
     new, prepared, has_problems = 0, 0, False
+    answers: list[str] = []
     with use_console(listener):
         try:
             has_problems = find_jobs(ALL) != 0
             has_problems = prepare_jobs() != 0 or has_problems
             with open_desk() as desk:
+                answers, could_read = _read_answers(desk.conn, data_dir)
+                has_problems = has_problems or not could_read
                 jobs = {row["id"]: row for row in desk.waiting()}
                 new = sum(row["created_at"] >= started for row in jobs.values())
                 prepared = sum(
@@ -111,7 +123,19 @@ def _search_and_prepare(data_dir: Path) -> DailyResult:
             _LOG.exception("The daily search failed")
             say(f"Something went wrong. {data_dir / LOG_NAME} shows the details.")
             has_problems = True
-    return DailyResult(utc_text(), new, prepared, has_problems, listener.lines)
+    return DailyResult(utc_text(), new, prepared, has_problems, listener.lines, answers)
+
+
+def _read_answers(conn: sqlite3.Connection, data_dir: Path) -> tuple[list[str], bool]:
+    """The good news in the user's mail, and whether it could be read. Only if it is connected."""
+    try:
+        account = load_gmail_account(data_dir, load_resume(data_dir).contact.email)
+        found = look_for_replies(conn, account) if account else []
+    except EmailError as error:
+        say(error)
+        return [], False
+    news = [reply for reply in found if reply.kind in GOOD_NEWS]
+    return [f"{reply.application.company}: {LABELS[reply.kind]}" for reply in news], True
 
 
 def _save(data_dir: Path, result: DailyResult) -> None:

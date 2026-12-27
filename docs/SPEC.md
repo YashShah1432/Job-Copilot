@@ -126,7 +126,7 @@ cannot be automated, hand it to the user and carry on with the run.
 - Off until the user turns it on in Settings and picks a time. It is a task in Windows' Task Scheduler
   (`core/schedule.py`) that runs as the user, without extra rights, while they are logged in. If the computer was
   off or asleep, it runs when that ends.
-- It runs `--search`, then `--prepare`, in the usual visible windows. Every question gets the answer that changes
+- It runs `--search`, then `--prepare`, in the usual visible windows, then `--replies` if Gmail is connected. Every question gets the answer that changes
   nothing, so a login or robot check waits for the user. It never opens an application form.
 - Its result is kept in `daily.json` for the Today page. A Windows notification appears only if there is a new
   suitable job or something needs the user.
@@ -166,6 +166,25 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   was sent or the user says so. What they type into empty fields is read until then, and remembered.
 - Any other skipped job can be continued with "Apply anyway".
 - Without confirmed resume points, it only reads and checks the job.
+
+### Answers and reminders (`--replies`)
+- Reads the user's Gmail over IMAP, opened read-only, so emails stay unread and nothing is moved. It searches
+  only for the names of companies the user applied to in the last 90 days.
+- Fixed rules in `core/replies.py` decide what an email says: received, test, interview, offer, rejected, or that
+  somebody at the company wrote. "If you are selected, we will invite you" is no invitation. No AI is asked.
+- Kept are the sender, subject, time and meaning, never the text. An email belongs to the application whose title
+  it names, or else to the last one at that company before it.
+- An answer to a job that is still `AWAITING_REVIEW` proves that it was sent, if the email names its title.
+- The user can say that an email is about something else, or enter what they heard by phone.
+- **Reminder:** without a real answer for `follow_up_days` (default 7), the dashboard offers to write a short email
+  with fixed words and the resume that was sent. It goes to the drafts, once per job. The user sends it.
+
+### Insights
+- `core/insights.py` works everything out from the saved jobs, without AI.
+- **Missing skills** are counted in jobs that suit the user or failed only on skills. First come the ones that
+  alone would have made a job suitable. For "Java or Go", each counts, since one of them is enough.
+- **Results** per site and per kind of job (AI, data, software, as in the resume's directions): found, suitable,
+  applied, answered, and good news (test, interview or offer).
 
 ### Sessions
 - The user logs in by hand in the visible browser (`--login`); the session is then saved in
@@ -378,6 +397,18 @@ CREATE TABLE job_events (             -- status history
   status TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
 );
 
+CREATE TABLE replies (                -- what companies answered; without the text of the email
+  id INTEGER PRIMARY KEY,
+  job_id INTEGER REFERENCES jobs(id), -- NULL: about something else, says the user
+  message_id TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL, sender TEXT NOT NULL, subject TEXT NOT NULL, received_at TEXT NOT NULL
+);
+
+CREATE TABLE follow_ups (             -- reminders that were written or not wanted
+  job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+  drafted INTEGER NOT NULL, decided_at TEXT NOT NULL
+);
+
 CREATE TABLE searches (               -- when each job title was last searched
   portal TEXT NOT NULL, title TEXT NOT NULL, searched_at TEXT NOT NULL,
   PRIMARY KEY (portal, title)
@@ -405,7 +436,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/overview` | Counts, today's applications and AI cost, and what is still to set up |
 | `GET /api/update`; `POST /api/restart` | Whether the program changed since it was started; start it again in the same window, 409 during a run |
 | `GET /api/run?after=n` | State, open question, and messages from number n; asked every second in a run |
-| `POST /api/run` | Start `search`, `prepare`, `next`, `apply`, `login` or `practice`; 409 if one is running |
+| `POST /api/run` | Start `search`, `prepare`, `replies`, `next`, `apply`, `login` or `practice`; 409 if one is running |
 | `POST /api/run/{answer,stop}` | Answer the open question; stop the run |
 | `GET /api/jobs?view=&q=&page=` | List jobs |
 | `GET /api/jobs/{id}` | JD, verification result, resumes, history |
@@ -414,6 +445,9 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/resumes/{id}.pdf` | A tailored resume |
 | `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
 | `GET, PUT /api/daily` | When the daily search runs, or `null` for off, and its last result |
+| `GET /api/insights` | Missing skills, results per site and kind of job, why jobs were left out |
+| `GET /api/replies`; `DELETE /api/replies/{id}` | Last answers and silent applications; an email about something else |
+| `POST /api/jobs/{id}/standing`, `/reminder` | What the user heard; write a reminder, or `dismiss` it |
 | `GET /api/companies`; `POST /api/companies/find` | Suggested career pages; look one up by name or link |
 | `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |
 | `PUT /api/resume/experience/{n}` | Correct and confirm the points of one job |
@@ -445,5 +479,5 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 9. Other portals one at a time (Hirist, Instahyre, Indeed, Unstop and Y Combinator done, six set aside), then Greenhouse links, Workday and Keka (done)
 10. Windows packaging, with its own window (Chromium downloaded on first run) (done)
 11. Less work per application and more insight, one at a time: companies to watch, match score, jobs
-    prepared in advance, noticing sent applications and daily search (done), replies and follow-ups, skill gaps and
+    prepared in advance, noticing sent applications, daily search, replies and follow-ups, skill gaps and
     results, cover letter and interview sheet, more kinds of forms

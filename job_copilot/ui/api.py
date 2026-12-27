@@ -4,6 +4,7 @@ import contextlib
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing
+from dataclasses import asdict
 from datetime import UTC, datetime
 from datetime import time as clock
 from pathlib import Path
@@ -25,11 +26,13 @@ from job_copilot.core.budget import AiBudget
 from job_copilot.core.company_boards import SUGGESTIONS, BoardError, FoundBoard, find_boards
 from job_copilot.core.database import DATABASE_NAME, open_database, transaction, utc_text
 from job_copilot.core.health import code_state
+from job_copilot.core.insights import insights
 from job_copilot.core.job_list import VIEWS, export_csv, job_details, list_jobs
 from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.match_score import Match, best_first, match
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.replies import ReplyKind, ReplyStore
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
 from job_copilot.core.resume_versions import (
     Versions,
@@ -43,6 +46,7 @@ from job_copilot.core.settings import Config, Profile, filter_hash, load_setting
 from job_copilot.core.vault import SessionVault, VaultError
 from job_copilot.daily_commands import last_result
 from job_copilot.prepare_commands import find_prepared_resume, is_checked, prepare_jobs
+from job_copilot.reply_commands import check_replies, write_follow_up
 from job_copilot.search_commands import ALL, find_jobs, oldest_allowed
 from job_copilot.ui.runs import AlreadyRunningError, Runner
 
@@ -50,7 +54,7 @@ router = APIRouter(prefix="/api")
 
 
 class Start(BaseModel):
-    task: Literal["search", "prepare", "next", "apply", "login", "practice"]
+    task: Literal["search", "prepare", "replies", "next", "apply", "login", "practice"]
     target: str = ""
 
 
@@ -61,6 +65,14 @@ class Answer(BaseModel):
 
 class Decision(BaseModel):
     decision: Literal["applied", "skip", "retry", "undo"]
+
+
+class Standing(BaseModel):
+    kind: ReplyKind
+
+
+class Reminder(BaseModel):
+    decision: Literal["draft", "dismiss"]
 
 
 class Points(BaseModel):
@@ -216,6 +228,7 @@ def start_run(request: Request, start: Start) -> dict[str, Any]:
     tasks: dict[str, Callable[[], int]] = {
         "search": lambda: find_jobs(ALL),
         "prepare": prepare_jobs,
+        "replies": check_replies,
         "next": apply_to_next,
         "apply": lambda: apply_to_job(target),
         "login": lambda: log_in(target),
@@ -289,6 +302,59 @@ def decide(job_id: int, decision: Decision) -> dict[str, Any]:
         else:
             store.set_status(job_id, _DECISIONS[decision.decision], detail="your decision")
         return job_details(conn, job_id)
+
+
+@router.get("/insights")
+def read_insights() -> dict[str, Any]:
+    """Missing skills, and which sites and kinds of jobs lead to answers."""
+    with _database() as conn:
+        return asdict(insights(conn, _config(), _profile()))
+
+
+@router.get("/replies")
+def replies() -> dict[str, Any]:
+    """The last answers, and the applications that nobody answered for a while."""
+    with _database() as conn:
+        store = ReplyStore(conn)
+        silent = store.to_follow_up(_config().follow_up_days, datetime.now(UTC))
+        return {
+            "latest": store.latest(),
+            "silent": [
+                {
+                    "job_id": application.job_id,
+                    "company": application.company,
+                    "title": application.title,
+                    "applied_at": application.applied_at.isoformat(),
+                }
+                for application in silent
+            ],
+        }
+
+
+@router.post("/jobs/{job_id}/standing")
+def set_standing(job_id: int, standing: Standing) -> dict[str, Any]:
+    """What the user heard from the company in another way, such as by phone."""
+    with _database() as conn:
+        ReplyStore(conn).set_by_user(job_id, standing.kind)
+        return job_details(conn, job_id)
+
+
+@router.delete("/replies/{reply_id}")
+def detach_reply(reply_id: int) -> dict[str, Any]:
+    """An email that is not about this job."""
+    with _database() as conn:
+        ReplyStore(conn).detach(reply_id)
+    return replies()
+
+
+@router.post("/jobs/{job_id}/reminder")
+def remind(job_id: int, reminder: Reminder) -> dict[str, Any]:
+    """Write an email that asks for news, for the user to send, or do not mention it again."""
+    with _database() as conn:
+        if reminder.decision == "dismiss":
+            ReplyStore(conn).close_follow_up(job_id, drafted=False)
+            return {"in_gmail": False, "path": "", "to": ""}
+        return asdict(write_follow_up(conn, get_user_data_dir(), job_id))
 
 
 @router.get("/resumes/{resume_id}.pdf")

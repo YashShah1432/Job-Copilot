@@ -61,10 +61,12 @@ def build_email(
 ) -> EmailMessage:
     email = EmailMessage()
     email["From"] = formataddr((name, sender))
-    email["To"] = to
+    if to:
+        email["To"] = to
     email["Subject"] = " ".join(subject.split())
     email.set_content(body)
-    email.add_attachment(resume, maintype="application", subtype="pdf", filename=file_name)
+    if resume:
+        email.add_attachment(resume, maintype="application", subtype="pdf", filename=file_name)
     return email
 
 

@@ -367,7 +367,7 @@ def _check_pay(jd_text: str, config: Config) -> None:
         )
 
 
-def _skill(name: str) -> str:
+def usual_name(name: str) -> str:
     """One spelling for "React.js", "ReactJS" and "React"; "REST APIs" and "REST API"."""
     text = normalise(name)
     text = _SKILL_ALIASES.get(text, text)
@@ -381,7 +381,7 @@ def _skill(name: str) -> str:
 def skill_names(skill: str) -> set[str]:
     """The normalised names a text can use for a skill, such as "machine learning" and "ml"."""
     name = normalise(skill.partition(" (")[0])
-    names = {name, name.removesuffix("s"), _skill(name), f"{_skill(name)}js"}  # "ReactJS"
+    names = {name, name.removesuffix("s"), usual_name(name), f"{usual_name(name)}js"}  # "ReactJS"
     return names | {other for other, usual in _SKILL_ALIASES.items() if usual in names}
 
 
@@ -393,14 +393,14 @@ def asks_for(jd_text: str, skill: str) -> bool:
 
 def missing_skills(needs: list[AnyOfSkills], profile: Profile) -> list[str]:
     """The required skills that the profile does not have, each with its alternatives."""
-    held = [_skill(skill) for skill in profile.skills]
+    held = [usual_name(skill) for skill in profile.skills]
 
     def has(group: AnyOfSkills) -> bool:
         return any(
             contains_phrase(wanted, mine)
             or contains_phrase(mine, wanted)
             or wanted.replace(" ", "") == mine.replace(" ", "")  # "PowerQuery", "Power Query"
-            for wanted in map(_skill, group.any_of)
+            for wanted in map(usual_name, group.any_of)
             for mine in held
         )
 

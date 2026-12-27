@@ -65,6 +65,8 @@ class Config(_Settings):
     resumes_in_advance: int = Field(default=5, ge=0)
     # Prepared applications on company sites that are filled in side by side. 1 means one by one.
     forms_at_once: int = Field(default=5, ge=1, le=10)
+    # Days without an answer before the dashboard offers to write a reminder.
+    follow_up_days: int = Field(default=7, ge=1)
     daily_ai_budget_usd: Decimal = Field(default=Decimal(1), ge=0)
     priority_urls: list[str] = []
     # Links of companies' lists of openings, on Greenhouse, Lever, Ashby or SmartRecruiters.
@@ -157,6 +159,7 @@ def filter_hash(config: Config, profile: Profile) -> str:
             "max_searches_per_run",
             "resumes_in_advance",
             "forms_at_once",
+            "follow_up_days",
         },
     )
     data = json.dumps([filters, profile.model_dump(mode="json")], sort_keys=True)

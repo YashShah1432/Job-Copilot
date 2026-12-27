@@ -78,6 +78,22 @@ MIGRATIONS = (
     """
     UPDATE jobs SET posted_at = posted_at || 'T00:00:00+00:00' WHERE length(posted_at) = 10;
     """,
+    # Without a job: an email that the user says is about something else.
+    """
+    CREATE TABLE replies (
+      id INTEGER PRIMARY KEY,
+      job_id INTEGER REFERENCES jobs(id),
+      message_id TEXT NOT NULL UNIQUE,
+      kind TEXT NOT NULL,
+      sender TEXT NOT NULL, subject TEXT NOT NULL, received_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_replies_job ON replies(job_id);
+
+    CREATE TABLE follow_ups (
+      job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+      drafted INTEGER NOT NULL, decided_at TEXT NOT NULL
+    );
+    """,
 )
 
 

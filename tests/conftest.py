@@ -63,6 +63,7 @@ def site(browser: Browser, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable
     monkeypatch.setattr(job_page, "JOB_WAIT_SECONDS", 1)
     context = browser.new_context()
     context.set_default_timeout(5000)
+    context.set_default_navigation_timeout(20_000)  # many tests can run at once
     pages: dict[str, str] = {}
 
     def answer(route: Route) -> None:

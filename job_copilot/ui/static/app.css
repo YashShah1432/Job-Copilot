@@ -58,6 +58,8 @@ button:disabled { opacity: .5; cursor: default; }
 :is(button, a, input, textarea, select, summary):focus-visible { outline: 3px solid #1c7a4f80;
   outline-offset: 2px; }
 header :focus-visible { outline-color: var(--lime); }
+select { min-height: 40px; padding: .4rem .7rem; font: inherit; color: inherit; background: var(--field);
+  border: 1.5px solid var(--line); border-radius: 12px; }
 input:not([type=checkbox]), textarea { width: 100%; min-height: 44px; padding: .55rem .85rem; font: inherit;
   color: inherit; background: var(--field); border: 1.5px solid var(--line); border-radius: 14px; }
 textarea { resize: vertical; line-height: 1.5; field-sizing: content; }
@@ -84,6 +86,8 @@ label b, .label { display: block; margin-bottom: .3rem; font-weight: 600; }
   align-items: start; }
 .now { padding: 2rem; min-height: 21rem; display: grid; gap: 1.25rem; align-content: start; }
 .now h1 { font-size: 2.4rem; }
+.news { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1.25rem; align-items: start; }
+.news:empty { display: none; }
 .now.waiting { background: var(--warm); }
 .question { font-size: 1.35rem; font-weight: 600; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere;
   text-wrap: pretty; }
@@ -101,6 +105,12 @@ label b, .label { display: block; margin-bottom: .3rem; font-weight: 600; }
 .meter { height: 12px; margin-top: .35rem; border-radius: 6px; background: #d3dfd0; overflow: hidden; }
 .meter i { display: block; height: 100%; min-width: 3px; background: var(--go); }
 .num { font-variant-numeric: tabular-nums; }
+.skills { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem 2.5rem; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: .55rem .75rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child { padding-left: 0; text-align: left; }
+thead th { color: var(--soft); font-size: .875rem; font-weight: 600; }
 .todo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem 1rem; align-items: center; }
 .todo + .todo { padding-top: 1rem; border-top: 1px solid var(--line); }
 

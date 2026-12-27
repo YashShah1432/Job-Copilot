@@ -133,6 +133,23 @@ Verification. Paste the password in the terminal. It is tested and saved in encr
 
 Without it, the email is shown in the terminal and saved in `~/.job-copilot/emails`.
 
+## Insights
+
+The Insights page of the dashboard shows which skills you miss most often, which sites and kinds of jobs bring
+answers, and why jobs were left out.
+
+## Answers from companies
+
+With Gmail connected, JobCopilot can look for interview calls, tests and rejections:
+
+```powershell
+uv run job-copilot --replies
+```
+
+It only reads emails that name a company you applied to, on your computer and without changing them. The
+dashboard shows the result with each job. If nobody answers for a week, it offers to write a short reminder.
+It is put in your drafts, and you send it.
+
 ## Fill in an application form directly
 
 First confirm the resume points that were drafted for you. Until then every resume is marked `DRAFT_`

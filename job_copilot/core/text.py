@@ -42,16 +42,19 @@ class _TextParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.parts: list[str] = []
+        self._is_code = False
 
     def handle_starttag(self, tag: str, attrs: object) -> None:
+        self._is_code = tag in ("style", "script")
         if tag in self._BREAKS:
             self.parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
-        self.handle_starttag(tag, None)
+        self.handle_starttag("" if tag in ("style", "script") else tag, None)
 
     def handle_data(self, data: str) -> None:
-        self.parts.append(data)
+        if not self._is_code:
+            self.parts.append(data)
 
 
 def html_to_text(markup: str) -> str:

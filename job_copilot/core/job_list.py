@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from job_copilot.core.jobs import JobStatus
+from job_copilot.core.replies import ReplyStore
 
 PAGE_SIZE = 50
 VIEWS: dict[str, tuple[JobStatus, ...]] = {
@@ -49,7 +50,11 @@ def list_jobs(
         f" ORDER BY {order} LIMIT ? OFFSET ?",
         (*values, *values[len(statuses) + 1 :], page_size, (page - 1) * page_size),
     ).fetchall()
-    jobs = [dict(row) | _sources(conn, row["id"]) for row in rows]
+    replies = ReplyStore(conn)
+    jobs = [
+        dict(row) | _sources(conn, row["id"]) | {"standing": replies.standing(row["id"])}
+        for row in rows
+    ]
     return {"total": total, "pages": max(1, -(-total // page_size)), "jobs": jobs}
 
 
@@ -66,6 +71,8 @@ def job_details(conn: sqlite3.Connection, job_id: int) -> dict[str, Any]:
         "SELECT id, created_at FROM tailored_resumes WHERE job_id = ? ORDER BY id DESC",
         job_id,
     )
+    replies = ReplyStore(conn)
+    job["replies"], job["standing"] = replies.of_job(job_id), replies.standing(job_id)
     job["events"] = _all(
         conn,
         "SELECT status, detail, created_at FROM job_events WHERE job_id = ? ORDER BY id",
@@ -75,7 +82,16 @@ def job_details(conn: sqlite3.Connection, job_id: int) -> dict[str, Any]:
 
 
 def export_csv(conn: sqlite3.Connection) -> str:
-    fields = ["company", "title", "location", "status", "reason_code", "posted_at", "updated_at"]
+    fields = [
+        "company",
+        "title",
+        "location",
+        "status",
+        "standing",
+        "reason_code",
+        "posted_at",
+        "updated_at",
+    ]
     fields += ["portals", "url"]
     text = io.StringIO()
     writer = csv.DictWriter(text, fields, extrasaction="ignore")

@@ -9,6 +9,7 @@ import webbrowser
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from datetime import time as clock
 from pathlib import Path
 from typing import Any
@@ -144,6 +145,65 @@ def test_the_daily_search_is_turned_on_and_off(
     assert chosen[-1] == clock(8, 30)
     assert client.put("/api/daily", json={"time": "late"}).status_code == 422
     assert client.put("/api/daily", json={"time": None}).json()["time"] is None
+
+
+def test_answers_and_reminders(client: TestClient, data_dir: Path) -> None:
+    client.post("/api/jobs/2/decision", json={"decision": "applied"})
+    assert client.get("/api/replies").json() == {"latest": [], "silent": []}
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        long_ago = (datetime.now(UTC) - timedelta(days=9)).isoformat(timespec="seconds")
+        conn.execute("UPDATE job_events SET created_at = ? WHERE job_id = 2", (long_ago,))
+    [silent] = client.get("/api/replies").json()["silent"]
+    assert silent["job_id"] == 2
+
+    written = client.post("/api/jobs/2/reminder", json={"decision": "draft"}).json()
+    assert not written["in_gmail"]
+    assert Path(written["path"]).is_relative_to(data_dir)
+    assert client.get("/api/replies").json()["silent"] == []
+    assert client.post("/api/jobs/1/reminder", json={"decision": "draft"}).status_code == 422
+
+    job = client.post("/api/jobs/2/standing", json={"kind": "INTERVIEW"}).json()
+    assert job["standing"] == "INTERVIEW"
+    applied = client.get("/api/jobs", params={"view": "applied"}).json()["jobs"]
+    assert applied[0]["standing"] == "INTERVIEW"
+    assert client.get("/api/replies").json()["latest"][0]["job_id"] == 2
+    assert client.delete(f"/api/replies/{job['replies'][0]['id']}").json()["latest"] == []
+    assert client.delete("/api/replies/99").status_code == 404
+    assert client.post("/api/jobs/2/standing", json={"kind": "HIRED"}).status_code == 422
+
+
+def test_answers_are_shown_and_corrected_on_the_page(
+    address: tuple[str, Runner], browser: Browser, data_dir: Path
+) -> None:
+    url, _ = address
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        JobStore(conn).set_status(2, JobStatus.APPLIED)
+        long_ago = (datetime.now(UTC) - timedelta(days=9)).isoformat(timespec="seconds")
+        conn.execute("UPDATE job_events SET created_at = ? WHERE job_id = 2", (long_ago,))
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    expect(page.get_by_role("heading", name="Ask for news?")).to_be_visible()
+    page.get_by_role("button", name="Write a reminder").click()
+    expect(page.locator("#toast")).to_contain_text("It is saved as")
+    expect(page.get_by_role("heading", name="Ask for news?")).to_be_hidden()
+
+    page.goto(f"{url}/#jobs/applied")
+    page.get_by_label("I heard from them:").select_option("INTERVIEW")
+    expect(page.locator(".detail .badge", has_text="Interview")).to_be_visible()
+    expect(page.locator(".list")).to_contain_text("Interview")
+    page.get_by_role("button", name="Remove").click()
+    expect(page.locator(".detail")).to_contain_text("None found so far.")
+    page.close()
+
+
+def test_insights_are_empty_at_first_and_then_count(client: TestClient) -> None:
+    found = client.get("/api/insights").json()
+    assert found["total"]["found"] == 3
+    assert found["total"]["applied"] == 0
+    client.post("/api/jobs/2/decision", json={"decision": "applied"})
+    client.post("/api/jobs/2/standing", json={"kind": "TEST"})
+    total = client.get("/api/insights").json()["total"]
+    assert (total["applied"], total["answered"], total["good"]) == (1, 1, 1)
 
 
 def test_a_site_set_aside_is_not_listed(client: TestClient) -> None:
@@ -535,7 +595,12 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
     expect(page.get_by_role("button", name="Start applying")).to_be_visible()
     assert answers == ["no"]
 
-    texts = {"answers": "No answers yet", "accounts": "Gmail drafts", "settings": "Jobs you want"}
+    texts = {
+        "insights": "What leads to answers",
+        "answers": "No answers yet",
+        "accounts": "Groq (AI)",
+        "settings": "Jobs you want",
+    }
     for name, text in ({"resume": "Please check"} | texts).items():
         page.goto(f"{url}/#{name}")
         expect(page.get_by_text(text, exact=True)).to_be_visible()
