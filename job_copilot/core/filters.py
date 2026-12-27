@@ -114,6 +114,8 @@ _COUNTRY_ALIASES = {
     "us": "united states",
     "usa": "united states",
 }
+# "Remote (US)" is only for people who live there. India is the only country searched for.
+_REMOTE_ABROAD = re.compile(r"\s*Remote \((?:.*\W)?(?!IN\b)[A-Z]{2}\)\s*")
 _ANYWHERE_WORDS = frozenset(
     ("across", "all", "any", "anywhere", "cities", "in")
     + ("location", "locations", "multiple", "over", "pan")
@@ -296,6 +298,8 @@ def _check_workplace(needs: Workplace, listing: Listing, config: Config, notes: 
 
     places = needs.locations or ([listing.location] if listing.location else [])
     shown = ", ".join(places)
+    if listing.location and all(map(_REMOTE_ABROAD.fullmatch, listing.location.split(" / "))):
+        raise _Mismatch(Reason.LOCATION_MISMATCH, f"The job is in {listing.location}.")
     if mode == "Remote" or (not mode and any(work_mode(place) == "Remote" for place in places)):
         if places:
             notes.append(f"Remote; check any location limits ({shown}).")

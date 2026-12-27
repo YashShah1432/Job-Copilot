@@ -209,6 +209,23 @@ def test_location_and_work_mode() -> None:
     assert jd_reason(card=listing(location="Chennai", work_mode="Work from home")) is None
 
 
+@pytest.mark.parametrize(
+    ("location", "fits"),
+    [
+        ("Remote (US)", False),
+        ("Remote (US; CA) / Remote (San Francisco, CA, US)", False),
+        ("India / Remote (US)", True),
+        ("Remote (US) / Remote (Bengaluru, KA, India)", True),
+        ("Remote (IN)", True),
+        ("Remote (Pune)", True),
+        ("Remote", True),
+    ],
+)
+def test_remote_jobs_only_for_people_in_another_country(location: str, fits: bool) -> None:
+    card = listing(location=location, work_mode="Remote")
+    assert jd_reason(card=card) == (None if fits else Reason.LOCATION_MISMATCH)
+
+
 def test_authorisation_and_notice() -> None:
     usa = Authorisation(countries=["United States"], quote="q")
     assert jd_reason(authorisation=usa) == Reason.AUTHORISATION_MISMATCH
