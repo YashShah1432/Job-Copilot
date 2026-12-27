@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field, SecretStr
 from job_copilot.ai.groq_client import AiError, load_ai_settings, save_api_key
 from job_copilot.ai.resume_tailor import MAX_PROJECTS
 from job_copilot.apply_commands import apply_to_job, apply_to_next
-from job_copilot.automation.job_search import SEARCH_PAGES
 from job_copilot.browser_commands import log_in, practise
 from job_copilot.commands import initialise, save_gmail_login
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
@@ -137,7 +136,6 @@ def overview() -> dict[str, Any]:
                 {
                     "key": portal,
                     "enabled": portal in config.enabled_portals,
-                    "has_search": portal in SEARCH_PAGES,
                     "logged_in": vault.has(portal),
                     "started_today": len(store.started_today(portal)),
                 }

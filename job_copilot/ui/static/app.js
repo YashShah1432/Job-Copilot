@@ -202,7 +202,7 @@ async function todayPage() {
   }
 
   function drawSide() {
-    const sites = info.portals.filter((p) => p.enabled && p.has_search);
+    const sites = info.portals.filter((p) => p.enabled);
     const share = Math.min(100, info.ai_limit ? (100 * info.ai_spent) / info.ai_limit : 100);
     const counts = info.counts;
     fill(side, 
@@ -237,7 +237,7 @@ async function todayPage() {
         `Some points for ${info.unconfirmed.join(" and ")} were drafted for you. Applying starts once you confirm them.`, "Check them", "#resume"),
       info.new_versions > 0 && todo("Check the texts for different jobs",
         "They let your resume sound like each job. They are used once you confirm them.", "Check them", "#resume"),
-      !info.portals.some((p) => p.enabled && p.has_search && p.logged_in)
+      !info.portals.some((p) => p.enabled && p.logged_in)
         && todo("Log in to your job sites", "Once per site. You log in yourself, in a browser window.", "Log in", "#accounts"),
     ].filter(Boolean);
     fill(setup, h("h2", {}, "Before you can apply"), ...steps);
@@ -510,12 +510,10 @@ async function accountsPage() {
       h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, p.logged_in ? "Logged in" : "Not logged in")),
     h("p", { class: "soft small" }, p.logged_in ? "Log in again only if the site logged you out."
       : "A browser window opens with the site's own login page. Log in there with your email, not with Google. JobCopilot never sees your password."),
-    h("div", {}, button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in || !p.has_search ? "" : "go")));
-  const ready = info.portals.filter((p) => p.has_search);
-  const later = info.portals.filter((p) => !p.has_search);
+    h("div", {}, button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in ? "" : "go")));
   fill(view, 
     head("Accounts", "Logins are encrypted and can only be read by your Windows user on this computer."),
-    h("div", { class: "accounts" }, ready.map(site),
+    h("div", { class: "accounts" }, info.portals.map(site),
       h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Gmail drafts"),
         h("span", { class: `badge ${info.gmail ? "" : "no"}` }, info.gmail ? "Connected" : "Optional")),
       h("p", { class: "soft small" }, "For jobs that want an email. It is put in your drafts with the resume, and you send it."),
@@ -535,10 +533,7 @@ async function accountsPage() {
       }) },
       h("label", {}, h("b", {}, info.ai_ready ? "New API key" : "API key"), groqKey),
       h("p", { class: "hint" }, "Starts with gsk_. Make one on ", h("a", { href: "https://console.groq.com/keys", target: "_blank", rel: "noopener noreferrer" }, "Groq's key page"), "."),
-      h("div", {}, h("button", {}, info.ai_ready ? "Replace" : "Save"))))),
-    h("div", {}, h("h2", {}, "More sites"),
-      h("p", { class: "soft" }, "Their job search is still being built, one site at a time. If you have an account, you can already log in.")),
-    h("div", { class: "accounts" }, later.map(site)));
+      h("div", {}, h("button", {}, info.ai_ready ? "Replace" : "Save"))))));
 }
 
 function tagEditor(values, label) {
@@ -558,7 +553,6 @@ function tagEditor(values, label) {
 
 async function settingsPage() {
   const [config, profile, info] = await Promise.all([api("GET", "/config"), api("GET", "/profile"), api("GET", "/overview")]);
-  const searched = info.portals.filter((p) => p.has_search).map((p) => portal(p.key)).join(", ");
   const tags = (data, key, label, hint) => h("div", { class: "wide" }, h("div", { class: "label" }, label), tagEditor(data[key], label), hint && h("p", { class: "hint" }, hint));
   const number = (data, key, label, hint, options = {}) => h("label", {}, h("b", {}, label), h("input", {
     type: "number", min: options.min ?? "0", step: options.step ?? "1", value: data[key] === null ? "" : Math.round(Number(data[key]) * (options.scale ?? 1) * 100) / 100,
@@ -610,7 +604,7 @@ async function settingsPage() {
     number(config, "max_searches_per_run", "Roles searched each time", "The others follow next time.", required),
     h("label", {}, h("b", {}, "AI limit per day ($)"), h("input", { type: "number", min: "0", step: "0.1", required: true, value: Number(config.daily_ai_budget_usd),
       onchange: (event) => { config.daily_ai_budget_usd = event.target.value; } }), h("p", { class: "hint" }, "Work stops when it is reached."))),
-  group("Sites", h("p", { class: "wide soft" }, `Searched so far: ${searched}. The others follow one at a time.`), h("div", { class: "wide row checks" }, info.portals.map(({ key }) => check(portal(key), config.enabled_portals.includes(key), toggle(config.enabled_portals, key))))),
+  group("Sites", h("p", { class: "wide soft" }, "Find new jobs looks on the sites you tick here."), h("div", { class: "wide row checks" }, info.portals.map(({ key }) => check(portal(key), config.enabled_portals.includes(key), toggle(config.enabled_portals, key))))),
   h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings"))));
 }
 

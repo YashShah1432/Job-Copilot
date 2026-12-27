@@ -466,6 +466,10 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
         body = page.locator("main").inner_text()
         assert not any(leak in body for leak in ("[object", "null", "undefined", "false", "NaN"))
 
+    page.goto(f"{url}/#accounts")
+    expect(page.get_by_role("heading", name="Indeed")).to_be_visible()
+    assert "being built" not in page.locator("main").inner_text()
+
     # A job from a stranger is shown as text and never runs.
     page.goto(f"{url}/#jobs")
     page.get_by_role("button", name="onerror").click()
