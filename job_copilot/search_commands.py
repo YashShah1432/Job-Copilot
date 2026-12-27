@@ -33,6 +33,7 @@ from job_copilot.core.filters import (
 )
 from job_copilot.core.job_url import SET_ASIDE, external_id_from_url
 from job_copilot.core.jobs import JobPosting, JobStore
+from job_copilot.core.match_score import best_first
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings
 from job_copilot.core.vault import SessionVault, VaultError
@@ -304,9 +305,11 @@ def oldest_allowed(config: Config) -> datetime | None:
 def show_waiting(store: JobStore, config: Config, profile: Profile) -> None:
     rows = store.waiting(filter_hash(config, profile), oldest_allowed(config))
     jobs = {row["id"]: row for row in rows}
-    say(f"\n{len(jobs)} job(s) waiting. Their descriptions have not all been checked yet.")
-    for job in list(jobs.values())[:MAX_SHOWN]:
-        say(f"  {job['title']}, {job['company']}, {job['location']} ({job['portal']})")
+    say(f"\n{len(jobs)} job(s) waiting, the best match first.")
+    rated = best_first(jobs.values(), config, profile, datetime.now(UTC))
+    for job, found in rated[:MAX_SHOWN]:
+        place = f"{job['title']}, {job['company']}, {job['location']} ({job['portal']})"
+        say(f"  {found}: {place}")
     if len(jobs) > MAX_SHOWN:
         say(f"  and {len(jobs) - MAX_SHOWN} more")
     if jobs:

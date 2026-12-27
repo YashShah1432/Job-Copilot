@@ -157,6 +157,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Match score: waiting jobs are listed and offered with the best match first, with the reasons. It is
+  worked out by code, without AI. "ReactJS" in a description now counts as React.
 - 2026-12-28: Companies to watch: their own career pages are read with every search, and JobCopilot opens
   their forms itself. Tried live with the 26 suggested companies: 2,606 openings read, 6 suitable at first sight.
 - 2026-12-28: Added Unstop and Y Combinator at the user's request: search, job pages and login. Tried on the

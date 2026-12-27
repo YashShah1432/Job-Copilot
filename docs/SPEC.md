@@ -89,7 +89,7 @@ cannot be automated, hand it to the user and carry on with the run.
   newest first. One visit serves every title. The site can show an old copy of that page; the user is told.
 - Title, seniority, company, age, location and any experience shown are checked on the card. Jobs that fail are only counted,
   not saved. The rest are saved as `DISCOVERED`.
-- `--next` opens waiting jobs, newest first and at most 10 per portal, checks the full description, and
+- `--next` opens waiting jobs, best match first and at most 10 per portal, checks the full description, and
   asks before making a resume. Then it continues like `--apply`. Jobs that fail are skipped without asking.
 - Jobs older than the limit drop off the list. The search stops at a robot check or rate limit,
   unless the user does the check.
@@ -182,6 +182,11 @@ skills, education, graduation year, location, notice period, work authorisation)
 - **Not stated:** proceed and note it on the job. A missing value is never a mismatch. A job that does
   not mention experience is skipped only for another reason, such as a senior title in fresher mode.
 - **Priority links** are verified too. The user can choose "Process anyway" on any skipped job.
+
+### Match score (`core/match_score.py`)
+From 0 to 100, worked out by code: required skills held (55), title (20), experience (10), place (10) and age
+(5). It only decides the order of jobs, never whether one is suitable. Before the description is checked it is an
+estimate, and shown as "about".
 
 ### Fresher mode (`fresher_mode`, optional)
 Skips titles with tags such as senior, sr, lead, manager, director, principal, staff, head, architect,
@@ -412,6 +417,6 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 8. Dashboard (done)
 9. Other portals one at a time (Hirist, Instahyre, Indeed, Unstop and Y Combinator done, six set aside), then Greenhouse links, Workday and Keka (done)
 10. Windows packaging, with its own window (Chromium downloaded on first run) (done)
-11. Less work per application and more insight, one at a time: companies to watch (done), match score, jobs
+11. Less work per application and more insight, one at a time: companies to watch and match score (done), jobs
     prepared in advance, daily search, noticing sent applications, replies and follow-ups, skill gaps and
     results, cover letter and interview sheet, more kinds of forms

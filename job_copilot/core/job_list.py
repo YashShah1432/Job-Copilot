@@ -31,23 +31,23 @@ def list_jobs(
     page_size: int = PAGE_SIZE,
     only: list[int] | None = None,
 ) -> dict[str, Any]:
-    """One page of jobs, with the portals and link of each, limited to the IDs in `only`."""
+    """One page of jobs with the portals and link of each: newest first, or the IDs in `only`."""
     words = f"%{_escape_like(text.strip())}%"
     condition = (
         f"status IN ({', '.join('?' * len(statuses))})"
         " AND (company || char(10) || title || char(10) || location) LIKE ? ESCAPE '\\'"
     )
     values: tuple[str, ...] = (*statuses, words)
-    newest = "updated_at"
+    order = "updated_at DESC, id DESC"
     if only is not None:
         condition += " AND id IN (SELECT value FROM json_each(?))"
         values += (json.dumps(only),)
-        newest = "COALESCE(posted_at, created_at)"
+        order = "(SELECT key FROM json_each(?) WHERE value = id)"
     total = conn.execute(f"SELECT count(*) FROM jobs WHERE {condition}", values).fetchone()[0]  # noqa: S608 - fixed text
     rows = conn.execute(
         f"SELECT {_COLUMNS} FROM jobs WHERE {condition}"  # noqa: S608 - fixed text
-        f" ORDER BY {newest} DESC, id DESC LIMIT ? OFFSET ?",
-        (*values, page_size, (page - 1) * page_size),
+        f" ORDER BY {order} LIMIT ? OFFSET ?",
+        (*values, *values[len(statuses) + 1 :], page_size, (page - 1) * page_size),
     ).fetchall()
     jobs = [dict(row) | _sources(conn, row["id"]) for row in rows]
     return {"total": total, "pages": max(1, -(-total // page_size)), "jobs": jobs}

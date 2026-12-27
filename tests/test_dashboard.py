@@ -221,6 +221,12 @@ def test_a_run_needs_a_real_link_or_site(client: TestClient) -> None:
 def test_jobs_are_listed_searched_and_decided(client: TestClient, data_dir: Path) -> None:
     waiting = client.get("/api/jobs", params={"view": "waiting"}).json()
     assert waiting["total"] == 2
+    # The role the user wants comes first, although the other one was found later.
+    assert [job["id"] for job in waiting["jobs"]] == [1, 3]
+    assert waiting["jobs"][0]["match"]["percent"] > waiting["jobs"][1]["match"]["percent"]
+    shown = client.get("/api/jobs/1").json()["match"]
+    assert shown["estimate"] is True
+    assert "The title is one of your roles." in shown["why"]
     assert client.get("/api/jobs", params={"q": "engineer"}).json()["jobs"][0]["id"] == 1
     assert client.get("/api/jobs", params={"q": "%"}).json()["total"] == 0
     assert client.get("/api/jobs/1").json()["portals"] == ["linkedin"]

@@ -1,9 +1,11 @@
 """`--apply` and `--next`: from reading a job to the point where the user submits."""
 
 import contextlib
+import sqlite3
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import closing
+from datetime import UTC, datetime
 from enum import Enum, auto
 from itertools import groupby
 from pathlib import Path
@@ -62,6 +64,7 @@ from job_copilot.core.job_url import (
     identify_site,
 )
 from job_copilot.core.jobs import JobStatus, JobStore
+from job_copilot.core.match_score import best_first, match
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Contact, load_resume
 from job_copilot.core.resume_versions import load_versions
@@ -118,7 +121,7 @@ def apply_to_job(link: str) -> int:
 
 
 def apply_to_next() -> int:
-    """Go through the jobs that `--search` found, newest first."""
+    """Go through the jobs that `--search` found, best match first."""
     return _run(_work_through_list)
 
 
@@ -190,11 +193,18 @@ def _work_through_list() -> Outcome:
                 if not _go_through(links, store, is_open, is_priority=True):
                     return Outcome.STOPPED
 
-        rows = store.waiting(current_hash, oldest_allowed(config))
-        companies = dict.fromkeys(r["portal"] for r in rows if r["portal"] not in PORTAL_DOMAINS)
-        for portal in (*config.enabled_portals, *companies):
+        def best_waiting() -> list[sqlite3.Row]:
             rows = store.waiting(current_hash, oldest_allowed(config))
-            links = [row["url"] for row in rows if row["portal"] == portal][:MAX_OPENED]
+            rated = best_first(rows, config, profile, datetime.now(UTC))
+            return [
+                row
+                for row, _ in rated
+                if row["portal"] in config.enabled_portals or row["portal"] not in PORTAL_DOMAINS
+            ]
+
+        # Site by site, so that each needs one window, starting where the best job is.
+        for portal in dict.fromkeys(row["portal"] for row in best_waiting()):
+            links = [row["url"] for row in best_waiting() if row["portal"] == portal][:MAX_OPENED]
             if links and is_open(portal):
                 found = True
                 if not _go_through(links, store, is_open):
@@ -221,8 +231,9 @@ def _go_through(
 ) -> bool:
     """Work on links of one site. Returns whether to go on with other sites."""
     # Employers on the same system each have their own login, so each gets a window.
-    for _, group in groupby(sorted(links, key=session_key), session_key):
-        if not _go_through_window(list(group), store, is_open, is_priority=is_priority):
+    for key in dict.fromkeys(map(session_key, links)):
+        group = [link for link in links if session_key(link) == key]
+        if not _go_through_window(group, store, is_open, is_priority=is_priority):
             return False
     return True
 
@@ -298,6 +309,9 @@ def _apply(
             say("PROCEED" if verdict.passed else f"SKIP: {verdict.reason}\n{verdict.detail}")
             for note in verdict.notes:
                 say(f"  note: {note}")
+            if verdict.passed:
+                fit = match(store.get(job_id), config, profile, datetime.now(UTC))
+                say(f"Match: {fit}. {' '.join(fit.reasons)}")
             asks_anyway = not from_list or is_priority
             if verdict.reason is Reason.TOO_OLD or (not verdict.passed and not asks_anyway):
                 return Outcome.SKIPPED

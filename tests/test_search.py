@@ -520,6 +520,19 @@ def test_the_list_is_worked_through_with_the_users_consent(
     assert search.ai_calls.count("tailor") == 1
 
 
+def test_the_best_match_is_offered_first(
+    search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    found_on_naukri(site, "AI Engineer, Vision and Speech", "AI Engineer")
+    assert "about" in capsys.readouterr().out
+    search.user.replies = {"Make a resume": "stop"}
+    assert launch_app(["--next"]) == 1
+    status = jobs(search)
+    assert status["AI Engineer"] == JobStatus.READY
+    assert status["AI Engineer, Vision and Speech"] == JobStatus.DISCOVERED
+    assert "Match: " in capsys.readouterr().out
+
+
 def test_a_job_the_ai_cannot_read_does_not_stop_the_round(
     search: World,
     site: Callable[..., Page],

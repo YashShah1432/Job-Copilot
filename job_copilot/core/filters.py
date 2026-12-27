@@ -378,12 +378,33 @@ def _skill(name: str) -> str:
     )
 
 
+def skill_names(skill: str) -> set[str]:
+    """The normalised names a text can use for a skill, such as "machine learning" and "ml"."""
+    name = normalise(skill.partition(" (")[0])
+    names = {name, name.removesuffix("s"), _skill(name), f"{_skill(name)}js"}  # "ReactJS"
+    return names | {other for other, usual in _SKILL_ALIASES.items() if usual in names}
+
+
 def asks_for(jd_text: str, skill: str) -> bool:
     """Whether the text names the skill, also by another common name, such as "React" or "ML"."""
-    text, name = normalise(jd_text), normalise(skill.partition(" (")[0])
-    names = {name, name.removesuffix("s"), _skill(name)}
-    names |= {other for other, usual in _SKILL_ALIASES.items() if usual in names}
-    return any(contains_phrase(text, name) for name in names)
+    text = normalise(jd_text)
+    return any(contains_phrase(text, name) for name in skill_names(skill))
+
+
+def missing_skills(needs: list[AnyOfSkills], profile: Profile) -> list[str]:
+    """The required skills that the profile does not have, each with its alternatives."""
+    held = [_skill(skill) for skill in profile.skills]
+
+    def has(group: AnyOfSkills) -> bool:
+        return any(
+            contains_phrase(wanted, mine)
+            or contains_phrase(mine, wanted)
+            or wanted.replace(" ", "") == mine.replace(" ", "")  # "PowerQuery", "Power Query"
+            for wanted in map(_skill, group.any_of)
+            for mine in held
+        )
+
+    return [" or ".join(group.any_of) for group in needs if not has(group)]
 
 
 def _check_skills(
@@ -396,18 +417,7 @@ def _check_skills(
         notes.append("Your profile has no skills filled in, so skills were not checked.")
         return
 
-    held = [_skill(skill) for skill in profile.skills]
-
-    def has(group: AnyOfSkills) -> bool:
-        return any(
-            contains_phrase(wanted, mine)
-            or contains_phrase(mine, wanted)
-            or wanted.replace(" ", "") == mine.replace(" ", "")  # "PowerQuery", "Power Query"
-            for wanted in map(_skill, group.any_of)
-            for mine in held
-        )
-
-    missing = [" or ".join(group.any_of) for group in needs if not has(group)]
+    missing = missing_skills(needs, profile)
     if not missing:
         return
     matched = len(needs) - len(missing)

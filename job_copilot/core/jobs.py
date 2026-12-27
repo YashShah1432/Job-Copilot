@@ -215,7 +215,7 @@ class JobStore:
         `since` is for portals. A company's own list only shows what is still open.
         """
         return self._conn.execute(
-            """SELECT j.id, j.title, j.company, j.location, j.posted_at, s.portal, s.url
+            """SELECT j.*, s.portal, s.url
                FROM jobs j JOIN job_sources s ON s.job_id = j.id
                WHERE (j.status IN (?, ?) OR (j.status = ? AND j.filter_hash IS NOT ?))
                  AND (COALESCE(j.posted_at, j.created_at) > ?

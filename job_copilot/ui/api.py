@@ -4,6 +4,7 @@ import contextlib
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -26,6 +27,7 @@ from job_copilot.core.health import code_state
 from job_copilot.core.job_list import VIEWS, export_csv, job_details, list_jobs
 from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
+from job_copilot.core.match_score import Match, best_first, match
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
 from job_copilot.core.resume_versions import (
@@ -150,10 +152,16 @@ def overview() -> dict[str, Any]:
         }
 
 
-def _waiting(conn: sqlite3.Connection, config: Config) -> list[int]:
+def _waiting(conn: sqlite3.Connection, config: Config) -> dict[int, sqlite3.Row]:
     """The jobs that a run would go through."""
     rows = JobStore(conn).waiting(filter_hash(config, _profile()), oldest_allowed(config))
-    return list({row["id"] for row in rows})
+    return {row["id"]: row for row in rows}
+
+
+def _with_match(details: dict[str, Any], found: Match) -> dict[str, Any]:
+    return details | {
+        "match": {"percent": found.percent, "estimate": found.is_estimate, "why": found.reasons}
+    }
 
 
 def _works(load: Callable[[], object]) -> bool:
@@ -223,9 +231,17 @@ def jobs(
     page: int = Query(default=1, ge=1),
 ) -> dict[str, Any]:
     with _database() as conn:
-        if view == "waiting":
-            return list_jobs(conn, VIEWS["all"], q, page, only=_waiting(conn, _config()))
-        return list_jobs(conn, VIEWS[view], q, page)
+        if view != "waiting":
+            return list_jobs(conn, VIEWS[view], q, page)
+        config = _config()
+        rows = _waiting(conn, config).values()
+        rated = {
+            row["id"]: found
+            for row, found in best_first(rows, config, _profile(), datetime.now(UTC))
+        }
+        found = list_jobs(conn, VIEWS["all"], q, page, only=list(rated))
+        found["jobs"] = [_with_match(job, rated[job["id"]]) for job in found["jobs"]]
+        return found
 
 
 @router.get("/jobs/export")
@@ -240,7 +256,9 @@ def export_jobs() -> Response:
 @router.get("/jobs/{job_id}")
 def job(job_id: int) -> dict[str, Any]:
     with _database() as conn:
-        return job_details(conn, job_id)
+        details = job_details(conn, job_id)
+        row = JobStore(conn).get(job_id)
+        return _with_match(details, match(row, _config(), _profile(), datetime.now(UTC)))
 
 
 @router.post("/jobs/{job_id}/decision")

@@ -88,6 +88,7 @@ function press(action) {
 const button = (label, action, kind) => h("button", { type: "button", class: kind, onclick: press(action) }, label);
 const head = (title, text, ...actions) => h("div", { class: "head" },
   h("div", {}, h("h1", {}, title), text && h("p", {}, text)), h("div", { class: "row" }, actions));
+const matchText = (match) => `${match.estimate ? "About " : ""}${match.percent}% match`;
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const portal = (key) => PORTALS[key] ?? key;
 
@@ -160,7 +161,7 @@ async function todayPage() {
       h("h1", {}, ready ? `${plural(info.waiting, "new job")} ${info.waiting === 1 ? "is" : "are"} waiting for you`
         : `Ready when you are${name ? `, ${name}` : ""}`),
       h("p", { class: "soft" }, ready
-        ? "JobCopilot opens them one by one, reads each description and asks you before it makes a resume."
+        ? "JobCopilot opens them one by one, the best match first, and asks you before it makes a resume."
         : "Look for new jobs that fit your roles, cities and age limit."),
       h("div", { class: "row choices" }, ready
         ? [button("Start applying", go, "go"), button("Find new jobs", find)]
@@ -294,16 +295,16 @@ async function jobsPage(chosen) {
   h("b", {}, job.title || "Job without a title"),
   h("span", {}, [job.company, job.location].filter(Boolean).join(", ") || "Company not shown"),
   h("span", { class: "small soft" }, [
-    job.portals.map(portal).join(", "),
+    job.match && matchText(job.match), job.portals.map(portal).join(", "),
     kind === "waiting" ? ago(job.posted_at) : (REASONS[job.reason_code] ?? STATUSES[job.status]),
-  ].join(" · ")));
+  ].filter(Boolean).join(" · ")));
 
   const pager = (found) => h("div", { class: "row spread small soft pager" },
     h("span", { class: "num" }, plural(found.total, "job")),
     found.pages > 1 && h("div", { class: "row" },
-      page > 1 && button("Newer", () => { page -= 1; return load(); }),
+      page > 1 && button("Previous", () => { page -= 1; return load(); }),
       h("span", { class: "num" }, `${page} of ${found.pages}`),
-      page < found.pages && button("Older", () => { page += 1; return load(); })));
+      page < found.pages && button("Next", () => { page += 1; return load(); })));
 
   const empty = () => h("div", { class: "empty" }, h("h2", {}, search.value ? "No job matches your search" : "Nothing here yet"),
     kind === "waiting" && !search.value && h("p", {}, "Jobs that fit your settings appear here after a search."),
@@ -331,7 +332,9 @@ async function jobsPage(chosen) {
         h("p", {}, [job.company, job.location, job.work_mode].filter(Boolean).join(", "))),
       h("div", { class: "row" },
         h("span", { class: `badge ${applied ? "" : job.status === "AWAITING_REVIEW" ? "wait" : "no"}` }, STATUSES[job.status]),
+        !applied && h("span", { class: "badge" }, matchText(job.match)),
         h("span", { class: "small soft" }, `Posted ${ago(job.posted_at)}`)),
+      !applied && !job.reason_code && h("p", { class: "soft" }, job.match.why.join(" ")),
       job.reason_code && h("p", { class: "why" }, h("b", {}, `${REASONS[job.reason_code] ?? job.reason_code}. `), job.reason_detail ?? ""),
       !job.reason_code && job.status === "FAILED" && job.reason_detail && h("p", { class: "why" }, job.reason_detail),
       h("div", { class: "row" },
