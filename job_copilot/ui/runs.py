@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from job_copilot.console import use_console
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.run_lock import RunLock
 from job_copilot.packaged import LOG_NAME, is_packaged
 
 type RunState = Literal["IDLE", "RUNNING", "WAITING"]
@@ -56,14 +57,16 @@ class Runner:
         self._task = ""
 
     def start(self, task: str, work: Callable[[], int]) -> None:
+        """Raises AlreadyRunningError, or BusyError if another JobCopilot is working."""
         with self._lock:
             if self.is_busy():
                 raise AlreadyRunningError
+            lock = RunLock(get_user_data_dir())  # freed when the thread ends
             self._first += len(self._lines)
             self._lines = []
             self._stopping, self._question, self._answer = False, None, None
             self._task = task
-            self._thread = threading.Thread(target=self._work, args=(work,), daemon=True)
+            self._thread = threading.Thread(target=self._work, args=(work, lock), daemon=True)
             self._thread.start()
 
     def stop(self) -> None:
@@ -136,7 +139,7 @@ class Runner:
             self._lines = self._lines[extra:]
             self._first += extra
 
-    def _work(self, work: Callable[[], int]) -> None:
+    def _work(self, work: Callable[[], int], lock: RunLock) -> None:
         try:
             with use_console(self):
                 work()
@@ -146,6 +149,8 @@ class Runner:
             _LOG.exception("The run failed")
             place = str(get_user_data_dir() / LOG_NAME) if is_packaged() else "The terminal"
             self._add(f"Something went wrong, so the run ended. {place} shows the details.")
+        finally:
+            lock.release()
 
 
 def _for_dashboard(text: str) -> str:

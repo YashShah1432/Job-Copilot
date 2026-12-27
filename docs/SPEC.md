@@ -122,6 +122,17 @@ cannot be automated, hand it to the user and carry on with the run.
   application was submitted" does not count. The user can take it back on the Jobs page.
 - A job that a watched company no longer lists is dropped with the next search.
 
+### Daily search (`--daily`)
+- Off until the user turns it on in Settings and picks a time. It is a task in Windows' Task Scheduler
+  (`core/schedule.py`) that runs as the user, without extra rights, while they are logged in. If the computer was
+  off or asleep, it runs when that ends.
+- It runs `--search`, then `--prepare`, in the usual visible windows. Every question gets the answer that changes
+  nothing, so a login or robot check waits for the user. It never opens an application form.
+- Its result is kept in `daily.json` for the Today page. A Windows notification appears only if there is a new
+  suitable job or something needs the user.
+- `run.lock` in the data folder allows one run at a time across the dashboard, the terminal and this task. The
+  daily search waits up to an hour for other work to end.
+
 ### One link from start to finish (`--apply`)
 Open the link with the saved login, read the job, check for an earlier application, verify, tailor,
 let the user press Apply, fill the form, and ask whether it was submitted.
@@ -402,6 +413,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/jobs/export` | CSV; cells that Excel would run as formulas are defused |
 | `GET /api/resumes/{id}.pdf` | A tailored resume |
 | `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
+| `GET, PUT /api/daily` | When the daily search runs, or `null` for off, and its last result |
 | `GET /api/companies`; `POST /api/companies/find` | Suggested career pages; look one up by name or link |
 | `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |
 | `PUT /api/resume/experience/{n}` | Correct and confirm the points of one job |
@@ -433,5 +445,5 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 9. Other portals one at a time (Hirist, Instahyre, Indeed, Unstop and Y Combinator done, six set aside), then Greenhouse links, Workday and Keka (done)
 10. Windows packaging, with its own window (Chromium downloaded on first run) (done)
 11. Less work per application and more insight, one at a time: companies to watch, match score, jobs
-    prepared in advance and noticing sent applications (done), daily search, replies and follow-ups, skill gaps and
+    prepared in advance, noticing sent applications and daily search (done), replies and follow-ups, skill gaps and
     results, cover letter and interview sheet, more kinds of forms

@@ -157,6 +157,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Daily search: Windows starts `--daily` at a time from Settings. It searches, prepares the best jobs
+  and shows a notification. Off by default. Only one run at a time now, also between dashboard and terminal.
 - 2026-12-28: Jobs can be prepared in advance (`--prepare`, or Prepare resumes): checked and given a resume without
   questions. Forms on Greenhouse, Lever and Ashby are then filled side by side in several tabs. JobCopilot notices
   what was sent and marks it as applied, which the user can take back. One question less per application.

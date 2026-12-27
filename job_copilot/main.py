@@ -3,24 +3,27 @@
 import argparse
 import io
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from job_copilot import (
     apply_commands,
     browser_commands,
     commands,
+    daily_commands,
     prepare_commands,
     search_commands,
 )
+from job_copilot.console import say
 from job_copilot.core.database import DATABASE_NAME
 from job_copilot.core.filters import Listing
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.run_lock import BusyError, RunLock
 from job_copilot.packaged import is_packaged, prepare
 from job_copilot.ui.server import serve
 
 
 def launch_app(argv: Sequence[str] | None = None) -> int:
-    if is_packaged():
+    if is_packaged() or sys.stdout is None:  # Windows also starts the daily search without one
         prepare(get_user_data_dir())
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
@@ -58,6 +61,11 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="check the jobs that were found and make resumes for the best ones",
     )
+    mode.add_argument(
+        "--daily",
+        action="store_true",
+        help="search and prepare without asking anything; what the daily search runs",
+    )
     mode.add_argument("--next", action="store_true", help="go through the jobs that were found")
     mode.add_argument("--fill", metavar="URL", help="fill in an application; you submit it")
     mode.add_argument(
@@ -72,10 +80,6 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--location", default="", help="location, for --verify and --tailor")
     args = parser.parse_args(argv)
 
-    # Older Windows consoles cannot show every character a job may contain.
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(errors="replace")
-
     if args.check:
         return commands.print_health()
     if args.init:
@@ -88,20 +92,15 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         return commands.make_general_resume()
     if args.confirm_points:
         return browser_commands.confirm_points()
-    if args.login:
-        return browser_commands.log_in(args.login)
-    if args.apply:
-        return apply_commands.apply_to_job(args.apply)
-    if args.search:
-        return search_commands.find_jobs(args.search)
-    if args.prepare:
-        return prepare_commands.prepare_jobs()
-    if args.next:
-        return apply_commands.apply_to_next()
-    if args.fill:
-        return browser_commands.fill_application(args.fill, args.resume_file, args.company)
-    if args.practice:
-        return browser_commands.practise(args.resume_file)
+    if args.daily:
+        return daily_commands.run_daily()
+    if work := _browser_work(args):
+        try:
+            with RunLock(get_user_data_dir()):
+                return work()
+        except BusyError as error:
+            say(error)
+            return 1
     if source := args.verify or args.tailor:
         listing = Listing(company=args.company, title=args.title, location=args.location)
         return commands.check_job(source, listing, make_resume=bool(args.tailor))
@@ -109,6 +108,25 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
     if not (get_user_data_dir() / DATABASE_NAME).exists():
         commands.initialise()
     return serve()
+
+
+def _browser_work(args: argparse.Namespace) -> Callable[[], int] | None:
+    """The chosen option, if it is one of those that must not run side by side."""
+    if args.login:
+        return lambda: browser_commands.log_in(args.login)
+    if args.apply:
+        return lambda: apply_commands.apply_to_job(args.apply)
+    if args.search:
+        return lambda: search_commands.find_jobs(args.search)
+    if args.prepare:
+        return prepare_commands.prepare_jobs
+    if args.next:
+        return apply_commands.apply_to_next
+    if args.fill:
+        return lambda: browser_commands.fill_application(args.fill, args.resume_file, args.company)
+    if args.practice:
+        return lambda: browser_commands.practise(args.resume_file)
+    return None
 
 
 if __name__ == "__main__":

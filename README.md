@@ -91,6 +91,9 @@ uv run job-copilot --prepare
 `--next` then fills in several forms on company sites at once, each in its own tab. Check and submit them in
 any order; JobCopilot notices which ones were sent.
 
+To let JobCopilot do both by itself every day, turn on the daily search in Settings. Windows then starts it
+at the time you choose and tells you when there is something new. It never applies to anything.
+
 To also follow the career pages of single companies, add them under Settings, Companies to watch. This works
 for companies that use Greenhouse, Lever, Ashby or SmartRecruiters, and needs no login. To look only there:
 

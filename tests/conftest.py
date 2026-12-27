@@ -1,14 +1,28 @@
 import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, sync_playwright
 
 from job_copilot.automation import assistant, form_filler, job_page
+from job_copilot.core import notification, schedule
 from job_copilot.core.database import open_database
 from job_copilot.ui import server
 from tests.world import world  # noqa: F401 - a fixture for every file
+
+
+@pytest.fixture(autouse=True)
+def no_real_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test may reach the user's own data folder, notifications or scheduled tasks."""
+    monkeypatch.setenv("JOB_COPILOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(schedule, "_schtasks", _refuse)
+    monkeypatch.setattr(notification, "_show", _refuse)
+
+
+def _refuse(*_: object, **__: object) -> Any:
+    raise AssertionError("A test tried to change Windows itself.")
 
 
 @pytest.fixture(autouse=True)

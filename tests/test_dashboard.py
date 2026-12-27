@@ -9,6 +9,7 @@ import webbrowser
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import time as clock
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("JOB_COPILOT_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("GMAIL_APP_PASSWORD", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(api, "scheduled_time", lambda: None)
     draft = RESUME.model_copy(deep=True, update={"contact": CONTACT})
     draft.experience[0].confirmed = False
     (tmp_path / "base_resumes").mkdir()
@@ -128,6 +130,20 @@ def test_companies_to_watch_are_looked_up_and_saved(
     assert saved.json()["watched_companies"] == [link]
     wrong = client.put("/api/config", json=config | {"watched_companies": ["https://acme.com"]})
     assert wrong.status_code == 422
+
+
+def test_the_daily_search_is_turned_on_and_off(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chosen: list[clock | None] = [None]
+    monkeypatch.setattr(api, "scheduled_time", lambda: chosen[-1])
+    monkeypatch.setattr(api, "schedule", chosen.append)
+    monkeypatch.setattr(api, "unschedule", lambda: chosen.append(None))
+    assert client.get("/api/daily").json() == {"time": None, "last": None}
+    assert client.put("/api/daily", json={"time": "08:30"}).json()["time"] == "08:30"
+    assert chosen[-1] == clock(8, 30)
+    assert client.put("/api/daily", json={"time": "late"}).status_code == 422
+    assert client.put("/api/daily", json={"time": None}).json()["time"] is None
 
 
 def test_a_site_set_aside_is_not_listed(client: TestClient) -> None:

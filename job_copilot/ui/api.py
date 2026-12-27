@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from datetime import UTC, datetime
+from datetime import time as clock
 from pathlib import Path
 from typing import Any, Literal
 
@@ -36,8 +37,11 @@ from job_copilot.core.resume_versions import (
     load_versions,
     save_versions,
 )
+from job_copilot.core.run_lock import BusyError
+from job_copilot.core.schedule import ScheduleError, schedule, scheduled_time, unschedule
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
 from job_copilot.core.vault import SessionVault, VaultError
+from job_copilot.daily_commands import last_result
 from job_copilot.prepare_commands import find_prepared_resume, is_checked, prepare_jobs
 from job_copilot.search_commands import ALL, find_jobs, oldest_allowed
 from job_copilot.ui.runs import AlreadyRunningError, Runner
@@ -76,6 +80,10 @@ class AnswerText(BaseModel):
 
 class Company(BaseModel):
     text: str = Field(min_length=2, max_length=300)
+
+
+class DailyTime(BaseModel):
+    time: clock | None
 
 
 class GroqKey(BaseModel):
@@ -217,6 +225,8 @@ def start_run(request: Request, start: Start) -> dict[str, Any]:
         _runner(request).start(start.task, tasks[start.task])
     except AlreadyRunningError as error:
         raise HTTPException(409, "Something is already running. Stop it first.") from error
+    except BusyError as error:
+        raise HTTPException(409, str(error)) from error
     return _runner(request).snapshot()
 
 
@@ -303,6 +313,31 @@ def read_config() -> Config:
 def write_config(config: Config) -> Config:
     save_settings(get_user_data_dir() / "config.json", config)
     return config
+
+
+@router.get("/daily")
+def daily() -> dict[str, Any]:
+    """When the daily search runs, and what it found last."""
+    at, result = scheduled_time(), last_result(get_user_data_dir())
+    return {
+        "time": at.strftime("%H:%M") if at else None,
+        "last": result
+        and {
+            "ended_at": result.ended_at,
+            "title": result.title,
+            "has_problems": result.has_problems,
+            "lines": result.lines,
+        },
+    }
+
+
+@router.put("/daily")
+def set_daily(chosen: DailyTime) -> dict[str, Any]:
+    if chosen.time is None:
+        unschedule()
+    else:
+        schedule(chosen.time)
+    return daily()
 
 
 @router.get("/companies")
@@ -435,4 +470,4 @@ def connect_groq(groq: GroqKey) -> dict[str, bool]:
 
 
 # Their messages are written for the user and never contain secrets.
-SHOWN_ERRORS = (AiError, BoardError, EmailError, LatexError, VaultError, ValueError)
+SHOWN_ERRORS = (AiError, BoardError, EmailError, ScheduleError, LatexError, VaultError, ValueError)

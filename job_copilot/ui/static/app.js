@@ -141,7 +141,7 @@ async function start(task, target = "") {
 // Pages. Each returns a function that ends it, if it has something to end.
 
 async function todayPage() {
-  let info = await api("GET", "/overview");
+  let [info, daily] = await Promise.all([api("GET", "/overview"), api("GET", "/daily")]);
   const now = h("section", { class: "card now", "aria-live": "polite" });
   const log = h("pre", { class: "log", tabindex: "0", "aria-label": "What JobCopilot did" });
   const side = h("div", { class: "stack" });
@@ -219,6 +219,11 @@ async function todayPage() {
         h("div", {}, h("div", { class: "row spread num" }, h("span", {}, "AI cost"),
           h("span", { class: "soft" }, `$${info.ai_spent.toFixed(3)} of $${info.ai_limit.toFixed(2)}`)),
           h("div", { class: "meter" }, share > 0 && bar(share)))),
+      (daily.time || daily.last) && h("section", { class: "card stack" }, h("h2", {}, "Daily search"),
+        h("p", {}, daily.time ? `Every day at ${daily.time}.` : "Turned off."),
+        daily.last && h("details", {}, h("summary", {}, `${daily.last.title}, ${ago(daily.last.ended_at)}`),
+          h("pre", { class: "log" }, daily.last.lines.join("\n").trim())),
+        daily.last?.has_problems && h("p", { class: "soft small" }, "Something needs you, for example a site where you must log in again. The report shows it.")),
       h("section", { class: "card stack" }, h("h2", {}, "All time"),
         h("dl", { class: "facts num" },
           h("dt", {}, "Applied"), h("dd", {}, counts.APPLIED ?? 0),
@@ -250,9 +255,20 @@ async function todayPage() {
     if (ended) { info = await api("GET", "/overview"); drawSide(); drawSetup(); shown = ""; }
     draw();
   };
+  // The daily search works outside this window, so look again when the user comes back.
+  const lookAgain = async () => {
+    if (run.state !== "IDLE") return;
+    try {
+      const before = info.waiting + info.prepared;
+      [info, daily] = await Promise.all([api("GET", "/overview"), api("GET", "/daily")]);
+      if (before !== info.waiting + info.prepared && run.state === "IDLE") shown = "";
+      drawSide(); draw();
+    } catch { /* shown when the user does something */ }
+  };
   drawSetup(); drawSide(); draw();
   run.listeners.add(update);
-  return () => run.listeners.delete(update);
+  window.addEventListener("focus", lookAgain);
+  return () => { run.listeners.delete(update); window.removeEventListener("focus", lookAgain); };
 }
 
 function bar(percent) {
@@ -590,7 +606,9 @@ function companyEditor(links, suggestions) {
 }
 
 async function settingsPage() {
-  const [config, profile, info, suggestions] = await Promise.all([api("GET", "/config"), api("GET", "/profile"), api("GET", "/overview"), api("GET", "/companies")]);
+  const [config, profile, info, suggestions, daily] = await Promise.all([api("GET", "/config"), api("GET", "/profile"), api("GET", "/overview"), api("GET", "/companies"), api("GET", "/daily")]);
+  const at = h("input", { type: "time", value: daily.time ?? "09:00", required: true });
+  const isDaily = h("input", { type: "checkbox", checked: daily.time !== null });
   const tags = (data, key, label, hint) => h("div", { class: "wide" }, h("div", { class: "label" }, label), tagEditor(data[key], label), hint && h("p", { class: "hint" }, hint));
   const number = (data, key, label, hint, options = {}) => h("label", {}, h("b", {}, label), h("input", {
     type: "number", min: options.min ?? "0", step: options.step ?? "1", value: data[key] === null ? "" : Math.round(Number(data[key]) * (options.scale ?? 1) * 100) / 100,
@@ -606,6 +624,8 @@ async function settingsPage() {
     document.activeElement?.blur();
     await api("PUT", "/config", config);
     await api("PUT", "/profile", profile);
+    const time = isDaily.checked ? at.value : null;
+    if (time !== daily.time) daily.time = (await api("PUT", "/daily", { time })).time;
     toast("Saved. Jobs skipped earlier are checked again if they might fit now.");
   }) },
   head("Settings", "These decide which jobs are kept and what is filled in for you."),
@@ -629,6 +649,10 @@ async function settingsPage() {
     h("p", { class: "wide soft" }, "JobCopilot reads their own career pages each time it looks for jobs. Their forms can be filled in almost completely, mostly without an account."),
     companyEditor(config.watched_companies, suggestions),
     number(config, "watched_within_days", "Published within (days)", "Companies leave jobs online for long. The limit in hours above is only for job sites.", { min: "1" })),
+  group("Daily search",
+    h("div", { class: "wide" }, h("label", { class: "check" }, isDaily, "Look for new jobs every day by itself, and prepare the best ones"),
+      h("p", { class: "hint" }, "Windows starts it while you are logged in to this computer. Browser windows open for some minutes; leave them alone. A message tells you when there is something new. It never applies to anything.")),
+    h("label", {}, h("b", {}, "Time"), at, h("p", { class: "hint" }, "If the computer is off then, it runs as soon as you are back."))),
   group("Links to do first", tags(config, "priority_urls", "Job links", "They are opened before the jobs from the search, in this order.")),
   group("About you",
     number(profile, "years_experience", "Total experience (years)", "Internships included.", { step: "0.5" }),
