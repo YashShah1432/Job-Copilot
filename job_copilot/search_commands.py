@@ -148,7 +148,7 @@ def _tell_if_outdated(results: list[JobPosting], config: Config, now: datetime) 
     newest = max((job.posted_at for job in results if job.posted_at), default=None)
     if newest and limit is not None and now - newest >= timedelta(hours=limit):
         say(f"  This list is old: the newest job in it is from {newest.astimezone():%d %b, %H:%M}.")
-        say("  Newer jobs will show up once the site updates it.")
+        say("  Newer jobs will show up once the site lists them.")
 
 
 def _check(posting: JobPosting, config: Config, profile: Profile, now: datetime) -> str | None:

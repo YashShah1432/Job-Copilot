@@ -9,9 +9,11 @@ import pytest
 from playwright.sync_api import Page
 
 from job_copilot.automation import job_page
+from job_copilot.automation.assistant import RunState, find_problem
 from job_copilot.automation.job_page import (
     JobPageError,
     is_logged_out,
+    needs_login,
     page_address,
     posted_time,
     read_job,
@@ -91,6 +93,26 @@ def test_unstop_says_closed_on_the_button_only(site: Callable[..., Page]) -> Non
     # Words like these inside a description mean nothing.
     text = job_data() + "<p>The last application closed a big deal.</p>"
     assert read_job(site({link: text}), link).posting.title == "AI Engineer"
+
+
+def test_the_login_button_of_unstop_is_not_a_real_button(site: Callable[..., Page]) -> None:
+    link = "https://unstop.com/jobs/ai-engineer-acme-1893778"
+    assert is_logged_out(site({link: "<div role=button> Login </div>"}), link)
+    assert not is_logged_out(site({link: "<div role=button>Quick Apply</div>"}), link)
+
+
+def test_the_login_of_ycombinator_is_recognised(site: Callable[..., Page]) -> None:
+    form = "<h1>Log in or sign up</h1><input name=username>"
+    login = "https://account.ycombinator.com/?continue=https%3A%2F%2Fwww.workatastartup.com%2F"
+    page = site({login: form})
+    assert needs_login(page, login)
+    assert find_problem(page) is RunState.PAUSED_LOGIN
+    home = "https://www.workatastartup.com/"
+    assert needs_login(site({home: "<a href=/x>Log in</a>"}), home)
+    assert not needs_login(site({home: "<a href=/x>My profile</a>"}), home)
+    # The public pages are not known to change once the user is logged in.
+    job = "https://www.ycombinator.com/companies/acme/jobs/a8q0HAf-ai-engineer"
+    assert not needs_login(site({job: "<a href=/x>Log in</a>"}), job)
 
 
 def ycombinator_page(job: dict[str, Any], more: str = "") -> str:

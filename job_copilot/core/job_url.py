@@ -78,6 +78,8 @@ _JOB_LINKS = {
     "ycombinator": "https://{host}/jobs/{}",
     "keka": "https://{host}/careers/jobdetails/{}",
 }
+# Sites that only serve to log in.
+LOGIN_HOSTS = {"account.ycombinator.com"}
 
 
 def _host(url: str) -> str:

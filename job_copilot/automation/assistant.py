@@ -17,6 +17,7 @@ from job_copilot.automation.form_filler import fill_form
 from job_copilot.automation.form_reader import Field, read_form
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import find_application_email
+from job_copilot.core.job_url import LOGIN_HOSTS
 
 MAX_STEPS = 15
 SETTLE_MS = 1000
@@ -180,7 +181,9 @@ def find_problem(page: Page) -> RunState | None:
     if _BLOCKED_TITLE.search(page.title()):
         return RunState.PAUSED_BLOCKED
     passwords = page.locator("input[type=password]").element_handles()
-    if _LOGIN_PATH.search(urlsplit(page.url).path) or any(p.is_visible() for p in passwords):
+    address = urlsplit(page.url)
+    is_login = address.hostname in LOGIN_HOSTS or _LOGIN_PATH.search(address.path)
+    if is_login or any(p.is_visible() for p in passwords):
         return RunState.PAUSED_LOGIN
     return None
 

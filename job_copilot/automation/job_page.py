@@ -16,7 +16,12 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import Error, Page
 
 from job_copilot.core.filters import work_mode
-from job_copilot.core.job_url import PORTAL_DOMAINS, external_id_from_url, identify_site
+from job_copilot.core.job_url import (
+    LOGIN_HOSTS,
+    PORTAL_DOMAINS,
+    external_id_from_url,
+    identify_site,
+)
 from job_copilot.core.jobs import JobPosting
 
 # Only shown to visitors who are not logged in.
@@ -27,6 +32,8 @@ _INVITATIONS = {
     "instahyre": "Login",
     "cutshort": "Candidate login",
     "indeed": "Sign in",
+    "unstop": "Login",
+    "ycombinator": "Log in",
 }
 _LOGIN_STEP = re.compile(r"/(?:n?login|log-in|sign-?in|authwall|checkpoint|uas|auth)\b", re.I)
 # "1 day ago" means yesterday here. Elsewhere it means 24 to 48 hours ago.
@@ -99,9 +106,12 @@ def page_address(link: str) -> str:
 def is_logged_out(page: Page, link: str) -> bool:
     """Whether a portal shows the page as it does to visitors without an account."""
     invitation = _INVITATIONS.get(identify_site(link))
-    if invitation is None:
+    host = urlsplit(page.url).hostname or ""
+    if invitation is None or host.endswith("ycombinator.com"):  # its public pages may never change
         return False
-    links = page.locator("a, button").filter(has_text=re.compile(rf"^\s*{invitation}\s*$"))
+    links = page.locator("a, button, [role=button]").filter(
+        has_text=re.compile(rf"^\s*{invitation}\s*$")
+    )
     return any(element.is_visible() for element in links.element_handles())
 
 
@@ -117,7 +127,10 @@ def stays_logged_out(page: Page, link: str) -> bool:
 
 def needs_login(page: Page, link: str) -> bool:
     """Whether the user still has to log in, including a code or a check the site asks for."""
-    if _LOGIN_STEP.search(urlsplit(page.url).path) or is_logged_out(page, link):
+    address = urlsplit(page.url)
+    if address.hostname in LOGIN_HOSTS or _LOGIN_STEP.search(address.path):
+        return True
+    if is_logged_out(page, link):
         return True
     passwords = page.locator("input[type=password]").element_handles()
     return any(field.is_visible() for field in passwords)
