@@ -25,6 +25,8 @@ class Listener:
     def reply(self) -> str | None:
         return None
 
+    def withdraw(self) -> None: ...
+
     def check(self) -> None:
         if self.stop:
             raise KeyboardInterrupt

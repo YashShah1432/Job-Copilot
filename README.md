@@ -82,6 +82,15 @@ uv run job-copilot --next
 the jobs that fit your titles, cities and age limit. `--next` opens them one by one, checks the full
 description, and asks before it makes a resume and helps you apply.
 
+To have the resumes ready before you start, prepare the best jobs first. It asks nothing:
+
+```powershell
+uv run job-copilot --prepare
+```
+
+`--next` then fills in several forms on company sites at once, each in its own tab. Check and submit them in
+any order; JobCopilot notices which ones were sent.
+
 To also follow the career pages of single companies, add them under Settings, Companies to watch. This works
 for companies that use Greenhouse, Lever, Ashby or SmartRecruiters, and needs no login. To look only there:
 

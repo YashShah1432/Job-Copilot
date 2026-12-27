@@ -203,7 +203,28 @@ def _go_to_next_step(page: Page, questions: list[str]) -> bool:
 
 def _remember(page: Page, left: list[Field], book: AnswerBook, company: str) -> None:
     """Keep what the user typed into fields that were left blank."""
-    blank = {f.question for f in left}
-    for f in read_form(page):
-        if f.question in blank and f.value and f.kind not in ("checkbox", "file"):
+    typed = Typed(page, left)
+    typed.look()
+    typed.remember(book, company)
+
+
+class Typed:
+    """What the user types into fields that were left blank.
+
+    The form is gone once it was sent, so call `look` often until then.
+    """
+
+    def __init__(self, page: Page, left: list[Field]) -> None:
+        self._page = page
+        self._blank = {f.question for f in left}
+        self._seen: dict[str, Field] = {}
+
+    def look(self) -> None:
+        with contextlib.suppress(Error):  # closed, or between two pages
+            for f in read_form(self._page):
+                if f.question in self._blank and f.value and f.kind not in ("checkbox", "file"):
+                    self._seen[f.question] = f
+
+    def remember(self, book: AnswerBook, company: str) -> None:
+        for f in self._seen.values():
             book.remember(f.question, f.value, company, long_text=f.kind == "long_text")

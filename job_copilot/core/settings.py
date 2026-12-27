@@ -61,6 +61,10 @@ class Config(_Settings):
     max_applications_per_day: int = Field(default=5, ge=0)
     # Job titles searched per portal each time, for the same reason.
     max_searches_per_run: int = Field(default=5, ge=0)
+    # Resumes that `--prepare` makes for the best jobs, before the user looks at them.
+    resumes_in_advance: int = Field(default=5, ge=0)
+    # Prepared applications on company sites that are filled in side by side. 1 means one by one.
+    forms_at_once: int = Field(default=5, ge=1, le=10)
     daily_ai_budget_usd: Decimal = Field(default=Decimal(1), ge=0)
     priority_urls: list[str] = []
     # Links of companies' lists of openings, on Greenhouse, Lever, Ashby or SmartRecruiters.
@@ -151,6 +155,8 @@ def filter_hash(config: Config, profile: Profile) -> str:
             "daily_ai_budget_usd",
             "max_applications_per_day",
             "max_searches_per_run",
+            "resumes_in_advance",
+            "forms_at_once",
         },
     )
     data = json.dumps([filters, profile.model_dump(mode="json")], sort_keys=True)

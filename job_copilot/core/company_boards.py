@@ -64,6 +64,7 @@ _LISTS = {
 _EUROPE = "https://api.eu.lever.co/v0/postings/{}?mode=json"
 # On the page itself some companies send the visitor to their own site. This form always opens.
 _GREENHOUSE_FORM = "https://boards.greenhouse.io/embed/job_app?for={}&token={}"
+_SMARTRECRUITERS_JOB = "https://jobs.smartrecruiters.com/{}/{}"
 
 _MODE_WORDS = frozenset(
     """
@@ -96,6 +97,15 @@ class Board:
     def link(self) -> str:
         link = _LINKS[self.site].format(quote(self.name))
         return link.replace("jobs.lever.co", "jobs.eu.lever.co") if self.in_europe else link
+
+    @property
+    def job_links_start(self) -> str:
+        """What the links of all its openings have in common."""
+        if self.site == "greenhouse":
+            return _GREENHOUSE_FORM.format(self.name, "")
+        if self.site == "smartrecruiters":
+            return _SMARTRECRUITERS_JOB.format(quote(self.name), "")
+        return f"{self.link}/"
 
 
 @dataclass
@@ -161,6 +171,11 @@ def find_boards(typed: str, http: httpx2.Client) -> list[FoundBoard]:
             "Open one of its jobs and paste the link."
         )
     return found
+
+
+def is_complete(board: Board, openings: list[Opening]) -> bool:
+    """Whether these are all openings, and not only the first pages of them."""
+    return board.site != "smartrecruiters" or len(openings) < MAX_PAGES * 100
 
 
 def read_board(board: Board, http: httpx2.Client) -> list[Opening]:
@@ -297,7 +312,7 @@ def _read_smartrecruiters(board: Board, http: httpx2.Client) -> list[Opening]:
             found.append(
                 _opening(
                     board,
-                    url=f"https://jobs.smartrecruiters.com/{quote(board.name)}/{number}",
+                    url=_SMARTRECRUITERS_JOB.format(quote(board.name), number),
                     number=number,
                     company=company,
                     title=job.get("name"),

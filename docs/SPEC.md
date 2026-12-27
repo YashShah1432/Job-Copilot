@@ -108,6 +108,20 @@ cannot be automated, hand it to the user and carry on with the run.
 - Greenhouse, Lever and Ashby forms have an address that follows from the job's link, so JobCopilot opens
   them itself. Nobody has to press Apply first.
 
+### Prepared in advance (`--prepare`)
+- Checks the waiting jobs, then makes resumes for the `resumes_in_advance` best ones (default 5). It asks
+  nothing, so nobody has to be there: a site that wants a login or checks for robots is left alone.
+- A description that is already known, as for watched companies, is checked without a browser.
+- `--next` then asks about such a job before it opens the site, and uses the finished resume. A resume is made
+  again if the user changed their own one since.
+- **Side by side:** prepared jobs whose form JobCopilot can open itself are offered together. After the user
+  agrees, up to `forms_at_once` forms (default 5) are filled in, each in its own tab, and the user checks and
+  submits them in any order.
+- **Sent applications are noticed** (`automation/sent.py`): the page says so in words or in its address, did not
+  do so before, and no longer shows the form. Then the job is marked as applied. A sentence such as "once your
+  application was submitted" does not count. The user can take it back on the Jobs page.
+- A job that a watched company no longer lists is dropped with the next search.
+
 ### One link from start to finish (`--apply`)
 Open the link with the saved login, read the job, check for an earlier application, verify, tailor,
 let the user press Apply, fill the form, and ask whether it was submitted.
@@ -137,7 +151,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **By email:** if the job has no form but asks for an email, JobCopilot writes one from the resume, with
   the tailored resume attached, and saves it in Gmail's drafts over IMAP. This needs an app password,
   saved encrypted by `--gmail` (or `GMAIL_APP_PASSWORD`). Without one it is saved as a file. There is no code that can send email.
-- The job is `AWAITING_REVIEW` from the moment the user may submit, and `APPLIED` only when they say so.
+- The job is `AWAITING_REVIEW` from the moment the user may submit, and `APPLIED` when the page shows that it
+  was sent or the user says so. What they type into empty fields is read until then, and remembered.
 - Any other skipped job can be continued with "Apply anyway".
 - Without confirmed resume points, it only reads and checks the job.
 
@@ -299,7 +314,7 @@ reason for a pause is `PAUSED_LOGIN`, `PAUSED_UNKNOWN_FIELD`, `PAUSED_BLOCKED` (
 | `AWAITING_REVIEW` | After a restart, ask the user whether they submitted it |
 | `FAILED` | Yes, when the user retries |
 | `SKIPPED_FILTER` | Only if config or profile changed, or the user overrides |
-| `APPLIED`, `SKIPPED_BY_USER` | No |
+| `APPLIED`, `SKIPPED_BY_USER` | No, unless the user takes it back |
 
 ## 6. Database (SQLite, `job_copilot.db`)
 
@@ -379,11 +394,11 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/overview` | Counts, today's applications and AI cost, and what is still to set up |
 | `GET /api/update`; `POST /api/restart` | Whether the program changed since it was started; start it again in the same window, 409 during a run |
 | `GET /api/run?after=n` | State, open question, and messages from number n; asked every second in a run |
-| `POST /api/run` | Start `search`, `next`, `apply`, `login` or `practice`; 409 if one is running |
+| `POST /api/run` | Start `search`, `prepare`, `next`, `apply`, `login` or `practice`; 409 if one is running |
 | `POST /api/run/{answer,stop}` | Answer the open question; stop the run |
 | `GET /api/jobs?view=&q=&page=` | List jobs |
 | `GET /api/jobs/{id}` | JD, verification result, resumes, history |
-| `POST /api/jobs/{id}/decision` | `applied` (final), `skip` or `retry` |
+| `POST /api/jobs/{id}/decision` | `applied`, `skip`, `retry`, or `undo` for a job marked as applied |
 | `GET /api/jobs/export` | CSV; cells that Excel would run as formulas are defused |
 | `GET /api/resumes/{id}.pdf` | A tailored resume |
 | `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
@@ -417,6 +432,6 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 8. Dashboard (done)
 9. Other portals one at a time (Hirist, Instahyre, Indeed, Unstop and Y Combinator done, six set aside), then Greenhouse links, Workday and Keka (done)
 10. Windows packaging, with its own window (Chromium downloaded on first run) (done)
-11. Less work per application and more insight, one at a time: companies to watch and match score (done), jobs
-    prepared in advance, daily search, noticing sent applications, replies and follow-ups, skill gaps and
+11. Less work per application and more insight, one at a time: companies to watch, match score, jobs
+    prepared in advance and noticing sent applications (done), daily search, replies and follow-ups, skill gaps and
     results, cover letter and interview sheet, more kinds of forms

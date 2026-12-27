@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -99,6 +100,9 @@ def _scoped_external_id(posting: JobPosting) -> str | None:
     return external_id
 
 
+NO_LONGER_LISTED = "The company no longer lists this job."
+
+
 class JobStore:
     def __init__(self, conn: sqlite3.Connection, repost_window_days: int = 45) -> None:
         self._conn = conn
@@ -190,6 +194,18 @@ class JobStore:
             )
             self._add_event(job_id, status, reason_code or detail, now)
 
+    def undo_applied(self, job_id: int) -> None:
+        """Only for when the user says that the application was not sent after all."""
+        now = utc_text()
+        with transaction(self._conn):
+            if self.get(job_id)["status"] != JobStatus.APPLIED:
+                raise ValueError(f"Job {job_id} is not marked as applied.")
+            self._conn.execute(
+                "UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?",
+                (JobStatus.AWAITING_REVIEW, now, job_id),
+            )
+            self._add_event(job_id, JobStatus.AWAITING_REVIEW, "not applied after all", now)
+
     def add_resume(self, job_id: int, base: str, content: str, pdf_path: str, model: str) -> None:
         """Keep a record of the resume that was made for a job."""
         self._conn.execute(
@@ -231,6 +247,34 @@ class JobStore:
                 json.dumps(list(PORTAL_DOMAINS)),
             ),
         ).fetchall()
+
+    def close_missing(self, portal: str, address: str, open_links: Iterable[str]) -> int:
+        """Drop waiting jobs of a company that no longer lists them. Returns how many.
+
+        `address` is what all links of this company start with. A job that is listed again waits
+        again.
+        """
+        still_open = {canonical_url(link) for link in open_links}
+        rows = self._conn.execute(
+            """SELECT j.id, j.status, s.canonical_url
+               FROM jobs j JOIN job_sources s ON s.job_id = j.id
+               WHERE (j.status IN (?, ?) OR (j.status = ? AND j.reason_detail = ?))
+                 AND s.portal = ? AND substr(s.url, 1, ?) = ?""",
+            (
+                *(JobStatus.DISCOVERED, JobStatus.READY, JobStatus.FAILED, NO_LONGER_LISTED),
+                *(portal, len(address), address),
+            ),
+        ).fetchall()
+        # One job can be listed several times, for example once per city.
+        listed = {row["id"] for row in rows if row["canonical_url"] in still_open}
+        closed = 0
+        for job_id, status in {row["id"]: row["status"] for row in rows}.items():
+            if job_id in listed and status == JobStatus.FAILED:
+                self.set_status(job_id, JobStatus.DISCOVERED, detail="listed again")
+            elif job_id not in listed and status != JobStatus.FAILED:
+                self.set_status(job_id, JobStatus.FAILED, detail=NO_LONGER_LISTED)
+                closed += 1
+        return closed
 
     def titles_to_search(self, portal: str, titles: list[str], limit: int) -> list[str]:
         """The titles whose last search on this portal is longest ago."""

@@ -16,14 +16,16 @@ from job_copilot.core.company_boards import (
     SUGGESTIONS,
     Board,
     BoardError,
+    Opening,
     board_from_link,
     find_boards,
+    is_complete,
     is_open_to_india,
     read_board,
     read_description,
 )
 from job_copilot.core.database import DATABASE_NAME, open_database
-from job_copilot.core.jobs import JobStore
+from job_copilot.core.jobs import JobPosting, JobStore
 from job_copilot.core.settings import Config, Profile, save_settings
 from job_copilot.main import launch_app
 
@@ -280,6 +282,47 @@ def test_the_second_search_finds_nothing_new(
     launch_app(["--search", "companies"])
     assert "Acme: 5 open, 0 new" in capsys.readouterr().out
     assert not any(address.endswith("/1") for address in boards.asked)  # its text is known
+
+
+def test_a_job_that_is_no_longer_listed_is_dropped(
+    boards: Boards, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    launch_app(["--search", "companies"])
+    api = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
+    with closing(open_database(tmp_path / DATABASE_NAME)) as conn:
+        store = JobStore(conn)
+        other = JobPosting(
+            portal="greenhouse",
+            url="https://boards.greenhouse.io/embed/job_app?for=acmelabs&token=900",
+            title="AI Engineer",
+            company="Acme Labs",
+        )
+        store.record(other)
+        boards.pages[api] = {"jobs": []}
+        launch_app(["--search", "companies"])
+        assert (
+            "acme: no open, 0 new and suitable at first sight, 1 closed" in capsys.readouterr().out
+        )
+        rows = conn.execute("SELECT company, status, reason_detail FROM jobs ORDER BY id")
+        assert [tuple(row) for row in rows] == [
+            ("Acme", "FAILED", "The company no longer lists this job."),
+            ("Acme Labs", "DISCOVERED", None),
+        ]
+
+
+@pytest.mark.parametrize("link", SUGGESTIONS[:2] + SUGGESTIONS[10:12] + SUGGESTIONS[-2:])
+def test_job_links_start_alike(link: str) -> None:
+    board = board_from_link(link)
+    assert board is not None
+    assert board_from_link(f"{board.job_links_start}1") == board
+
+
+def test_a_list_that_was_cut_off_is_not_complete() -> None:
+    posting = JobPosting(portal="smartrecruiters", url="https://jobs.smartrecruiters.com/acme/1")
+    board = board_from_link("https://careers.smartrecruiters.com/acme")
+    assert board is not None
+    assert is_complete(board, [Opening(posting, None)] * 499)
+    assert not is_complete(board, [Opening(posting, None)] * 500)
 
 
 def test_without_companies_there_is_nothing_to_look_at(

@@ -38,6 +38,7 @@ from job_copilot.core.resume_versions import (
 )
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
 from job_copilot.core.vault import SessionVault, VaultError
+from job_copilot.prepare_commands import find_prepared_resume, is_checked, prepare_jobs
 from job_copilot.search_commands import ALL, find_jobs, oldest_allowed
 from job_copilot.ui.runs import AlreadyRunningError, Runner
 
@@ -45,7 +46,7 @@ router = APIRouter(prefix="/api")
 
 
 class Start(BaseModel):
-    task: Literal["search", "next", "apply", "login", "practice"]
+    task: Literal["search", "prepare", "next", "apply", "login", "practice"]
     target: str = ""
 
 
@@ -55,7 +56,7 @@ class Answer(BaseModel):
 
 
 class Decision(BaseModel):
-    decision: Literal["applied", "skip", "retry"]
+    decision: Literal["applied", "skip", "retry", "undo"]
 
 
 class Points(BaseModel):
@@ -125,6 +126,8 @@ def overview() -> dict[str, Any]:
     vault = SessionVault(data_dir)
     with _database() as conn:
         store = JobStore(conn, config.repost_window_days)
+        waiting = _waiting(conn, config)
+        current_hash = filter_hash(config, _profile())
         return {
             "name": resume.contact.name if resume else "",
             "email": resume.contact.email if resume else "",
@@ -135,7 +138,12 @@ def overview() -> dict[str, Any]:
             "ai_ready": _works(lambda: load_ai_settings(data_dir)),
             "gmail": _works(lambda: load_gmail_account(data_dir, "")),
             "counts": store.count_by_status(),
-            "waiting": len(_waiting(conn, config)),
+            "waiting": len(waiting),
+            "prepared": sum(
+                is_checked(row, current_hash)
+                and find_prepared_resume(conn, data_dir, job_id) is not None
+                for job_id, row in waiting.items()
+            ),
             "ai_spent": float(AiBudget(conn, config.daily_ai_budget_usd).spent_today()),
             "ai_limit": float(config.daily_ai_budget_usd),
             "daily_limit": config.max_applications_per_day,
@@ -199,6 +207,7 @@ def start_run(request: Request, start: Start) -> dict[str, Any]:
         raise HTTPException(422, "Unknown site.")
     tasks: dict[str, Callable[[], int]] = {
         "search": lambda: find_jobs(ALL),
+        "prepare": prepare_jobs,
         "next": apply_to_next,
         "apply": lambda: apply_to_job(target),
         "login": lambda: log_in(target),
@@ -264,7 +273,11 @@ def job(job_id: int) -> dict[str, Any]:
 @router.post("/jobs/{job_id}/decision")
 def decide(job_id: int, decision: Decision) -> dict[str, Any]:
     with _database() as conn:
-        JobStore(conn).set_status(job_id, _DECISIONS[decision.decision], detail="your decision")
+        store = JobStore(conn)
+        if decision.decision == "undo":
+            store.undo_applied(job_id)
+        else:
+            store.set_status(job_id, _DECISIONS[decision.decision], detail="your decision")
         return job_details(conn, job_id)
 
 

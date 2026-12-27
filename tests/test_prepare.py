@@ -1,0 +1,292 @@
+"""Checking jobs and making resumes ahead of time. The AI and the compiler are replaced."""
+
+import os
+import time
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import Page
+
+from job_copilot import prepare_commands
+from job_copilot.ai.groq_client import InvalidAnswerError
+from job_copilot.core.budget import DailyBudgetReachedError
+from job_copilot.core.database import DATABASE_NAME, open_database
+from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
+from job_copilot.core.resume import Resume
+from job_copilot.core.settings import Config, save_settings
+from job_copilot.main import launch_app
+from tests.resume_data import RESUME
+from tests.test_job_page import job_data
+from tests.world import World
+
+KEY = "0c1d2e3f-1111-2222-3333-44445555666"
+TEXT = "We need Python and a bachelor's degree. You build agents for our customers all day."
+
+
+def lever(number: int) -> str:
+    return f"https://jobs.lever.co/acme{number}/{KEY}{number}"
+
+
+def found(world: World, *titles: str, text: str | None = TEXT) -> None:
+    """Jobs of watched companies, whose text came with the list."""
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        store = JobStore(conn)
+        for number, title in enumerate(titles):
+            url = lever(number)
+            company = f"Acme {number}"
+            job = store.record(JobPosting(portal="lever", url=url, title=title, company=company))
+            if text:
+                store.keep_description(job.job_id, f"{text} {number}")
+
+
+def statuses(world: World) -> list[str]:
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        return [row["status"] for row in conn.execute("SELECT status FROM jobs ORDER BY id")]
+
+
+@pytest.fixture
+def no_visits(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_: object) -> None:
+        raise AssertionError("A page was opened.")
+
+    monkeypatch.setattr(prepare_commands, "open_page", refuse)
+
+
+@pytest.mark.usefixtures("no_visits")
+def test_jobs_with_a_known_text_are_prepared_without_a_browser(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = Config(job_titles=["AI Engineer"], resumes_in_advance=2)
+    save_settings(world.data_dir / "config.json", config)
+    found(world, "AI Engineer, Search and Ads", "AI Engineer", "AI Engineer, Chat")
+    assert launch_app(["--prepare"]) == 0
+    assert statuses(world) == [JobStatus.READY] * 3
+    assert world.resumes() == 2
+    assert world.user.asked == []
+    output = capsys.readouterr().out
+    assert "2 job(s) are checked and have a resume." in output
+    # The best ones got the resumes.
+    assert "Making a resume for AI Engineer, Acme 1" in output
+    assert "Making a resume for AI Engineer, Chat, Acme 2" in output
+
+    world.ai_calls.clear()
+    assert launch_app(["--prepare"]) == 0
+    assert world.ai_calls == []  # everything is there already
+
+
+def test_applying_uses_the_prepared_resume(world: World, site: Callable[..., Page]) -> None:
+    found(world, "AI Engineer")
+    assert launch_app(["--prepare"]) == 0
+    assert world.ai_calls == ["read", "tailor"]
+    start = "https://start.example.com/again"
+    page = site(
+        {
+            start: "<p>Start</p>",
+            lever(0): job_data(title="AI Engineer"),
+            f"{lever(0)}/apply": "<label>Email <input></label><input type=file aria-label=Resume>",
+        }
+    )
+    asked_at: list[str] = []
+
+    def agree(page: Page) -> str:
+        asked_at.append(page.url)
+        return "yes"
+
+    world.user.replies = {"resume for this job is ready": agree, "Did you submit": "yes"}
+    assert launch_app(["--next"]) == 1
+    assert asked_at == [start]  # nobody had to wait for the page to decide
+    assert world.ai_calls == ["read", "tailor"]
+    assert world.resumes() == 1
+    assert statuses(world) == [JobStatus.APPLIED]
+    assert page.context.pages[-1].locator("input[type=file]").evaluate("f => f.files.length") == 1
+
+
+def test_several_forms_are_filled_side_by_side(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    found(world, "AI Engineer", "AI Engineer", "AI Engineer", "AI Engineer")
+    launch_app(["--prepare"])
+    form = "<label>Email <input></label><label>Favourite tool <input id=tool></label>"
+    pages = {f"{lever(number)}/apply": form for number in range(3)}
+    pages[f"{lever(3)}/apply"] = "<p>Not found</p>"
+    pages["https://jobs.lever.co/thanks"] = "<p>Thank you for applying</p>"
+    context = site({"https://start.example.com/again": "<p>Start</p>"} | pages).context
+    tabs: dict[str, Page] = {}
+
+    def submit_two(first: Page) -> str | None:
+        """The user sends the second and the first, and leaves the third."""
+        if not tabs:
+            assert first in context.pages
+            tabs.update({tab.url: tab for tab in context.pages})
+        for number in (1, 0):
+            tab = tabs[f"{lever(number)}/apply"]
+            if tab.url.endswith("/apply"):
+                assert tab.locator("input").first.input_value() == "asha@example.com"
+                tab.locator("#tool").fill(f"Tool {number}")
+                for _ in range(3):
+                    world.notice()
+                tab.goto("https://jobs.lever.co/thanks")
+                return None
+        tabs[f"{lever(2)}/apply"].locator("#tool").fill("Tool 2")
+        for _ in range(3):
+            world.notice()
+        return ""
+
+    world.user.replies = {
+        "side by side": "yes",
+        "each in its own tab": submit_two,
+        "Did you submit the application to": "no",
+    }
+    assert launch_app(["--next"]) == 0
+    assert statuses(world) == [
+        JobStatus.APPLIED,
+        JobStatus.APPLIED,
+        JobStatus.AWAITING_REVIEW,
+        JobStatus.FAILED,
+    ]
+    output = capsys.readouterr().out
+    assert output.count("Sent: ") == 2
+    assert "may be closed" in output
+    offered = next(question for question in world.user.asked if "side by side" in question)
+    assert "1. AI Engineer, Acme 0" in offered
+    assert "4 jobs" in offered
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        saved = conn.execute("SELECT answer FROM qa_memory").fetchall()
+    assert [row["answer"] for row in saved] == ["Tool 2"]  # one question, its latest answer
+
+
+@pytest.mark.usefixtures("no_visits")
+@pytest.mark.parametrize(("limit", "answer"), [(1, "yes"), (5, "stop")])
+def test_one_by_one_or_not_at_all(world: World, limit: int, answer: str) -> None:
+    config = Config(job_titles=["AI Engineer"], forms_at_once=limit)
+    save_settings(world.data_dir / "config.json", config)
+    found(world, "AI Engineer", "AI Engineer")
+    launch_app(["--prepare"])
+    world.user.replies = {"side by side": answer, "resume for this job is ready": "stop"}
+    assert launch_app(["--next"]) == 1
+    assert len(world.user.asked) == 1
+    assert ("side by side" in world.user.asked[0]) is (limit > 1)
+    assert statuses(world) == [JobStatus.READY] * 2
+
+
+@pytest.mark.usefixtures("no_visits")
+def test_a_prepared_job_can_be_turned_down_without_a_visit(world: World) -> None:
+    found(world, "AI Engineer")
+    launch_app(["--prepare"])
+    world.user.replies = {"resume for this job is ready": "no"}
+    assert launch_app(["--next"]) == 0
+    assert statuses(world) == [JobStatus.SKIPPED_BY_USER]
+
+
+def test_a_job_that_closed_meanwhile_is_not_applied_to(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    found(world, "AI Engineer")
+    launch_app(["--prepare"])
+    site({lever(0): "<p>This job is no longer available.</p>"})
+    world.user.replies = {"resume for this job is ready": "yes"}
+    launch_app(["--next"])
+    assert statuses(world) == [JobStatus.FAILED]
+    assert "Did you submit" not in " ".join(world.user.asked)
+
+
+@pytest.mark.usefixtures("no_visits")
+def test_a_changed_resume_makes_the_prepared_ones_old(world: World) -> None:
+    found(world, "AI Engineer")
+    launch_app(["--prepare"])
+    later = time.time() + 60
+    os.utime(world.data_dir / "base_resumes" / "main.json", (later, later))
+    launch_app(["--prepare"])
+    assert world.resumes() == 2
+
+
+def test_portal_jobs_are_read_on_their_site(
+    world: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(prepare_commands, "PAUSE_MS", 0)
+    links = [f"https://www.naukri.com/job-listings-{number}" for number in range(3)]
+    titles = ["AI Engineer", "Senior AI Engineer", "AI Engineer"]
+    pages = {
+        link: job_data(title=title, hiringOrganization={"name": f"Firm {number}"})
+        for number, (link, title) in enumerate(zip(links, titles, strict=True))
+    }
+    pages[links[2]] = "<p>Nothing to see</p>"
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        for number, link in enumerate(links):
+            JobStore(conn).record(
+                JobPosting(portal="naukri", url=link, title="AI Engineer", company=f"Firm {number}")
+            )
+    site(pages)
+    assert launch_app(["--prepare"]) == 0
+    assert statuses(world) == [JobStatus.READY, JobStatus.READY, JobStatus.FAILED]
+    assert world.user.asked == []
+
+
+@pytest.mark.parametrize("page", ["<title>Just a moment</title>", "<input type=password>"])
+def test_a_site_that_refuses_is_left_alone(
+    world: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    page: str,
+) -> None:
+    monkeypatch.setattr("job_copilot.automation.assistant.CHECK_WAIT_SECONDS", 0)
+    link = "https://www.naukri.com/job-listings-1"
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        JobStore(conn).record(JobPosting(portal="naukri", url=link, title="AI Engineer"))
+    site({link: page})
+    assert launch_app(["--prepare"]) == 1
+    assert statuses(world) == [JobStatus.DISCOVERED]
+    assert world.user.asked == []  # nobody may be there to answer
+
+
+@pytest.mark.usefixtures("no_visits")
+def test_a_missing_login_stops_only_that_site(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.logged_in = False
+    link = "https://www.naukri.com/job-listings-1"
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        JobStore(conn).record(JobPosting(portal="naukri", url=link, title="AI Engineer"))
+    found(world, "AI Engineer")
+    assert launch_app(["--prepare"]) == 1
+    assert "--login naukri" in capsys.readouterr().out
+    assert statuses(world) == [JobStatus.DISCOVERED, JobStatus.READY]
+    assert world.resumes() == 1
+
+
+@pytest.mark.usefixtures("no_visits")
+def test_problems_with_the_ai(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    found(world, "AI Engineer", "AI Engineer, Chat")
+    errors: list[Exception | None] = [InvalidAnswerError("No valid answer."), None]
+
+    def sometimes(*_: object) -> Resume:
+        if error := errors.pop(0):
+            raise error
+        return RESUME
+
+    monkeypatch.setattr(prepare_commands, "tailor", sometimes)
+    assert launch_app(["--prepare"]) == 0
+    assert "1 job(s) are checked" in capsys.readouterr().out
+
+    def spent(*_: object) -> object:
+        raise DailyBudgetReachedError("Daily limit reached.")
+
+    monkeypatch.setattr(prepare_commands, "tailor", spent)
+    assert launch_app(["--prepare"]) == 1
+    assert "Daily limit reached." in capsys.readouterr().out
+
+
+def test_unconfirmed_points_come_first(
+    world: World, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    path = world.data_dir / "base_resumes" / "main.json"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('"confirmed":true', '"confirmed":false', 1),
+        encoding="utf-8",
+    )
+    assert launch_app(["--prepare"]) == 1
+    assert "--confirm-points" in capsys.readouterr().out

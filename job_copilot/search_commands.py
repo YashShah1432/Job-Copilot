@@ -19,6 +19,7 @@ from job_copilot.core.company_boards import (
     BoardError,
     Opening,
     board_from_link,
+    is_complete,
     is_open_to_india,
     read_board,
     read_description,
@@ -202,8 +203,15 @@ def _search_companies(store: JobStore, config: Config, profile: Profile) -> int:
                 say(f"  {board.name}: {error}")
                 problems += 1
                 continue
+            closed = 0
+            if is_complete(board, openings):
+                links = [opening.posting.url for opening in openings]
+                closed = store.close_missing(board.site, board.job_links_start, links)
             name = openings[0].posting.company if openings else board.name
-            say(f"  {name}: {len(openings) or 'no'} open, {new} new and suitable at first sight")
+            say(
+                f"  {name}: {len(openings) or 'no'} open, {new} new and suitable at first sight"
+                + (f", {closed} closed since" if closed else "")
+            )
     if skipped:
         say("  skipped: " + ", ".join(f"{total} {why}" for why, total in skipped.most_common()))
     return problems

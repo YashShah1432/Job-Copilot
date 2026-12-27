@@ -5,7 +5,13 @@ import io
 import sys
 from collections.abc import Sequence
 
-from job_copilot import apply_commands, browser_commands, commands, search_commands
+from job_copilot import (
+    apply_commands,
+    browser_commands,
+    commands,
+    prepare_commands,
+    search_commands,
+)
 from job_copilot.core.database import DATABASE_NAME
 from job_copilot.core.filters import Listing
 from job_copilot.core.paths import get_user_data_dir
@@ -47,6 +53,11 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         const=search_commands.ALL,
         help="find new jobs, on every site or on one",
     )
+    mode.add_argument(
+        "--prepare",
+        action="store_true",
+        help="check the jobs that were found and make resumes for the best ones",
+    )
     mode.add_argument("--next", action="store_true", help="go through the jobs that were found")
     mode.add_argument("--fill", metavar="URL", help="fill in an application; you submit it")
     mode.add_argument(
@@ -83,6 +94,8 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         return apply_commands.apply_to_job(args.apply)
     if args.search:
         return search_commands.find_jobs(args.search)
+    if args.prepare:
+        return prepare_commands.prepare_jobs()
     if args.next:
         return apply_commands.apply_to_next()
     if args.fill:

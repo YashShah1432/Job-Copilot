@@ -113,6 +113,10 @@ class Runner:
         self.check()
         return self._answer
 
+    def withdraw(self) -> None:
+        with self._lock:
+            self._question = None
+
     def check(self) -> None:
         if self._stopping:
             raise StopRequestedError

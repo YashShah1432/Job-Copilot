@@ -193,6 +193,32 @@ def test_a_run_asks_its_questions_on_the_page(
     assert client.get("/api/run", params={"after": ended["next"]}).json()["lines"] == []
 
 
+def test_a_question_can_answer_itself(client: TestClient) -> None:
+    answers: list[str] = []
+    seen = threading.Event()
+
+    def work() -> int:
+        answers.append(ask_user(None, "Sent?", (), lambda: "sent" if seen.is_set() else None))
+        answers.append(ask_user(None, "Next?", ("yes", "no")))
+        return 0
+
+    runner(client).start("next", work)
+    first = wait_for(client, "WAITING")["question"]
+    assert first["text"] == "Sent?"
+    seen.set()
+    deadline = time.monotonic() + 5
+    while (second := client.get("/api/run").json()["question"]) in (None, first):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert second["text"] == "Next?"
+    # An answer to the first question comes too late.
+    late = client.post("/api/run/answer", json={"question": first["id"]})
+    assert late.status_code == 409
+    client.post("/api/run/answer", json={"question": second["id"], "answer": "no"})
+    wait_for(client, "IDLE")
+    assert answers == ["sent", "no"]
+
+
 def test_a_run_can_be_stopped_and_a_crash_is_reported(client: TestClient) -> None:
     def endless() -> int:
         ask_user(None, "Wait?")
@@ -239,7 +265,11 @@ def test_jobs_are_listed_searched_and_decided(client: TestClient, data_dir: Path
     assert client.get("/api/jobs", params={"view": "skipped"}).json()["total"] == 1
     assert decide(1, "retry") == 200
     assert decide(2, "applied") == 200
-    assert decide(2, "skip") == 422  # applied is final
+    assert decide(2, "skip") == 422  # only the user can take it back, on purpose
+    assert decide(1, "undo") == 422
+    assert decide(2, "undo") == 200
+    assert client.get("/api/jobs/2").json()["status"] == "AWAITING_REVIEW"
+    assert decide(2, "applied") == 200
     assert client.get("/api/overview").json()["counts"] == {"APPLIED": 1, "DISCOVERED": 2}
 
 

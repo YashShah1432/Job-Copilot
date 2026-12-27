@@ -19,7 +19,7 @@ const REASONS = {
   AUTHORISATION_MISMATCH: "Work permit", NOTICE_MISMATCH: "Notice period", PAY_MISMATCH: "Pay too low", SKILLS_MISMATCH: "Missing skills",
 };
 const TASKS = {
-  search: "Looking for new jobs", next: "Going through your jobs", apply: "Working on your link",
+  search: "Looking for new jobs", prepare: "Checking jobs and making resumes", next: "Going through your jobs", apply: "Working on your link",
   login: "Waiting for you to log in", practice: "Practice form",
 };
 const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form", continue: "Continue" };
@@ -161,10 +161,10 @@ async function todayPage() {
       h("h1", {}, ready ? `${plural(info.waiting, "new job")} ${info.waiting === 1 ? "is" : "are"} waiting for you`
         : `Ready when you are${name ? `, ${name}` : ""}`),
       h("p", { class: "soft" }, ready
-        ? "JobCopilot opens them one by one, the best match first, and asks you before it makes a resume."
+        ? `${info.prepared ? `${info.prepared === 1 ? "One has" : `${info.prepared} have`} a finished resume. ` : ""}JobCopilot starts with the best match and asks you before it applies.`
         : "Look for new jobs that fit your roles, cities and age limit."),
       h("div", { class: "row choices" }, ready
-        ? [button("Start applying", go, "go"), button("Find new jobs", find)]
+        ? [button("Start applying", go, "go"), info.prepared < info.waiting && button("Prepare resumes", () => start("prepare")), button("Find new jobs", find)]
         : [button("Find new jobs", find, "go")]),
       h("form", { class: "stack", onsubmit: press(() => start("apply", link.value)) },
         h("div", {}, h("div", { class: "label" }, "Or start from the link of one job"),
@@ -343,7 +343,8 @@ async function jobsPage(chosen) {
         link && h("a", { class: "button", href: link, target: "_blank", rel: "noopener noreferrer" }, "Open the posting"),
         job.resumes[0] && button("See the resume", () => showPdf(`Resume for ${job.company || job.title}`, `/api/resumes/${job.resumes[0].id}.pdf`)),
         ["DISCOVERED", "READY", "AWAITING_REVIEW"].includes(job.status) && button("Skip", decide("skip"), "quiet"),
-        !applied && job.status !== "AWAITING_REVIEW" && button("I already applied", decide("applied", "Mark this job as applied? This cannot be undone."), "quiet"),
+        !applied && job.status !== "AWAITING_REVIEW" && button("I already applied", decide("applied", "Mark this job as applied?"), "quiet"),
+        applied && button("I did not apply", decide("undo"), "quiet"),
         ["SKIPPED_BY_USER", "FAILED"].includes(job.status) && button("Put back in the list", decide("retry"), "quiet")),
       facts && h("dl", { class: "facts" }, facts),
       job.notes.length > 0 && h("div", {}, h("h3", {}, "Worth knowing"), job.notes.map((note) => h("p", { class: "soft" }, note))),
@@ -643,6 +644,8 @@ async function settingsPage() {
   group("Pace and cost",
     number(config, "max_applications_per_day", "Applications per site and day", "More can get your account restricted.", required),
     number(config, "max_searches_per_run", "Roles searched each time", "The others follow next time.", required),
+    number(config, "resumes_in_advance", "Resumes made in advance", "For the best jobs, when you press Prepare resumes. Each costs about $0.002.", required),
+    number(config, "forms_at_once", "Forms filled side by side", "For jobs on company sites that have a finished resume. 1 means one by one.", { required: true, min: "1" }),
     h("label", {}, h("b", {}, "AI limit per day ($)"), h("input", { type: "number", min: "0", step: "0.1", required: true, value: Number(config.daily_ai_budget_usd),
       onchange: (event) => { config.daily_ai_budget_usd = event.target.value; } }), h("p", { class: "hint" }, "Work stops when it is reached."))),
   group("Sites", h("p", { class: "wide soft" }, "Find new jobs looks on the sites you tick here."), h("div", { class: "wide row checks" }, info.portals.map(({ key }) => check(portal(key), config.enabled_portals.includes(key), toggle(config.enabled_portals, key))))),

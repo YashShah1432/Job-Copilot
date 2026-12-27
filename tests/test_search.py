@@ -12,7 +12,7 @@ from zlib import crc32
 import pytest
 from playwright.sync_api import BrowserContext, Page
 
-from job_copilot import apply_commands, search_commands
+from job_copilot import prepare_commands, search_commands
 from job_copilot.ai.groq_client import InvalidAnswerError
 from job_copilot.automation import assistant, job_search
 from job_copilot.automation.assistant import RunState, open_page
@@ -23,8 +23,8 @@ from job_copilot.core.jobs import JobStatus
 from job_copilot.core.requirements import Requirements
 from job_copilot.core.settings import Config, Profile, save_settings
 from job_copilot.main import launch_app
-from tests.test_apply_commands import World, world  # noqa: F401
 from tests.test_job_page import job_data
+from tests.world import World
 
 TODAY = date.today()
 NOW = datetime.now(UTC)
@@ -108,11 +108,11 @@ def address(portal: str, title: str = "AI Engineer") -> str:
 
 
 @pytest.fixture
-def search(world: World, monkeypatch: pytest.MonkeyPatch) -> World:  # noqa: F811
+def search(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
     save_settings(world.data_dir / "config.json", CONFIG)
     save_settings(world.data_dir / "profile.json", PROFILE)
     monkeypatch.setattr(search_commands, "PAUSE_MS", 0)
-    monkeypatch.setattr(apply_commands, "PAUSE_MS", 0)
+    monkeypatch.setattr(prepare_commands, "PAUSE_MS", 0)
     monkeypatch.setattr(job_search, "RESULTS_WAIT_MS", 300)
     return world
 
@@ -132,7 +132,7 @@ def ycombinator_page(*jobs: dict[str, Any]) -> str:
     return f"<div data-page='{data}'>{links}</div>"
 
 
-def jobs(world: World) -> dict[str, str]:  # noqa: F811
+def jobs(world: World) -> dict[str, str]:
     with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
         return {row["title"]: row["status"] for row in conn.execute("SELECT * FROM jobs")}
 
@@ -547,7 +547,7 @@ def test_a_job_the_ai_cannot_read_does_not_stop_the_round(
             raise InvalidAnswerError("No valid answer.")
         return reply
 
-    monkeypatch.setattr(apply_commands, "JobReader", lambda _: read)
+    monkeypatch.setattr(prepare_commands, "JobReader", lambda _: read)
     search.user.replies = {"Make a resume": "no"}
     assert launch_app(["--next"]) == 0
     assert "No valid answer." in capsys.readouterr().out

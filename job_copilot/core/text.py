@@ -20,6 +20,10 @@ def plain(text: str) -> str:
     return re.sub(r"(?<=\d) %", "%", text)
 
 
+def plural(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
 def normalise(text: str) -> str:
     """Lower-case words separated by single spaces, ignoring punctuation."""
     text = unicodedata.normalize("NFKC", text).casefold()

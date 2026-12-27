@@ -1,112 +1,25 @@
 """The whole flow for one link, with the AI and the resume compiler replaced."""
 
-import contextlib
 import json
-import webbrowser
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable
 from contextlib import closing
 from datetime import date, timedelta
 from email import message_from_bytes
 from email.policy import default
-from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.sync_api import BrowserContext, Page
+from playwright.sync_api import Page
 
-from job_copilot import apply_commands, browser_commands, search_commands
+from job_copilot import apply_commands
 from job_copilot.automation import naukri
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
-from job_copilot.core.requirements import AnyOfSkills, Requirements
 from job_copilot.core.settings import Config, save_settings
 from job_copilot.core.vault import SessionVault
 from job_copilot.main import launch_app
-from tests.resume_data import RESUME
-from tests.test_answers import CONTACT, PROFILE
 from tests.test_job_page import EASY_APPLY, LINKEDIN, NAUKRI, job_data
-
-Reply = str | Callable[[Page], str]
-
-
-class User:
-    """Plays the user: a reply for each question that contains the given text."""
-
-    def __init__(self) -> None:
-        self.replies: dict[str, Reply] = {}
-        self.asked: list[str] = []
-
-    def __call__(self, page: Page | None, question: str, choices: Sequence[str] = ()) -> str:
-        self.asked.append(question)
-        for part, reply in self.replies.items():
-            if part in question:
-                if isinstance(reply, str):
-                    return reply
-                assert page is not None
-                return reply(page)
-        return ""
-
-
-class World:
-    def __init__(self, data_dir: Path, user: User) -> None:
-        self.data_dir = data_dir
-        self.user = user
-        self.ai_calls: list[str] = []
-        self.logged_in = True
-
-    def job(self) -> dict[str, Any]:
-        with closing(open_database(self.data_dir / DATABASE_NAME)) as conn:
-            return dict(conn.execute("SELECT * FROM jobs").fetchone() or {})
-
-    def resumes(self) -> int:
-        with closing(open_database(self.data_dir / DATABASE_NAME)) as conn:
-            return int(conn.execute("SELECT count(*) FROM tailored_resumes").fetchone()[0])
-
-
-@pytest.fixture
-def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: Callable[..., Page]) -> World:
-    monkeypatch.setenv("JOB_COPILOT_DATA_DIR", str(tmp_path))
-    (tmp_path / "base_resumes").mkdir()
-    resume = RESUME.model_copy(update={"contact": CONTACT})
-    (tmp_path / "base_resumes" / "main.json").write_text(resume.model_dump_json(), encoding="utf-8")
-    save_settings(tmp_path / "profile.json", PROFILE.model_copy(update={"skills": ["Python"]}))
-    save_settings(tmp_path / "config.json", Config(job_titles=["AI Engineer"]))
-    open_database(tmp_path / DATABASE_NAME).close()
-    world = World(tmp_path, User())
-    context = site({"https://start.example.com/": "<p>Start</p>"}).context
-
-    @contextlib.contextmanager
-    def test_browser(_: object) -> Iterator[BrowserContext]:
-        yield context
-
-    def read(_: str) -> Requirements:
-        world.ai_calls.append("read")
-        return Requirements(required_skills=[AnyOfSkills(any_of=["Python"])])
-
-    def make_pdf(*_: object, **__: object) -> Path:
-        world.ai_calls.append("tailor")
-        pdf = tmp_path / "Resume_Acme.pdf"
-        pdf.write_bytes(b"%PDF-1.4 test")
-        return pdf
-
-    monkeypatch.setattr(apply_commands, "open_browser", test_browser)
-    monkeypatch.setattr(search_commands, "open_browser", test_browser)
-    monkeypatch.setattr(apply_commands, "ask_user", world.user)
-    monkeypatch.setattr(browser_commands, "ask_user", world.user)
-    monkeypatch.setattr(apply_commands, "load_ai_settings", lambda _: _Settings())
-    monkeypatch.setattr(apply_commands, "JobReader", lambda _: read)
-    monkeypatch.setattr(apply_commands, "tailor", lambda *_: resume)
-    monkeypatch.setattr(apply_commands, "write_resume_pdf", make_pdf)
-    monkeypatch.setattr(apply_commands, "write_email", lambda *_: "Dear Hiring Team,\n")
-    monkeypatch.setattr(webbrowser, "open", lambda _: True)
-    monkeypatch.delenv("GMAIL_APP_PASSWORD", raising=False)
-    monkeypatch.setattr(SessionVault, "load", lambda *_: {} if world.logged_in else None)
-    monkeypatch.setattr(SessionVault, "save", lambda *_: None)
-    return world
-
-
-class _Settings:
-    model = tailor_model = "test-model"
+from tests.world import World
 
 
 def press_easy_apply(page: Page) -> str:
@@ -134,7 +47,7 @@ def test_linkedin_from_link_to_submitted(world: World, site: Callable[..., Page]
     }
     assert launch_app(["--apply", LINKEDIN]) == 0
     # One pause per moment that needs the user, in this order.
-    order = ["Easy Apply", "Your answers are needed", "Check every answer", "Did you submit"]
+    order = ["Easy Apply", "Your answers are needed", "Did you submit"]
     assert len(world.user.asked) == len(order)
     assert all(part in asked for part, asked in zip(order, world.user.asked, strict=True))
     assert world.job()["status"] == JobStatus.APPLIED
@@ -144,6 +57,41 @@ def test_linkedin_from_link_to_submitted(world: World, site: Callable[..., Page]
     # The search boxes and buttons behind the pop-up were left alone.
     assert page.evaluate("window.stray") is None
     assert page.locator("header input").first.input_value() == ""
+
+
+def test_a_sent_application_is_noticed(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    link = "https://jobs.lever.co/acme/0c1d2e3f-1111-2222-3333-444455556666"
+    form = "<label>Email <input></label><label>Favourite tool <input id=tool></label>"
+    page = site({link: job_data(), f"{link}/apply": form, f"{link}/thanks": "<p>Done</p>"})
+
+    def submit(tab: Page) -> None:
+        tab.locator("#tool").fill("Git")
+        world.notice()  # it is looked at while the user types
+        tab.goto(f"{link}/thanks")
+
+    world.user.replies = {"Did you submit": submit}
+    assert launch_app(["--apply", link]) == 0
+    assert world.job()["status"] == JobStatus.APPLIED
+    assert "Marked as applied." in capsys.readouterr().out
+    # What the user typed is remembered, although the form was gone when they were done.
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        assert conn.execute("SELECT answer FROM qa_memory").fetchone()["answer"] == "Git"
+    assert page.context.pages[-1].url.endswith("/thanks")
+
+
+def test_a_site_that_sends_at_once_is_noticed(world: World, site: Callable[..., Page]) -> None:
+    page = site({NAUKRI: job_data() + "<button type=button>Apply</button>"})
+
+    def press(tab: Page) -> None:
+        tab.evaluate("document.body.append('You have successfully applied to this job')")
+
+    world.user.replies = {"press Apply": press}
+    assert launch_app(["--apply", NAUKRI]) == 0
+    assert world.job()["status"] == JobStatus.APPLIED
+    assert not any("Did you submit" in question for question in world.user.asked)
+    assert page.url == NAUKRI
 
 
 def test_the_same_job_is_not_applied_to_twice(

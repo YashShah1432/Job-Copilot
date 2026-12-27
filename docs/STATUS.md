@@ -157,6 +157,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Jobs can be prepared in advance (`--prepare`, or Prepare resumes): checked and given a resume without
+  questions. Forms on Greenhouse, Lever and Ashby are then filled side by side in several tabs. JobCopilot notices
+  what was sent and marks it as applied, which the user can take back. One question less per application.
 - 2026-12-28: Match score: waiting jobs are listed and offered with the best match first, with the reasons. It is
   worked out by code, without AI. "ReactJS" in a description now counts as React.
 - 2026-12-28: Companies to watch: their own career pages are read with every search, and JobCopilot opens

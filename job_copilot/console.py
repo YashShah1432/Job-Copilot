@@ -3,7 +3,7 @@
 import contextlib
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar
 from typing import Protocol
 
@@ -23,6 +23,9 @@ class Console(Protocol):
 
     def reply(self) -> str | None:
         """The answer, or None while the user has not given one."""
+
+    def withdraw(self) -> None:
+        """The open question has answered itself."""
 
     def check(self) -> None:
         """Raises if the user asked to stop."""
@@ -49,6 +52,9 @@ class Terminal:
 
     def reply(self) -> str | None:
         return None if self._reader and self._reader.is_alive() else self._reply
+
+    def withdraw(self) -> None:
+        print()  # the reader goes on waiting, for the answer to the next question
 
     def check(self) -> None: ...
 
@@ -80,10 +86,21 @@ def say(text: object) -> None:
     console().say(str(text))
 
 
-def ask_user(page: Page | None, question: str, choices: Sequence[str] = ()) -> str:
-    """Ask while keeping the browser responsive. `page` is None if it is closed."""
+def ask_user(
+    page: Page | None,
+    question: str,
+    choices: Sequence[str] = (),
+    notice: Callable[[], str | None] | None = None,
+) -> str:
+    """Ask while keeping the browser responsive. `page` is None if it is closed.
+
+    `notice` looks at the page again and again. Once it returns an answer, nobody has to give one.
+    """
     console().ask(question, choices)
     while (reply := console().reply()) is None:
+        if notice and (noticed := notice()) is not None:
+            console().withdraw()
+            return noticed
         if page is None:
             time.sleep(POLL_SECONDS)
         else:

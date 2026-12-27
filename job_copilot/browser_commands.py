@@ -282,6 +282,11 @@ def company_from_url(url: str) -> str:
 
 
 def show_report(page: Page, report: Report) -> None:
+    describe_report(report)
+    wait_for_enter(page, _ADVICE[report.state])
+
+
+def describe_report(report: Report) -> None:
     say(f"\n{report.state}")
     if report.filled:
         say("  filled in: " + ", ".join(f.question for f in report.filled))
@@ -290,7 +295,6 @@ def show_report(page: Page, report: Report) -> None:
         say(f"  left for you{required}: {field.question or 'a field without a label'}")
     if report.state is RunState.PAUSED_UNKNOWN_FIELD and not report.left:
         say("  No form found. Open the application form in the browser window.")
-    wait_for_enter(page, _ADVICE[report.state])
 
 
 def browser_problem(error: Error) -> str:

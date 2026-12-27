@@ -187,6 +187,26 @@ def test_applied_is_final_and_history_is_kept(db: sqlite3.Connection) -> None:
     assert store.count_by_status() == {"APPLIED": 1}
 
 
+def test_a_job_closes_only_with_its_last_listing(db: sqlite3.Connection) -> None:
+    store = JobStore(db)
+    start = "https://jobs.lever.co/acme/"
+    links = [f"{start}0c1d2e3f-1111-2222-3333-44445555666{n}" for n in range(2)]
+    job_id = store.record(posting(portal="lever", url=links[0], external_id="a")).job_id
+    assert store.record(posting(portal="lever", url=links[1], external_id="b")).job_id == job_id
+
+    assert store.close_missing("lever", start, links[:1]) == 0
+    assert store.get(job_id)["status"] == "DISCOVERED"
+    assert store.close_missing("lever", start, []) == 1
+    assert store.get(job_id)["status"] == "FAILED"
+    assert store.close_missing("lever", start, []) == 0
+    assert store.close_missing("lever", start, links[1:]) == 0  # listed again
+    assert store.get(job_id)["status"] == "DISCOVERED"
+
+    store.set_status(job_id, JobStatus.FAILED, detail="The page could not be read.")
+    store.close_missing("lever", start, links)
+    assert store.get(job_id)["status"] == "FAILED"
+
+
 def test_unknown_job(db: sqlite3.Connection) -> None:
     with pytest.raises(KeyError):
         JobStore(db).set_status(999, JobStatus.READY)

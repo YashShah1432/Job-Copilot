@@ -21,6 +21,7 @@ uv run job-copilot --tailor jd.txt --title "Data Analyst"        # check, then t
 uv run job-copilot --confirm-points   # the user confirms drafted resume texts
 uv run job-copilot --login naukri     # log in by hand in a visible browser and save it
 uv run job-copilot --search [SITE]    # find new jobs on every site, on one, or `companies`
+uv run job-copilot --prepare          # check jobs and make resumes in advance, asks nothing; costs money
 uv run job-copilot --next             # go through the jobs that were found; costs money
 uv run job-copilot --gmail            # the user connects Gmail, for drafts only
 uv run job-copilot --apply URL        # one job: read, check, tailor, fill; costs money
