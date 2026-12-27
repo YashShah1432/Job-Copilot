@@ -1,5 +1,6 @@
 """Job records: deduplication, status and history."""
 
+import json
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -149,6 +150,12 @@ class JobStore:
             raise KeyError(job_id)
         return row
 
+    def keep_description(self, job_id: int, text: str) -> None:
+        """Save a description that was found before anybody opened the job."""
+        self._conn.execute(
+            "UPDATE jobs SET jd_text = ? WHERE id = ? AND jd_text IS NULL", (text, job_id)
+        )
+
     def find(self, url: str) -> int | None:
         """The job with this link, if it was seen before."""
         row = self._conn.execute(
@@ -203,12 +210,16 @@ class JobStore:
         return {row["job_id"] for row in rows}
 
     def waiting(self, current_filter_hash: str, since: datetime | None) -> list[sqlite3.Row]:
-        """Jobs to work on, newest first: one row with a link per job and portal."""
+        """Jobs to work on, newest first: one row with a link per job and portal.
+
+        `since` is for portals. A company's own list only shows what is still open.
+        """
         return self._conn.execute(
             """SELECT j.id, j.title, j.company, j.location, j.posted_at, s.portal, s.url
                FROM jobs j JOIN job_sources s ON s.job_id = j.id
                WHERE (j.status IN (?, ?) OR (j.status = ? AND j.filter_hash IS NOT ?))
-                 AND COALESCE(j.posted_at, j.created_at) > ?
+                 AND (COALESCE(j.posted_at, j.created_at) > ?
+                   OR s.portal NOT IN (SELECT value FROM json_each(?)))
                GROUP BY j.id, s.portal
                ORDER BY COALESCE(j.posted_at, j.created_at) DESC, j.id""",
             (
@@ -217,6 +228,7 @@ class JobStore:
                 JobStatus.SKIPPED_FILTER,
                 current_filter_hash,
                 utc_text(since) if since else "",
+                json.dumps(list(PORTAL_DOMAINS)),
             ),
         ).fetchall()
 

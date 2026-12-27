@@ -1,10 +1,12 @@
 """`--search`: collect new jobs from the portals. Opens search pages only, slowly."""
 
 import sys
+import time
 from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
+import httpx2
 from playwright.sync_api import BrowserContext, Error
 
 from job_copilot.automation.assistant import RunState, open_page
@@ -13,8 +15,22 @@ from job_copilot.automation.job_page import JobPageError, read_job, stays_logged
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
 from job_copilot.browser_commands import browser_problem, user_passed_check
 from job_copilot.console import console, say
+from job_copilot.core.company_boards import (
+    BoardError,
+    Opening,
+    board_from_link,
+    is_open_to_india,
+    read_board,
+    read_description,
+)
 from job_copilot.core.database import DATABASE_NAME, open_database
-from job_copilot.core.filters import Listing, check_search_result, title_words
+from job_copilot.core.filters import (
+    Listing,
+    Reason,
+    check_listing,
+    check_search_result,
+    title_words,
+)
 from job_copilot.core.job_url import SET_ASIDE, external_id_from_url
 from job_copilot.core.jobs import JobPosting, JobStore
 from job_copilot.core.paths import get_user_data_dir
@@ -22,7 +38,9 @@ from job_copilot.core.settings import Config, Profile, filter_hash, load_setting
 from job_copilot.core.vault import SessionVault, VaultError
 
 ALL = "all"
+COMPANIES = "companies"  # the career pages the user watches
 PAUSE_MS = 5000  # between two pages, to be gentle with the site and the account
+BOARD_PAUSE_SECONDS = 1.0  # these are made for programs
 MAX_SHOWN = 30
 EVERY_TITLE = "All your job titles"
 
@@ -33,8 +51,8 @@ def find_jobs(site: str) -> int:
         say("No database yet. Run: job-copilot --init")
         return 1
     offered = [portal for portal in SEARCH_PAGES if portal not in SET_ASIDE]
-    if site != ALL and site not in SEARCH_PAGES:
-        say(f"Search works on: {', '.join(offered)}. Other portals will follow.")
+    if site not in (ALL, COMPANIES, *SEARCH_PAGES):
+        say(f"Search works on: {', '.join([*offered, COMPANIES])}. Other portals will follow.")
         return 1
     problems = 0
     try:
@@ -45,9 +63,16 @@ def find_jobs(site: str) -> int:
             say(f"Add job_titles to {data_dir / 'config.json'} first.")
             return 1
         portals = [p for p in offered if p in config.enabled_portals] if site == ALL else [site]
+        if site == COMPANIES:
+            portals = []
+            if not config.watched_companies:
+                say("Add companies to watch in the settings first.")
+                return 1
         vault = SessionVault(data_dir)
         with closing(open_database(data_dir / DATABASE_NAME)) as conn:
             store = JobStore(conn, config.repost_window_days)
+            if site in (ALL, COMPANIES) and config.watched_companies:
+                problems += _search_companies(store, config, profile)
             for portal in portals:
                 try:
                     is_public = SEARCH_PAGES[portal].is_public
@@ -142,6 +167,57 @@ def _search(
     return True
 
 
+def _search_companies(store: JobStore, config: Config, profile: Profile) -> int:
+    """Read the lists of openings of the watched companies. Returns how many could not be read."""
+    now = datetime.now(UTC)
+    problems = 0
+    skipped: Counter[str] = Counter()
+    say("\nLooking at the companies you watch")
+    with httpx2.Client() as http:
+        for number, link in enumerate(config.watched_companies):
+            console().check()
+            if number:
+                time.sleep(BOARD_PAUSE_SECONDS)
+            board = board_from_link(link)
+            if board is None:
+                continue
+            try:
+                openings = read_board(board, http)
+                new = 0
+                for opening in openings:
+                    if reason := _check_opening(opening, config, profile, now):
+                        skipped[reason] += 1
+                        continue
+                    is_known = store.find(opening.posting.url) is not None
+                    text = "" if is_known else read_description(board, opening, http)
+                    if reason := check_listing(_listing(opening.posting), text, config, now).reason:
+                        skipped[reason] += 1
+                        continue
+                    result = store.record(opening.posting)
+                    if text:
+                        store.keep_description(result.job_id, text)
+                    new += result.is_new
+            except BoardError as error:
+                say(f"  {board.name}: {error}")
+                problems += 1
+                continue
+            name = openings[0].posting.company if openings else board.name
+            say(f"  {name}: {len(openings) or 'no'} open, {new} new and suitable at first sight")
+    if skipped:
+        say("  skipped: " + ", ".join(f"{total} {why}" for why, total in skipped.most_common()))
+    return problems
+
+
+def _check_opening(opening: Opening, config: Config, profile: Profile, now: datetime) -> str | None:
+    limit = config.watched_within_days
+    published = opening.published_at
+    if limit is not None and published and now - published > timedelta(days=limit):
+        return Reason.TOO_OLD
+    if not is_open_to_india(opening.posting.location):
+        return Reason.LOCATION_MISMATCH
+    return _check(opening.posting, config, profile, now)
+
+
 def _tell_if_outdated(results: list[JobPosting], config: Config, now: datetime) -> None:
     """A site can show visitors a copy of its list from the day before."""
     limit = config.posted_within_hours
@@ -152,14 +228,18 @@ def _tell_if_outdated(results: list[JobPosting], config: Config, now: datetime) 
 
 
 def _check(posting: JobPosting, config: Config, profile: Profile, now: datetime) -> str | None:
-    listing = Listing(
+    listing = _listing(posting)
+    return check_search_result(listing, config, profile, now, posting.min_years).reason
+
+
+def _listing(posting: JobPosting) -> Listing:
+    return Listing(
         posting.company,
         posting.title,
         posting.location,
         posting.work_mode,
         posting.posted_at,
     )
-    return check_search_result(listing, config, profile, now, posting.min_years).reason
 
 
 def _find_dates(

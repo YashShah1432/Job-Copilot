@@ -17,7 +17,7 @@ from playwright.sync_api import BrowserContext, Page
 from job_copilot import apply_commands, browser_commands, search_commands
 from job_copilot.automation import naukri
 from job_copilot.core.database import DATABASE_NAME, open_database
-from job_copilot.core.jobs import JobStatus
+from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.requirements import AnyOfSkills, Requirements
 from job_copilot.core.settings import Config, save_settings
 from job_copilot.core.vault import SessionVault
@@ -217,6 +217,33 @@ def test_apply_can_lead_to_the_companys_own_form(world: World, site: Callable[..
     world.user.replies = {"press Apply": go, "Did you submit": "yes"}
     assert launch_app(["--apply", NAUKRI]) == 0
     assert page.context.pages[-1].locator("input").input_value() == "asha@example.com"
+
+
+def test_a_form_with_its_own_address_is_opened_without_asking(
+    world: World, site: Callable[..., Page]
+) -> None:
+    link = "https://jobs.lever.co/acme/0c1d2e3f-1111-2222-3333-444455556666"
+    page = site({link: job_data(), f"{link}/apply": "<label>Email <input></label>"})
+    world.user.replies = {"Did you submit": "yes"}
+    assert launch_app(["--apply", link]) == 0
+    assert page.context.pages[-1].locator("input").input_value() == "asha@example.com"
+    assert [part for part in world.user.asked if "Open the application form" in part] == []
+    assert world.job()["status"] == JobStatus.APPLIED
+
+
+def test_jobs_of_watched_companies_are_gone_through_too(
+    world: World, site: Callable[..., Page]
+) -> None:
+    link = "https://jobs.lever.co/acme/0c1d2e3f-1111-2222-3333-444455556666"
+    page = site({link: job_data(), f"{link}/apply": "<label>Email <input></label>"})
+    world.logged_in = False  # company sites need no login
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        JobStore(conn).record(JobPosting(portal="lever", url=link, title="AI Engineer"))
+        conn.execute("UPDATE jobs SET created_at = '2026-01-01T00:00:00+00:00'")
+    world.user.replies = {"Make a resume": "yes", "Did you submit": "yes", "next job": "no"}
+    assert launch_app(["--next"]) == 1  # the user chose to stop
+    assert page.context.pages[-1].locator("input").input_value() == "asha@example.com"
+    assert world.job()["status"] == JobStatus.APPLIED
 
 
 EMAIL_PAGE = "<p>To apply, send your resume to <a href='mailto:jobs@acme.com'>us</a>.</p><input>"

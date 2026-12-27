@@ -20,6 +20,7 @@ from job_copilot.commands import initialise, save_gmail_login
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
 from job_copilot.core.application_email import EmailError, load_gmail_account
 from job_copilot.core.budget import AiBudget
+from job_copilot.core.company_boards import SUGGESTIONS, BoardError, FoundBoard, find_boards
 from job_copilot.core.database import DATABASE_NAME, open_database, transaction, utc_text
 from job_copilot.core.health import code_state
 from job_copilot.core.job_list import VIEWS, export_csv, job_details, list_jobs
@@ -68,6 +69,10 @@ class CheckedVersions(BaseModel):
 
 class AnswerText(BaseModel):
     answer: str = Field(min_length=1)
+
+
+class Company(BaseModel):
+    text: str = Field(min_length=2, max_length=300)
 
 
 class GroqKey(BaseModel):
@@ -269,6 +274,19 @@ def write_config(config: Config) -> Config:
     return config
 
 
+@router.get("/companies")
+def suggested_companies() -> list[str]:
+    """Career pages that can be watched, for a start."""
+    return list(SUGGESTIONS)
+
+
+@router.post("/companies/find")
+def find_company(company: Company) -> list[FoundBoard]:
+    """The lists of openings for a name or link. Nothing is saved."""
+    with httpx2.Client() as http:
+        return find_boards(company.text, http)
+
+
 @router.get("/profile")
 def read_profile() -> Profile:
     return _profile()
@@ -386,4 +404,4 @@ def connect_groq(groq: GroqKey) -> dict[str, bool]:
 
 
 # Their messages are written for the user and never contain secrets.
-SHOWN_ERRORS = (AiError, EmailError, LatexError, VaultError, ValueError)
+SHOWN_ERRORS = (AiError, BoardError, EmailError, LatexError, VaultError, ValueError)

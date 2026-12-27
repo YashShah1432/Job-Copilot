@@ -1,7 +1,6 @@
 """Read the job shown on a page: from the data sites publish for search engines, or its text."""
 
 import contextlib
-import html
 import json
 import re
 import time
@@ -9,7 +8,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
-from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -23,6 +21,7 @@ from job_copilot.core.job_url import (
     identify_site,
 )
 from job_copilot.core.jobs import JobPosting
+from job_copilot.core.text import html_to_text
 
 # Only shown to visitors who are not logged in.
 _INVITATIONS = {
@@ -162,8 +161,8 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
     data = next((job for script in scripts for job in _job_postings(script)), None)
     if data is None:
         return None
-    description = _to_text(str(data.get("description") or ""))
-    title = _to_text(str(data.get("title") or ""))
+    description = html_to_text(str(data.get("description") or ""))
+    title = html_to_text(str(data.get("title") or ""))
     if not description or not title:
         return None
     # Naukri shows the experience beside the description, not in it.
@@ -177,7 +176,9 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
         description += f"\n\nPay: {pay}"
     cities = _CUTSHORT_CITIES.search(page.title()) if site == "cutshort" else None
     employer = data.get("hiringOrganization")
-    name = _to_text(str((employer.get("name") if isinstance(employer, dict) else employer) or ""))
+    name = html_to_text(
+        str((employer.get("name") if isinstance(employer, dict) else employer) or "")
+    )
     if name:
         title = title.removeprefix(f"{name} - ")
     location = cities[1] if cities else ", ".join(_cities(data.get("jobLocation")))
@@ -212,7 +213,7 @@ def _from_indeed(page: Page, link: str) -> JobPage | None:
     # Without the job that was asked for, Indeed shows another one.
     if not job or job["number"] != external_id_from_url(link):
         return None
-    description = _to_text(job["description"] or "")
+    description = html_to_text(job["description"] or "")
     if not description or not job["title"]:
         return None
     if job["pay"]:
@@ -221,8 +222,8 @@ def _from_indeed(page: Page, link: str) -> JobPage | None:
         JobPosting(
             portal="indeed",
             url=link,
-            title=_to_text(job["title"]),
-            company=_to_text(job["company"] or ""),
+            title=html_to_text(job["title"]),
+            company=html_to_text(job["company"] or ""),
             location=job["location"] or "",
             work_mode=_INDEED_MODES.get(job["mode"]),
             posted_at=posted_time(job["age"] or "", "indeed", datetime.now(UTC)),
@@ -256,17 +257,17 @@ def _from_greenhouse(page: Page, link: str) -> JobPage | None:
     if not number or not re.fullmatch(r"\d+", number) or not re.fullmatch(r"[\w-]+", board):
         return None
     job = _ask_greenhouse(page, board, number)
-    company = _to_text(job.get("company_name") or board)
+    company = html_to_text(job.get("company_name") or board)
     return JobPage(
         JobPosting(
             portal=identify_site(link),
             url=link,
-            title=_to_text(job["title"]),
+            title=html_to_text(job["title"]),
             company=re.sub(r"\s+Careers?$", "", company),
             location=(job.get("location") or {}).get("name") or "",
             is_priority=True,
         ),
-        _to_text(job["content"]),
+        html_to_text(job["content"]),
     )
 
 
@@ -305,7 +306,7 @@ def _from_keka(page: Page, link: str) -> JobPage | None:
             portal="keka",
             url=link,
             title=title,
-            company=_to_text(company) if hiring else "",
+            company=html_to_text(company) if hiring else "",
             location=text(".ki-location + span"),
             is_priority=True,
         ),
@@ -324,7 +325,7 @@ def _from_ycombinator(page: Page, link: str) -> JobPage | None:
     job, company = (shown.get("props", {}).get(name) or {} for name in ("job", "company"))
     scripts = page.locator("script[type='application/ld+json']").all_text_contents()
     data = next((found for script in scripts for found in _job_postings(script)), {})
-    description = _to_text(str(job.get("descriptionHtml") or data.get("description") or ""))
+    description = html_to_text(str(job.get("descriptionHtml") or data.get("description") or ""))
     if not description or not job.get("title"):
         return None
     years = str(job.get("minExperience") or "")
@@ -337,7 +338,7 @@ def _from_ycombinator(page: Page, link: str) -> JobPage | None:
         JobPosting(
             portal="ycombinator",
             url=link,
-            title=_to_text(str(job["title"])),
+            title=html_to_text(str(job["title"])),
             company=str(company.get("name") or ""),
             location=location,
             work_mode=work_mode(location),
@@ -464,31 +465,3 @@ def _from_text(page_title: str, text: str, link: str) -> JobPage | None:
         ),
         description,
     )
-
-
-class _TextParser(HTMLParser):
-    _BREAKS = frozenset(("br", "p", "div", "li", "ul", "ol", "tr", "h1", "h2", "h3", "h4"))
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.parts: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: object) -> None:
-        if tag in self._BREAKS:
-            self.parts.append("\n")
-
-    def handle_endtag(self, tag: str) -> None:
-        self.handle_starttag(tag, None)
-
-    def handle_data(self, data: str) -> None:
-        self.parts.append(data)
-
-
-def _to_text(markup: str) -> str:
-    if re.search(r"&lt;/?\w+", markup):  # LinkedIn encodes its text twice
-        markup = html.unescape(markup)
-    parser = _TextParser()
-    parser.feed(markup)
-    parser.close()
-    lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
-    return "\n".join(line for line in lines if line)

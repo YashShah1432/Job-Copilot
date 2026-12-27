@@ -4,7 +4,8 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
-All build steps in [SPEC.md](SPEC.md) are done. Of the 13 portals, seven are searched (LinkedIn,
+Step 11 of [SPEC.md](SPEC.md) is under way: twelve features the user approved on 2026-12-28, built one at a
+time. The earlier steps are done. Of the 13 portals, seven are searched (LinkedIn,
 Naukri, Hirist, Instahyre, Indeed, Unstop and Y Combinator) and six are set aside for the user to look at in
 the end, because they add few suitable jobs. Greenhouse links, Workday and Keka are done too,
 and JobCopilot can be built as a Windows program with its own window.
@@ -68,6 +69,8 @@ weekday there may be more, so count again before deciding:
 | 2026-12-25 | For a resume the AI only chooses and sorts; it writes none of the text | A check of words let false claims through, such as "3 backend services" for "3 AI features" |
 | 2026-12-25 | Resumes change per job by picking among wordings, projects and skills the user confirmed | User wants resumes that sound like the JD, with nothing they have not done |
 | 2026-12-26 | A site with very few suitable jobs is set aside until the end; count its jobs before building it | User decision |
+| 2026-12-28 | Twelve new features, among them a daily search, cover letters and interview sheets, which were non-goals before | User decision; submitting and sending stay with the user |
+| 2026-12-28 | Watched companies are read from the public data of four job boards, never by reading pages | Made for programs, needs no browser, and has the full text at once |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 
 ## Known Issues / Tech Debt
@@ -154,6 +157,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Companies to watch: their own career pages are read with every search, and JobCopilot opens
+  their forms itself. Tried live with the 26 suggested companies: 2,606 openings read, 6 suitable at first sight.
 - 2026-12-28: Added Unstop and Y Combinator at the user's request: search, job pages and login. Tried on the
   real sites without an account: 61 jobs read on Unstop and 25 on Y Combinator. Titles that share a search
   page now need one visit. Remote jobs only for people in another country, such as "Remote (US)", are left out.

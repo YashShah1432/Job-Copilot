@@ -78,6 +78,14 @@ _JOB_LINKS = {
     "ycombinator": "https://{host}/jobs/{}",
     "keka": "https://{host}/careers/jobdetails/{}",
 }
+# Employers' forms with an address of their own, so that nobody has to press Apply. On Greenhouse
+# the form is on the page of the job.
+_FORMS = {
+    "greenhouse": re.compile(r"/(?:[^/]+/jobs/\d+|embed/job_app)/?"),
+    "lever": re.compile(r"/[^/]+/[0-9a-f-]{36}(?:/apply)?/?"),
+    "ashby": re.compile(r"/[^/]+/[0-9a-f-]{36}(?:/application)?/?"),
+}
+_FORM_PATHS = {"greenhouse": "", "lever": "/apply", "ashby": "/application"}
 # Sites that only serve to log in.
 LOGIN_HOSTS = {"account.ycombinator.com"}
 
@@ -114,6 +122,17 @@ def external_id_from_url(url: str) -> str | None:
         return match[1]
     query = parse_qs(parts.query)
     return next((query[name][0] for name in _JOB_QUERIES.get(site, ()) if name in query), None)
+
+
+def application_form(url: str) -> str | None:
+    """The address of the application form, for employers' sites where the job's link tells it."""
+    site = identify_site(url)
+    parts = urlsplit(url.strip())
+    if site not in _FORMS or not _FORMS[site].fullmatch(parts.path):
+        return None
+    end = _FORM_PATHS[site]
+    path = parts.path.rstrip("/").removesuffix(end) + end
+    return parts._replace(path=path, fragment="").geturl()
 
 
 def canonical_url(url: str) -> str:

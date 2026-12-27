@@ -10,6 +10,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from job_copilot.core.company_boards import board_from_link
 from job_copilot.core.job_url import PORTAL_DOMAINS
 
 SENIORITY_TAGS = [
@@ -62,6 +63,10 @@ class Config(_Settings):
     max_searches_per_run: int = Field(default=5, ge=0)
     daily_ai_budget_usd: Decimal = Field(default=Decimal(1), ge=0)
     priority_urls: list[str] = []
+    # Links of companies' lists of openings, on Greenhouse, Lever, Ashby or SmartRecruiters.
+    watched_companies: list[str] = []
+    # Companies leave openings online for months, and old ones are rarely worth the time.
+    watched_within_days: int | None = Field(default=30, ge=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -80,6 +85,13 @@ class Config(_Settings):
         if unknown := set(portals) - set(PORTAL_DOMAINS):
             raise ValueError(f"unknown portals: {', '.join(sorted(unknown))}")
         return portals
+
+    @field_validator("watched_companies")
+    @classmethod
+    def _known_boards(cls, links: list[str]) -> list[str]:
+        if unknown := [link for link in links if board_from_link(link) is None]:
+            raise ValueError(f"not a list of openings that can be read: {', '.join(unknown)}")
+        return links
 
     @model_validator(mode="after")
     def _experience_range(self) -> Self:
@@ -133,6 +145,8 @@ def filter_hash(config: Config, profile: Profile) -> str:
         exclude={
             "enabled_portals",
             "priority_urls",
+            "watched_companies",
+            "watched_within_days",
             "repost_window_days",
             "daily_ai_budget_usd",
             "max_applications_per_day",

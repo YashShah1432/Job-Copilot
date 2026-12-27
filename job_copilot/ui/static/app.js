@@ -4,6 +4,8 @@ const PORTALS = {
   linkedin: "LinkedIn", naukri: "Naukri", indeed: "Indeed", hirist: "Hirist", instahyre: "Instahyre",
   cutshort: "Cutshort", weekday: "Weekday", wellfound: "Wellfound", glassdoor: "Glassdoor", foundit: "FoundIt",
   internshala: "Internshala", unstop: "Unstop", ycombinator: "Y Combinator",
+  greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", smartrecruiters: "SmartRecruiters", workday: "Workday",
+  keka: "Keka", icims: "iCIMS", taleo: "Taleo",
 };
 const STATUSES = {
   DISCOVERED: "Found", READY: "Checked, suits you", AWAITING_REVIEW: "To confirm",
@@ -551,8 +553,40 @@ function tagEditor(values, label) {
   return box;
 }
 
+const boardName = (link) => decodeURIComponent(new URL(link).pathname.split("/")[1] ?? link);
+
+/** Career pages to watch: found by name or link, or picked from the suggestions. */
+function companyEditor(links, suggestions) {
+  const input = h("input", { placeholder: "Company name, or the link of one of its jobs", "aria-label": "Company to watch" });
+  const chosen = h("div", { class: "tags" });
+  const found = h("div", { class: "stack" });
+  const more = h("div", { class: "row" });
+  const add = (link) => { if (!links.includes(link)) links.push(link); draw(); };
+  const look = press(async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    fill(found, h("p", { class: "soft" }, "Looking for its openings."));
+    try {
+      const boards = await api("POST", "/companies/find", { text });
+      fill(found, boards.map((board) => h("div", { class: "row spread" },
+        h("span", {}, h("b", {}, board.company), ` ${plural(board.open, "opening")}, ${board.in_india} open to people in India`),
+        button("Watch", () => { add(board.link); input.value = ""; fill(found); }))));
+    } catch (error) { fill(found, h("p", { class: "soft" }, error.message)); }
+  });
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") look(event); });
+  function draw() {
+    fill(chosen, links.length ? links.map((link, index) => h("span", { title: link }, boardName(link),
+      h("button", { type: "button", "aria-label": `Stop watching ${boardName(link)}`, onclick: () => { links.splice(index, 1); draw(); } }, "×"))) : h("p", { class: "soft" }, "None yet."));
+    const left = suggestions.filter((link) => !links.includes(link));
+    fill(more, left.length > 1 && button("Add all", () => { links.push(...left); draw(); }), left.map((link) => button(boardName(link), () => add(link), "quiet")));
+  }
+  draw();
+  return h("div", { class: "wide stack" }, chosen, h("div", { class: "paste" }, input, h("button", { type: "button", onclick: look }, "Look up")), found,
+    h("details", {}, h("summary", {}, "Suggestions with jobs in India"), more));
+}
+
 async function settingsPage() {
-  const [config, profile, info] = await Promise.all([api("GET", "/config"), api("GET", "/profile"), api("GET", "/overview")]);
+  const [config, profile, info, suggestions] = await Promise.all([api("GET", "/config"), api("GET", "/profile"), api("GET", "/overview"), api("GET", "/companies")]);
   const tags = (data, key, label, hint) => h("div", { class: "wide" }, h("div", { class: "label" }, label), tagEditor(data[key], label), hint && h("p", { class: "hint" }, hint));
   const number = (data, key, label, hint, options = {}) => h("label", {}, h("b", {}, label), h("input", {
     type: "number", min: options.min ?? "0", step: options.step ?? "1", value: data[key] === null ? "" : Math.round(Number(data[key]) * (options.scale ?? 1) * 100) / 100,
@@ -587,6 +621,10 @@ async function settingsPage() {
       tags(config, "seniority_tags", "Senior words"), tags(config, "seniority_exceptions", "Allowed anyway")))),
   group("Jobs you do not want",
     tags(config, "blacklisted_companies", "Companies"), tags(config, "excluded_keywords", "Words in the description")),
+  group("Companies to watch",
+    h("p", { class: "wide soft" }, "JobCopilot reads their own career pages each time it looks for jobs. Their forms can be filled in almost completely, mostly without an account."),
+    companyEditor(config.watched_companies, suggestions),
+    number(config, "watched_within_days", "Published within (days)", "Companies leave jobs online for long. The limit in hours above is only for job sites.", { min: "1" })),
   group("Links to do first", tags(config, "priority_urls", "Job links", "They are opened before the jobs from the search, in this order.")),
   group("About you",
     number(profile, "years_experience", "Total experience (years)", "Internships included.", { step: "0.5" }),

@@ -82,6 +82,13 @@ uv run job-copilot --next
 the jobs that fit your titles, cities and age limit. `--next` opens them one by one, checks the full
 description, and asks before it makes a resume and helps you apply.
 
+To also follow the career pages of single companies, add them under Settings, Companies to watch. This works
+for companies that use Greenhouse, Lever, Ashby or SmartRecruiters, and needs no login. To look only there:
+
+```powershell
+uv run job-copilot --search companies
+```
+
 You can also start from the link of one job:
 
 ```powershell

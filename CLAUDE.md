@@ -20,7 +20,7 @@ uv run job-copilot --resume           # one-page PDF of the base resume
 uv run job-copilot --tailor jd.txt --title "Data Analyst"        # check, then tailor; costs money
 uv run job-copilot --confirm-points   # the user confirms drafted resume texts
 uv run job-copilot --login naukri     # log in by hand in a visible browser and save it
-uv run job-copilot --search [SITE]    # find new jobs on LinkedIn and Naukri
+uv run job-copilot --search [SITE]    # find new jobs on every site, on one, or `companies`
 uv run job-copilot --next             # go through the jobs that were found; costs money
 uv run job-copilot --gmail            # the user connects Gmail, for drafts only
 uv run job-copilot --apply URL        # one job: read, check, tailor, fill; costs money
@@ -42,7 +42,7 @@ docs/                     SPEC.md (design), STATUS.md (current state)
 job_copilot/main.py       command-line options; *commands.py files do the work
 job_copilot/console.py    messages and questions, for the terminal or the dashboard
 job_copilot/packaged.py   what is different in the Windows program: no terminal, errors.log
-job_copilot/core/         paths, health, database, jobs, settings, AI budget, filters, verifier, import,
+job_copilot/core/         paths, health, database, jobs, company boards, settings, AI budget, filters, verifier, import,
                           resume and its versions, answers, application emails, vault (encrypted logins)
 job_copilot/ai/           Groq client, JD extraction, tailoring, email writing
 job_copilot/compiler/     LaTeX to one-page PDF

@@ -1,6 +1,37 @@
 import pytest
 
-from job_copilot.core.job_url import canonical_url, external_id_from_url, identify_site
+from job_copilot.core.job_url import (
+    application_form,
+    canonical_url,
+    external_id_from_url,
+    identify_site,
+)
+
+LEVER = "https://jobs.lever.co/acme/0c1d2e3f-1111-2222-3333-444455556666"
+ASHBY = "https://jobs.ashbyhq.com/Acme%20AI/0c1d2e3f-1111-2222-3333-444455556666"
+
+
+@pytest.mark.parametrize(
+    ("link", "form"),
+    [
+        (LEVER, f"{LEVER}/apply"),
+        (f"{LEVER}/apply?lever-source=x", f"{LEVER}/apply?lever-source=x"),
+        (ASHBY, f"{ASHBY}/application"),
+        (
+            "https://job-boards.greenhouse.io/acme/jobs/123#app",
+            "https://job-boards.greenhouse.io/acme/jobs/123",
+        ),
+        (
+            "https://boards.greenhouse.io/embed/job_app?for=acme&token=1",
+            "https://boards.greenhouse.io/embed/job_app?for=acme&token=1",
+        ),
+        ("https://jobs.lever.co/acme", None),
+        ("https://acme.example/jobs?gh_jid=123", None),
+        ("https://www.naukri.com/job-listings-1", None),
+    ],
+)
+def test_forms_with_an_address_of_their_own(link: str, form: str | None) -> None:
+    assert application_form(link) == form
 
 
 @pytest.mark.parametrize(

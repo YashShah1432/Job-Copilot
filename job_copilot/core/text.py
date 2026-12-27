@@ -1,7 +1,9 @@
 """Text comparison helpers."""
 
+import html
 import re
 import unicodedata
+from html.parser import HTMLParser
 
 _PLAIN = str.maketrans(
     {
@@ -28,3 +30,32 @@ def normalise(text: str) -> str:
 def contains_phrase(text: str, phrase: str) -> bool:
     """Whether normalised `text` contains normalised `phrase` as whole words."""
     return bool(phrase) and f" {phrase} " in f" {text} "
+
+
+class _TextParser(HTMLParser):
+    _BREAKS = frozenset(("br", "p", "div", "li", "ul", "ol", "tr", "h1", "h2", "h3", "h4"))
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: object) -> None:
+        if tag in self._BREAKS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        self.handle_starttag(tag, None)
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def html_to_text(markup: str) -> str:
+    """The words of a page or description, one line per paragraph."""
+    if re.search(r"&lt;/?\w+", markup):  # LinkedIn encodes its text twice
+        markup = html.unescape(markup)
+    parser = _TextParser()
+    parser.feed(markup)
+    parser.close()
+    lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
+    return "\n".join(line for line in lines if line)

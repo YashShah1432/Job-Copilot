@@ -97,6 +97,17 @@ cannot be automated, hand it to the user and carry on with the run.
 - Links in `priority_urls` come first, in the user's order. The age limit applies to them too.
   For one that does not suit the user, `--next` asks "Apply anyway?" instead of skipping it.
 
+### Companies to watch (`--search companies`)
+- `watched_companies` holds links to companies' own lists of openings on Greenhouse, Lever, Ashby and
+  SmartRecruiters (`core/company_boards.py`). They are read with every search, without a browser or login,
+  from the public data these sites offer for that. The settings find a company by its name or a link.
+- Openings pass the same free checks as portal jobs, with their full text at once. The lists cover the whole
+  world, so places outside India are left out; "Remote" alone is kept.
+- The age limit in hours is for portals. Here `watched_within_days` (default 30) counts, and a job stays in
+  the list until it is handled.
+- Greenhouse, Lever and Ashby forms have an address that follows from the job's link, so JobCopilot opens
+  them itself. Nobody has to press Apply first.
+
 ### One link from start to finish (`--apply`)
 Open the link with the saved login, read the job, check for an earlier application, verify, tailor,
 let the user press Apply, fill the form, and ask whether it was submitted.
@@ -371,6 +382,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/jobs/export` | CSV; cells that Excel would run as formulas are defused |
 | `GET /api/resumes/{id}.pdf` | A tailored resume |
 | `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
+| `GET /api/companies`; `POST /api/companies/find` | Suggested career pages; look one up by name or link |
 | `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |
 | `PUT /api/resume/experience/{n}` | Correct and confirm the points of one job |
 | `GET, PUT /api/resume/versions` | Other wordings, projects and skills. The page cannot say what was confirmed before |
@@ -400,3 +412,6 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 8. Dashboard (done)
 9. Other portals one at a time (Hirist, Instahyre, Indeed, Unstop and Y Combinator done, six set aside), then Greenhouse links, Workday and Keka (done)
 10. Windows packaging, with its own window (Chromium downloaded on first run) (done)
+11. Less work per application and more insight, one at a time: companies to watch (done), match score, jobs
+    prepared in advance, daily search, noticing sent applications, replies and follow-ups, skill gaps and
+    results, cover letter and interview sheet, more kinds of forms

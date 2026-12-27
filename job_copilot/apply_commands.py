@@ -55,7 +55,12 @@ from job_copilot.core.application_email import (
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing, Reason
-from job_copilot.core.job_url import ATS_DOMAINS, PORTAL_DOMAINS, identify_site
+from job_copilot.core.job_url import (
+    ATS_DOMAINS,
+    PORTAL_DOMAINS,
+    application_form,
+    identify_site,
+)
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Contact, load_resume
@@ -185,7 +190,9 @@ def _work_through_list() -> Outcome:
                 if not _go_through(links, store, is_open, is_priority=True):
                     return Outcome.STOPPED
 
-        for portal in config.enabled_portals:
+        rows = store.waiting(current_hash, oldest_allowed(config))
+        companies = dict.fromkeys(r["portal"] for r in rows if r["portal"] not in PORTAL_DOMAINS)
+        for portal in (*config.enabled_portals, *companies):
             rows = store.waiting(current_hash, oldest_allowed(config))
             links = [row["url"] for row in rows if row["portal"] == portal][:MAX_OPENED]
             if links and is_open(portal):
@@ -212,7 +219,17 @@ def _is_link(text: str) -> bool:
 def _go_through(
     links: list[str], store: JobStore, is_open: Callable[[str], bool], *, is_priority: bool = False
 ) -> bool:
-    """Work on links of one site in one window. Returns whether to go on with other sites."""
+    """Work on links of one site. Returns whether to go on with other sites."""
+    # Employers on the same system each have their own login, so each gets a window.
+    for _, group in groupby(sorted(links, key=session_key), session_key):
+        if not _go_through_window(list(group), store, is_open, is_priority=is_priority):
+            return False
+    return True
+
+
+def _go_through_window(
+    links: list[str], store: JobStore, is_open: Callable[[str], bool], *, is_priority: bool
+) -> bool:
     with _browser_for(links[0]) as context:
         for number, link in enumerate(links):
             if number:
@@ -326,7 +343,12 @@ def _apply(
                     f"\nThis job takes applications by email, at {address}.\n"
                     f"Choose email to have it prepared, or use the form: {question}"
                 )
-            by_email = ask_user(current_page(context), question, choices).casefold() == "email"
+            form = application_form(link)
+            if form and not address:
+                if form != link:
+                    open_page(context, form)
+            else:
+                by_email = ask_user(current_page(context), question, choices).casefold() == "email"
             on_portal = identify_site(current_page(context).url) in _SENDS_PROFILE
             if not by_email and not on_portal and (found := email_instead_of_form(context)):
                 address = found

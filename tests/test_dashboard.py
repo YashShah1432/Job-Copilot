@@ -22,6 +22,7 @@ from job_copilot.ai.groq_client import load_ai_settings
 from job_copilot.console import ask_user, say
 from job_copilot.core import health
 from job_copilot.core.answers import AnswerBook
+from job_copilot.core.company_boards import BoardError, FoundBoard
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
@@ -104,6 +105,29 @@ def test_nothing_foreign_may_load(client: TestClient) -> None:
     assert "unsafe" not in headers["content-security-policy"]
     assert headers["cache-control"] == "no-store"
     assert client.get("/docs").status_code == 404
+
+
+def test_companies_to_watch_are_looked_up_and_saved(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = "https://jobs.lever.co/acme"
+    assert "https://jobs.lever.co/meesho" in client.get("/api/companies").json()
+    monkeypatch.setattr(api, "find_boards", lambda *_: [FoundBoard(link, "Acme", 9, 4)])
+    found = client.post("/api/companies/find", json={"text": "acme"}).json()
+    assert found == [{"link": link, "company": "Acme", "open": 9, "in_india": 4}]
+
+    def nothing(*_: object) -> list[FoundBoard]:
+        raise BoardError("No openings were found.")
+
+    monkeypatch.setattr(api, "find_boards", nothing)
+    answer = client.post("/api/companies/find", json={"text": "acme"})
+    assert (answer.status_code, answer.json()["detail"]) == (422, "No openings were found.")
+
+    config = client.get("/api/config").json()
+    saved = client.put("/api/config", json=config | {"watched_companies": [link]})
+    assert saved.json()["watched_companies"] == [link]
+    wrong = client.put("/api/config", json=config | {"watched_companies": ["https://acme.com"]})
+    assert wrong.status_code == 422
 
 
 def test_a_site_set_aside_is_not_listed(client: TestClient) -> None:
