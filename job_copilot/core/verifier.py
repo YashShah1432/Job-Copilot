@@ -24,7 +24,7 @@ def assess(
     verdict = check_listing(listing, jd_text, config, datetime.now(UTC))
     if not verdict.passed:
         return verdict
-    return check_requirements(listing, read_jd(jd_text), config, profile)
+    return check_requirements(listing, read_jd(jd_text), config, profile, jd_text)
 
 
 class JobVerifier:

@@ -161,6 +161,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: A job for "2 to 4 years" that adds "people with 1 to 2 years will also be considered", or that freshers
+  can apply, is no longer skipped. Code looks for such words, not the AI. Found on a real Hirist job.
 - 2026-12-28: A missing or ended login no longer stops an application: JobCopilot offers to log in right there, saves
   the login and goes on with the job. `--prepare` and `--daily` still ask nothing.
 - 2026-12-28: Some adverts on portals ask to apply on another page ("Apply here first: https://..."). JobCopilot now

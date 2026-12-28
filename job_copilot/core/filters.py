@@ -15,6 +15,7 @@ from job_copilot.core.requirements import (
     Notice,
     Requirements,
     Workplace,
+    takes_less_experience,
 )
 from job_copilot.core.settings import Config, Profile
 from job_copilot.core.text import contains_phrase, normalise
@@ -154,12 +155,12 @@ def check_search_result(
 
 
 def check_requirements(
-    listing: Listing, needs: Requirements, config: Config, profile: Profile
+    listing: Listing, needs: Requirements, config: Config, profile: Profile, jd_text: str = ""
 ) -> Verdict:
     """Compare the JD with the filters and profile. The JD wins over the portal's listing."""
     notes: list[str] = []
     try:
-        _check_experience(needs.experience, config, profile, notes)
+        _check_experience(needs.experience, config, profile, jd_text, notes)
         _check_education(needs.education, profile, notes)
         _check_workplace(needs.workplace, listing, config, notes)
         _check_authorisation(needs.authorisation, profile, notes)
@@ -216,7 +217,7 @@ def _check_keywords(text: str, config: Config) -> None:
 
 
 def _check_experience(
-    needs: Experience, config: Config, profile: Profile, notes: list[str]
+    needs: Experience, config: Config, profile: Profile, jd_text: str, notes: list[str]
 ) -> None:
     if needs.min_years is None and needs.max_years is None:
         notes.append("Experience is not stated.")
@@ -244,6 +245,9 @@ def _check_experience(
     full_time = total if profile.full_time_years is None else profile.full_time_years
     # Internships can meet a minimum, but never make someone too senior for a fresher job.
     counted = full_time if needs.excludes_internships else total
+    if counted < low and (accepted := takes_less_experience(jd_text, counted)):
+        notes.append(f'Asks for {wanted}, but also takes less experience: "{accepted}"')
+        return
     if counted < low or full_time > high:
         kind = " full-time" if needs.excludes_internships else ""
         raise _Mismatch(

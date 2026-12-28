@@ -9,6 +9,18 @@ from job_copilot.core.text import contains_phrase, normalise
 
 _NUMBER = re.compile(r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b", re.I)
 
+# "2 to 4 years (people with 1 to 2 years will also be considered)", "Freshers can apply"
+_LESS_EXPERIENCE = re.compile(
+    r"(?:(?P<years>\d+(?:\.\d+)?)\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)"
+    r"|\b(?:freshers?|(?:fresh|recent|new) (?:graduates?|grads?)))\b"
+    r"[^\d]{0,60}?\b(?:also (?:be )?(?:considered|welcome|accepted|eligible|apply)"
+    r"|(?:can|may) (?:also )?apply|(?:is|are) (?:welcome|eligible|encouraged))\b",
+    re.I,
+)
+_REFUSED = re.compile(r"\bnot\b|n[\u2019']t\b|\bnever\b", re.I)
+# "1 year of Docker will also be considered a plus" is not about the years a job asks for.
+_OTHER_YEARS = re.compile(r"\b(?:plus|advantage|bonus|asset|gap|break)\b", re.I)
+
 
 class _Part(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -56,6 +68,18 @@ class Requirements(_Part):
     authorisation: Authorisation = Authorisation()
     notice: Notice = Notice()
     required_skills: list[AnyOfSkills] = []
+
+
+def takes_less_experience(jd_text: str, years: float) -> str | None:
+    """The words with which a JD also accepts people who have only this many years."""
+    for sentence in re.split(r"[.!?;]\s|\n", jd_text):
+        for match in _LESS_EXPERIENCE.finditer(sentence):
+            before = sentence[max(0, match.start() - 25) : match.start()]
+            if _REFUSED.search(before + match[0]) or _OTHER_YEARS.search(sentence):
+                continue
+            if float(match["years"] or 0) <= years:
+                return match[0]
+    return None
 
 
 def drop_unsupported(needs: Requirements, jd_text: str) -> Requirements:

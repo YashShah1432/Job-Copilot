@@ -234,7 +234,8 @@ skills, education, graduation year, location, notice period, work authorisation)
 | Pay | The highest pay the JD states, in rupees, is below `min_pay_lakhs`, if set | `PAY_MISMATCH` |
 
 - **The JD wins over portal metadata.** If the card says 0-2 years and the JD says 3+, use 3+.
-- **Experience example:** 1 year against "3 years required" is skipped; 1 year against "0-2" proceeds.
+- **Experience example:** 1 year against "3 years required" is skipped; 1 year against "0-2" proceeds. So does
+  "2-4 years" if the JD adds that less is accepted too, such as "1 to 2 years will also be considered".
 - **Internships** count towards a minimum, unless the JD excludes them. They never make someone too
   experienced: with 1 year of internships and `full_time_years` 0, a "0 years" fresher job proceeds.
 - **Required vs preferred:** only required conditions can cause a skip.

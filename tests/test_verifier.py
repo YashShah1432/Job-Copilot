@@ -103,6 +103,33 @@ def test_refuses_empty_jd_and_applied_jobs(db: sqlite3.Connection) -> None:
     assert reader.calls == 0
 
 
+@pytest.mark.parametrize(
+    ("more", "passes"),
+    [
+        ("(exceptional builders with 1 to 2 years will also be considered)", True),
+        ("Candidates with 1+ yrs of experience are also welcome.", True),
+        ("Strong candidates with 1 year of experience can apply.", True),
+        ("Freshers can also apply.", True),
+        ("Recent graduates are encouraged to apply!", True),
+        ("Candidates with 1 year of experience will not be considered.", False),
+        ("Freshers, please do not apply.", False),
+        ("Not open to freshers. All others are welcome to apply.", False),
+        ("1 year of Docker will also be considered a plus.", False),
+        ("A career gap of up to 1 year will also be considered.", False),
+        ("People with 2 years of experience are also welcome.", False),
+        ("Freshers on our team learn fast.\nApply today, everyone is welcome.", False),
+    ],
+)
+def test_an_advert_can_also_take_people_with_less_experience(
+    db: sqlite3.Connection, more: str, passes: bool
+) -> None:
+    profile = Profile(years_experience=1)
+    job_id = add_job(db)
+    verdict = JobVerifier(db, Config(), profile, Reader()).verify(job_id, f"{JD} {more}")
+    assert verdict.passed == passes
+    assert any("less experience" in note for note in verdict.notes) == passes
+
+
 def test_experience_without_a_number_is_not_a_number_of_years() -> None:
     guessed = Requirements(experience=Experience(min_years=3, quote="experience with Python"))
     assert drop_unsupported(guessed, "Needs experience with Python.").experience == Experience()
