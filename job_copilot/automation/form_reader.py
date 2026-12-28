@@ -44,6 +44,13 @@ _DESCRIBE = r"""el => {
 
   const ignored = ['hidden', 'submit', 'button', 'reset', 'image', 'search', 'password'];
   if (tag === 'input' && ignored.includes(type)) return null;
+  // Company sites show a job search and a sign-up for new jobs beside their adverts.
+  const form = closest(el, 'form');
+  const name = form ? ['id', 'class', 'name', 'role', 'data-form-type']
+    .map(key => form.getAttribute(key) || '').join(' ') : '';
+  const isOther = new RegExp('job[-_ ]?alerts?|newsletter|mailing[-_ ]?list'
+    + '|(^| )search( |$)|(^|[^a-z])search[-_ ]?(form|box|bar)|job[-_ ]?search', 'i').test(name);
+  if (isOther && !form.querySelector('input[type=file], textarea')) return null;
   // The select2 script hides the real list and shows its own beside it.
   const shownInstead = el.matches('.select2-hidden-accessible') && el.nextElementSibling;
   const seen = shownInstead || el;

@@ -56,6 +56,20 @@ def test_ways_to_upload_are_not_taken_for_the_question(
     assert files == [0, 1]
 
 
+def test_searches_and_sign_ups_beside_an_advert_are_no_questions(
+    site: Callable[..., Page],
+) -> None:
+    email = "<label>Email <input type=email></label>"
+    html = f"""
+        <form id='search-form-15' class='search-form expandable'><input placeholder=Keyword></form>
+        <form role=search><input placeholder=City></form>
+        <form class='data-form job-alerts' data-form-type='Job Alert'>{email}</form>
+        <form id=newsletterSignup>{email}</form>
+        <form id=application class='research-form'><label>Name <input></label></form>
+        <form class=job-search-apply><label>Resume <input type=file></label></form>"""
+    assert [field.question for field in read_form(site({URL: html}))] == ["Name", "Resume"]
+
+
 def test_questions_are_read_from_every_layout(site: Callable[..., Page]) -> None:
     fields = {field.question: field for field in read_form(site({URL: FORM}))}
     assert list(fields) == [
