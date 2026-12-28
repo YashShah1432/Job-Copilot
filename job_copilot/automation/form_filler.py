@@ -119,11 +119,14 @@ def _answer(field: Field, answers: list[str]) -> bool:
 def _enter(field: Field, answers: list[str]) -> bool:
     element = field.element
     if field.kind in ("text", "long_text"):
-        element.fill(answers[0], timeout=ACTION_TIMEOUT_MS)
+        answer = answers[0]
+        if field.kind == "long_text":  # room for "1 year" and not only "1"
+            answer = next((a for a in answers if not a.isdigit()), answer)
+        element.fill(answer, timeout=ACTION_TIMEOUT_MS)
         # Leave the field, as a user would, because that is when a site checks it.
         element.evaluate("el => el.blur()")
         value = element.input_value()
-        if len(value) < len(answers[0]) and answers[0].startswith(value):  # it was cut off
+        if len(value) < len(answer) and answer.startswith(value):  # it was cut off
             element.fill("", timeout=ACTION_TIMEOUT_MS)
             return False
         return bool(value)
@@ -172,12 +175,13 @@ def _pick_from_list(field: Field, answer: str) -> bool:
         element.fill(answer, timeout=ACTION_TIMEOUT_MS)
     deadline = time.monotonic() + LIST_WAIT_SECONDS
     while time.monotonic() < deadline:
-        options = {
-            normalise(option.inner_text()): option
-            for option in _open_options(field)
-            if option.is_visible()
-        }
+        shown = [option for option in _open_options(field) if option.is_visible()]
+        texts = [option.inner_text() for option in shown]
+        options = dict(zip(map(normalise, texts), shown, strict=True))
         close = [name for name in options if f"{name} ".startswith(f"{wanted} ")]
+        if len(close) > 1:  # "Pune, Maharashtra, India" is Pune, and "Pune Purwa, India" is not
+            exact = {normalise(t) for t in texts if normalise(t.split(",")[0]) == wanted}
+            close = [name for name in close if name in exact] or close
         if wanted.startswith("+"):  # a country remembered by its phone code
             close = [name for name in options if name.endswith(f" {wanted}")]
         if name := wanted if wanted in options else close[0] if len(close) == 1 else None:

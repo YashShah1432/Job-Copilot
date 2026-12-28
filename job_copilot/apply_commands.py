@@ -56,7 +56,7 @@ from job_copilot.core.job_url import (
 )
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.paths import get_user_data_dir
-from job_copilot.core.resume import Contact, Resume, load_resume
+from job_copilot.core.resume import Contact, Resume, current_employer, load_resume
 from job_copilot.core.text import plural
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 from job_copilot.document_commands import LetterForForm
@@ -222,6 +222,11 @@ def _fill_together(desk: Desk, jobs: list[sqlite3.Row]) -> None:
             _review(desk, context, forms)
 
 
+def _answer_book(desk: Desk, resume: Resume) -> AnswerBook:
+    match, employer = match_answers(desk.client), current_employer(resume)
+    return AnswerBook(desk.conn, resume.contact, desk.profile, match, employer)
+
+
 def _fill_in_tab(desk: Desk, context: BrowserContext, job: sqlite3.Row) -> _OpenForm | None:
     name = f"{job['title']}, {job['company']}"
     say(f"\n{name}")
@@ -244,7 +249,7 @@ def _fill_in_tab(desk: Desk, context: BrowserContext, job: sqlite3.Row) -> _Open
             return None
         # Some sites keep every answer at once, and the user may submit at any moment.
         desk.store.set_status(job["id"], JobStatus.AWAITING_REVIEW)
-        book = AnswerBook(desk.conn, resume.contact, desk.profile, match_answers(desk.client))
+        book = _answer_book(desk, resume)
         fill_open_form(
             context,
             book,
@@ -502,7 +507,7 @@ def _apply_with(
             body = write_email(desk.client, resume, job["jd_text"], needs, title, company)
             _prepare_email(desk.data_dir, resume.contact, address, title, body, pdf)
         elif not on_portal:
-            book = AnswerBook(desk.conn, resume.contact, desk.profile, match_answers(desk.client))
+            book = _answer_book(desk, resume)
             keep_login = _login_keeping_report(context, SessionVault(desk.data_dir))
 
             def report(page: Page, shown: Report) -> None:

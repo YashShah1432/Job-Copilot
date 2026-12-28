@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 
 from job_copilot.core.answers import AnswerBook, is_personal
-from job_copilot.core.resume import Link
+from job_copilot.core.resume import Link, current_employer
 from job_copilot.core.settings import Education, Profile
 from tests.resume_data import RESUME
 
@@ -46,6 +46,11 @@ def book(db: sqlite3.Connection) -> AnswerBook:
         ("Total Years of experience", "1"),
         ("College name", "City College"),
         ("Year of graduation", "2026"),
+        ("What is your total experience?", "1"),
+        ("What is your current location?", "Pune"),
+        ("Where are you based out of?", "Pune"),
+        ("Country", "India"),
+        ("Country of residence", "India"),
     ],
 )
 def test_basic_facts_come_from_the_resume_and_profile(
@@ -66,11 +71,40 @@ def test_basic_facts_come_from_the_resume_and_profile(
         "Preferred location",
         "LinkedIn profile of a colleague",
         "Portfolio URL",
+        "Current company",  # not known here
+        "Which country do you want to work in?",
+        "Where are you willing to relocate?",
         "",
     ],
 )
 def test_similar_questions_are_not_guessed(book: AnswerBook, question: str) -> None:
     assert book.find(question) == []
+
+
+@pytest.mark.parametrize(
+    ("question", "is_known"),
+    [
+        ("What is the name of your current employer?", True),
+        ("Current Company", True),
+        ("Current company name", True),
+        ("Are you currently employed by Acme?", False),
+        ("Company name", False),
+        ("Previous employer", False),
+    ],
+)
+def test_the_current_employer_comes_from_the_resume(
+    db: sqlite3.Connection, question: str, is_known: bool
+) -> None:
+    resume = RESUME.model_copy(deep=True)
+    assert current_employer(resume) == ""  # that job has ended
+    resume.experience[0].dates = "Jun 2026 - Present"
+    book = AnswerBook(db, CONTACT, PROFILE, employer=current_employer(resume))
+    assert book.find(question) == (["Acme & Sons"] if is_known else [])
+
+
+def test_only_a_place_in_india_tells_the_country(db: sqlite3.Connection) -> None:
+    abroad = PROFILE.model_copy(update={"current_location": "Berlin"})
+    assert AnswerBook(db, CONTACT, abroad).find("Country") == []
 
 
 def test_an_answer_is_remembered_for_next_time(book: AnswerBook) -> None:

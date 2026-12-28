@@ -159,6 +159,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Filled two real forms with the user's details, on Greenhouse and Lever, without submitting: resume,
+  cover letter and known answers went in. Country, current employer, "What is your ...?" and cities in long
+  lists are now answered too. Privacy notices, agreements and identity questions stay with the user.
 - 2026-12-28: Tried with the user's real data: search on LinkedIn, Naukri, Hirist, Unstop, Y Combinator and Indeed, then
   12 jobs read, 5 resumes for $0.015. Jobs with an almost empty description now come last and get no resume in
   advance: they were 4 of the 5 best before.

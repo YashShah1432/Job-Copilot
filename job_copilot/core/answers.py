@@ -4,6 +4,7 @@ import re
 import sqlite3
 from collections.abc import Callable
 
+from job_copilot.core.company_boards import is_in_india
 from job_copilot.core.database import transaction, utc_text
 from job_copilot.core.jobs import normalise_company
 from job_copilot.core.resume import Contact
@@ -27,6 +28,7 @@ _REFERRAL = re.compile(
 _LINK = r"(?: profile| account| id)?(?: url| link)*"
 _YOU = r"(?:your |candidate |applicant )?"
 # The whole question must match, so that "Manager's name" is not taken for "Name".
+_ASKING = r"(?:(?:what is|what s|please enter|please provide|please share|enter) )?(?:the )?"
 _FACTS = {
     "name": _YOU + r"(?:full |full legal |legal )?name",
     "first_name": _YOU + r"(?:legal )?(?:first|given) name",
@@ -36,10 +38,16 @@ _FACTS = {
     "linkedin": _YOU + "linked ?in" + _LINK,
     "github": _YOU + "github" + _LINK,
     "leetcode": _YOU + "leetcode" + _LINK,
-    "city": _YOU + r"(?:current )?(?:city|location|location city|city of residence)",
+    "city": _YOU + r"(?:current )?(?:city|location|location city|city of residence)"
+    r"|where are you (?:currently )?(?:based|located|living)(?: out of)?",
+    "country": _YOU + r"(?:current )?country(?: of residence)?",
+    "employer": r"(?:name of )?"
+    + _YOU
+    + r"(?:current|present) (?:company|employer|organi[sz]ation)"
+    r"(?: name)?",
     "notice": _YOU + r"(?:current )?notice period(?: in days| days)?|available to join in days",
-    "years": r"(?:total )?(?:years of (?:work )?experience|(?:work )?experience in years)"
-    r"|total (?:work )?experience(?: in years)?",
+    "years": _YOU + r"(?:(?:total )?(?:years of (?:work )?experience|(?:work )?experience in years)"
+    r"|total (?:work )?experience(?: in years)?)",
     "degree": r"(?:highest )?(?:degree|qualification|education|education level|level of education)",
     "college": r"(?:college|university|institution|school)(?: name)?",
     "graduation": r"(?:graduation year|(?:year of )(?:graduation|passing)|passing year)",
@@ -62,9 +70,10 @@ class AnswerBook:
         contact: Contact,
         profile: Profile,
         match: Match | None = None,
+        employer: str = "",
     ) -> None:
         self._conn = conn
-        self._facts = _facts(contact, profile)
+        self._facts = _facts(contact, profile) | ({"employer": [employer]} if employer else {})
         self.full_name = contact.name
         self._match = match
         # New question to the saved one with the same meaning, or None if there is none.
@@ -98,7 +107,7 @@ class AnswerBook:
         if saved := self._saved(text, employer):
             return saved
         for fact, pattern in _FACTS.items():
-            if re.fullmatch(pattern, text):
+            if re.fullmatch(f"{_ASKING}(?:{pattern})", text):
                 return self._facts.get(fact, [])
         same = self._same.get((text, employer))
         return self._saved(normalise(same), employer) if same else []
@@ -145,6 +154,8 @@ def _facts(contact: Contact, profile: Profile) -> dict[str, list[str]]:
         "phone": [contact.phone],
         "city": [profile.current_location or contact.city],
     }
+    if is_in_india(facts["city"][0] or ""):
+        facts["country"] = ["India"]
     facts |= {site: [links.get(site)] for site in ("linkedin", "github", "leetcode")}
     if (days := profile.notice_period_days) is not None:
         facts["notice"] = [str(days), f"{days} days"]

@@ -234,6 +234,15 @@ def test_greenhouse_tells_about_its_jobs_itself(
     assert job.description.splitlines() == ["Build agents & tools.", "Python"]
 
 
+def test_a_company_is_not_called_after_its_job_board(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = "https://job-boards.greenhouse.io/acme/jobs/7"
+    job = GREENHOUSE | {"company_name": "Acme Job Board"}
+    monkeypatch.setattr(job_page, "_ask_greenhouse", lambda *_: job)
+    assert read_job(site({link: "<p>Hi</p>"}), link).posting.company == "Acme"
+
+
 def test_smartrecruiters_tells_about_its_jobs_itself(
     site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
 ) -> None:

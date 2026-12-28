@@ -267,7 +267,7 @@ def _from_greenhouse(page: Page, link: str) -> JobPage | None:
             portal=identify_site(link),
             url=link,
             title=html_to_text(job["title"]),
-            company=re.sub(r"\s+Careers?$", "", company),
+            company=re.sub(r"\s+(?:Careers?|Job Board)$", "", company),
             location=(job.get("location") or {}).get("name") or "",
             is_priority=True,
         ),

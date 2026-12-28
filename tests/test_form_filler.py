@@ -143,6 +143,14 @@ def test_a_choice_shown_beside_its_text_box_is_read(site: Callable[..., Page]) -
     assert (field.question, field.value, field.required) == ("Country", "India +91", True)
 
 
+def test_a_city_is_told_apart_from_one_with_a_longer_name(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    page = site({URL: FORM.replace("Punta Arenas, Chile", "Pune Purwa, Uttar Pradesh, India")})
+    fill_form(page, book, company="", resume=None)
+    assert page.locator("#city").input_value() == "Pune, Maharashtra, India"
+
+
 def test_an_unclear_list_choice_is_left_blank(site: Callable[..., Page], book: AnswerBook) -> None:
     html = FORM.replace("Punta Arenas, Chile", "Pune, Other State, India")
     page = site({URL: html})

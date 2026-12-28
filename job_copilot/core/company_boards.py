@@ -225,7 +225,12 @@ def is_open_to_india(location: str) -> bool:
     if any(contains_phrase(text, region) for region in _OPEN_REGIONS):
         return True
     words = [word for word in text.split() if word not in _MODE_WORDS]
-    return not words or any(contains_phrase(text, city) for city in _INDIAN_CITIES)
+    return not words or is_in_india(location)
+
+
+def is_in_india(place: str) -> bool:
+    text = normalise(place)
+    return any(contains_phrase(text, name) for name in ("india", *_INDIAN_CITIES))
 
 
 _INDIAN_CITIES = frozenset(

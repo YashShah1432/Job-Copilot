@@ -26,7 +26,7 @@ from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
 from job_copilot.core.paths import get_user_data_dir
-from job_copilot.core.resume import BASE_RESUME, load_resume, save_resume
+from job_copilot.core.resume import BASE_RESUME, current_employer, load_resume, save_resume
 from job_copilot.core.resume_versions import VERSIONS, load_versions, save_versions
 from job_copilot.core.settings import Config, Profile, load_settings
 from job_copilot.core.vault import SessionVault, VaultError, session_key
@@ -142,7 +142,7 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
         return 1
 
     try:
-        contact = load_resume(data_dir).contact
+        resume = load_resume(data_dir)
         profile = load_settings(data_dir / "profile.json", Profile)
         limit = load_settings(data_dir / "config.json", Config).daily_ai_budget_usd
         vault, key = SessionVault(data_dir), session_key(url)
@@ -159,7 +159,7 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
             state = assist(
                 context,
                 url,
-                AnswerBook(conn, contact, profile, match),
+                AnswerBook(conn, resume.contact, profile, match, current_employer(resume)),
                 show_report,
                 company=company or company_from_url(url),
                 resume=resume_pdf,
