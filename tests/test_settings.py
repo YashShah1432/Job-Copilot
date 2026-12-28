@@ -5,7 +5,14 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
+from job_copilot.core.settings import (
+    SENIORITY_TAGS,
+    Config,
+    Profile,
+    filter_hash,
+    load_settings,
+    save_settings,
+)
 
 EXISTING_CONFIG = {
     "job_titles": ["Software Engineer"],
@@ -28,6 +35,13 @@ def test_loads_the_existing_config_format(tmp_path: Path) -> None:
     assert config.daily_ai_budget_usd == 1
     assert len(config.enabled_portals) == 13
     assert config.posted_within_hours == 7 * 24
+
+
+def test_senior_words_added_later_reach_lists_that_were_never_changed() -> None:
+    saved = [word for word in SENIORITY_TAGS if word != "distinguished"]
+    assert Config(seniority_tags=saved).seniority_tags == SENIORITY_TAGS
+    assert Config(seniority_tags=["senior"]).seniority_tags == ["senior"]
+    assert Config(seniority_tags=[]).seniority_tags == []
 
 
 def test_missing_file_gives_defaults_without_creating_it(tmp_path: Path) -> None:

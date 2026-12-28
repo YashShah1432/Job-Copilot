@@ -29,7 +29,10 @@ SENIORITY_TAGS = [
     "ii",
     "iii",
     "iv",
+    "distinguished",
 ]
+# Added after lists like these were saved.
+_NEW_SENIORITY_TAGS = {"distinguished"}
 
 
 class _Settings(BaseModel):
@@ -91,6 +94,13 @@ class Config(_Settings):
         if unknown := set(portals) - set(PORTAL_DOMAINS):
             raise ValueError(f"unknown portals: {', '.join(sorted(unknown))}")
         return portals
+
+    @field_validator("seniority_tags")
+    @classmethod
+    def _newest_tags(cls, tags: list[str]) -> list[str]:
+        """A saved list that the user never changed gets the words added since."""
+        is_untouched = set(tags) == set(SENIORITY_TAGS) - _NEW_SENIORITY_TAGS
+        return list(SENIORITY_TAGS) if is_untouched else tags
 
     @field_validator("watched_companies")
     @classmethod

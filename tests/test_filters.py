@@ -69,6 +69,7 @@ def test_title(title: str, matches: bool) -> None:
         ("Software Engineer - Team Lead", True),
         ("Software Engineer II", True),
         ("SDE-2", True),
+        ("Distinguished Software Engineer", True),
         ("Software Engineer, Lead Generation", False),
         ("Software Engineer I", False),
         ("Software Engineer - 2 openings", False),
