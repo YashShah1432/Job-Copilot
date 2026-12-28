@@ -161,6 +161,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: "Continue applying" works after the age limit too: for an application that was already started, the user is
+  asked instead of being turned away.
 - 2026-12-28: Tried on real Unstop jobs with the user's login. For a job that Unstop only passes on (4 of 7 looked at),
   JobCopilot now offers the company's own page and fills in its form. It warns that Quick Apply can send at once. If the
   job is gone at the company, it says so. It no longer takes a sign-up for job alerts for the application form.

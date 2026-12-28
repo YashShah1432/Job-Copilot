@@ -300,6 +300,25 @@ def test_a_job_older_than_the_limit_is_always_skipped(
     assert world.ai_calls == []
 
 
+@pytest.mark.parametrize("answer", ["yes", "no"])
+def test_a_started_application_can_go_on_after_the_limit(
+    world: World, site: Callable[..., Page], answer: str
+) -> None:
+    old = date.today() - timedelta(days=2)
+    site({NAUKRI: job_data(datePosted=old.isoformat())})
+    world.user.replies = {"Did you submit": "no", "Apply anyway": answer}
+    assert launch_app(["--apply", NAUKRI]) == 0
+    assert world.job()["status"] == JobStatus.AWAITING_REVIEW
+    save_settings(
+        world.data_dir / "config.json", Config(job_titles=["AI Engineer"], posted_within_hours=24)
+    )
+    world.user.asked.clear()
+    assert launch_app(["--apply", NAUKRI]) == 0
+    assert "Apply anyway?" in world.user.asked
+    is_going_on = any("press Apply in the browser window" in asked for asked in world.user.asked)
+    assert is_going_on == (answer == "yes")
+
+
 def test_only_a_few_applications_a_day_are_started_per_portal(
     world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:

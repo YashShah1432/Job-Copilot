@@ -416,6 +416,7 @@ def _apply(
         say(f"\n{posting.title}, {posting.company or 'company not shown'}, {posting.location}")
 
     job_id = store.record(posting).job_id
+    was_started = store.get(job_id)["status"] == JobStatus.AWAITING_REVIEW
     if _already_handled(context, store, job_id, from_list=from_list):
         return Outcome.SKIPPED
 
@@ -438,7 +439,9 @@ def _apply(
             for note in verdict.notes:
                 say(f"  note: {note}")
         asks_anyway = not from_list or is_priority
-        if verdict.reason is Reason.TOO_OLD or (not verdict.passed and not asks_anyway):
+        # The age limit is for choosing jobs, not for giving up an application that was begun.
+        is_too_old = verdict.reason is Reason.TOO_OLD and not was_started
+        if is_too_old or (not verdict.passed and not asks_anyway):
             return Outcome.SKIPPED
         if not verdict.passed and not _yes(context, "Apply anyway?"):
             return Outcome.SKIPPED
