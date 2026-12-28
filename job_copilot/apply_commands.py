@@ -31,9 +31,11 @@ from job_copilot.automation.sent import SentCheck
 from job_copilot.browser_commands import (
     browser_problem,
     describe_report,
+    let_user_log_in,
     match_answers,
     show_report,
     user_passed_check,
+    wants_to_log_in,
 )
 from job_copilot.commands import print_requirements
 from job_copilot.console import YES_NO, ask_user, say
@@ -46,6 +48,7 @@ from job_copilot.core.application_email import (
     save_email_file,
     save_gmail_draft,
 )
+from job_copilot.core.application_link import find_application_link
 from job_copilot.core.database import DATABASE_NAME
 from job_copilot.core.filters import Reason
 from job_copilot.core.job_url import (
@@ -108,7 +111,7 @@ class Outcome(Enum):
 
 def apply_to_job(link: str) -> int:
     def work(desk: Desk) -> Outcome:
-        with browser_for(link) as context:
+        with browser_for(link, may_ask=True) as context:
             return _apply(desk, context, link)
 
     return _run(work)
@@ -331,7 +334,7 @@ def _go_through(desk: Desk, links: list[str], *, is_priority: bool = False) -> b
     # Employers on the same system each have their own login, so each gets a window.
     for key in dict.fromkeys(map(session_key, links)):
         group = [link for link in links if session_key(link) == key]
-        with browser_for(group[0]) as context:
+        with browser_for(group[0], may_ask=True) as context:
             if not _go_through_window(desk, context, group, is_priority=is_priority):
                 return False
     return True
@@ -392,7 +395,10 @@ def _apply(
     if problem is RunState.PAUSED_BLOCKED and not user_passed_check(context):
         say("The site is limiting visits or checking for robots. Try again much later.")
         return Outcome.STOPPED
-    if problem is RunState.PAUSED_LOGIN or stays_logged_out(current_page(context), link):
+    is_logged_out = problem is RunState.PAUSED_LOGIN or stays_logged_out(
+        current_page(context), link
+    )
+    if is_logged_out and not _logged_in_again(context, link):
         say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
         return Outcome.STOPPED
     page = read_job(current_page(context), link)
@@ -443,6 +449,17 @@ def _apply(
     return Outcome.HANDLED
 
 
+def _logged_in_again(context: BrowserContext, link: str) -> bool:
+    """The saved login has ended. Let the user log in, and come back to the job."""
+    site = identify_site(link)
+    if site not in PORTAL_DOMAINS or not wants_to_log_in(current_page(context), site):
+        return False
+    if not let_user_log_in(context, site):
+        return False
+    problem = open_page(context, page_address(link))
+    return problem is None and not stays_logged_out(current_page(context), link)
+
+
 def _offer(desk: Desk, context: BrowserContext, job_id: int) -> Outcome | None:
     """Ask whether to apply to a checked job. Returns None if the user wants to."""
     fit = desk.match(job_id)
@@ -477,11 +494,21 @@ def _apply_with(
             _offer_profile_resume(context, pdf, resume.contact.name)
         question = _PRESS_APPLY.get(portal, _OPEN_FORM)
         choices: tuple[str, ...] = ()
+        elsewhere = None
         if address:
             choices = ("email", "form")
             question = (
                 f"\nThis job takes applications by email, at {address}.\n"
                 f"Choose email to have it prepared, or use the form: {question}"
+            )
+        elif portal in PORTAL_DOMAINS:
+            elsewhere = find_application_link(job["jd_text"], link)
+        if elsewhere:
+            choices = ("link", "form")
+            question = (
+                f"\nThe advert asks to apply on another page:\n{elsewhere}\n"
+                "Choose link to open it and have it filled in, if you trust that address.\n"
+                f"Or use the form here: {question}"
             )
         form = application_form(link)
         if form and not address:
@@ -494,6 +521,8 @@ def _apply_with(
                 _mark_applied(desk, job_id, "It was sent. Marked as applied.")
                 return
             by_email = answer.casefold() == "email"
+            if elsewhere and answer.casefold() == "link":
+                open_page(context, elsewhere)
         on_portal = identify_site(current_page(context).url) in _SENDS_PROFILE
         if not by_email and not on_portal and (found := email_instead_of_form(context)):
             address = found

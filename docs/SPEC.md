@@ -137,6 +137,10 @@ cannot be automated, hand it to the user and carry on with the run.
 Open the link with the saved login, read the job, check for an earlier application, verify, tailor,
 let the user press Apply, fill the form, and ask whether it was submitted.
 
+- **Login:** if a portal has no saved login, or it has ended, the user is asked whether to log in now, in the
+  same window. The login is saved and the work goes on. `--prepare` never asks.
+- **Another page:** if an advert on a portal says "Apply here: <link>" (`core/application_link.py`), the address
+  is shown and opened only if the user chooses it, since anyone can write an advert.
 - **Reading:** use the schema.org `JobPosting` data that LinkedIn, Naukri, Lever and Ashby publish.
   Greenhouse jobs come from its public job board interface, also when a company shows them on its own site
   (`gh_jid` or a number at the end of the link). Otherwise use the text under "About the job". The portal's expiry date is ignored for deduplication.

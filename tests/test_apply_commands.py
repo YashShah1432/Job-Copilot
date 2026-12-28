@@ -11,8 +11,9 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page
 
-from job_copilot import apply_commands
+from job_copilot import apply_commands, browser_commands
 from job_copilot.automation import naukri
+from job_copilot.browser_commands import PORTAL_LOGINS
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.settings import Config, save_settings
@@ -356,6 +357,54 @@ def test_it_needs_a_login(
         assert launch_app(["--apply", link]) == 1
         assert "--login" in capsys.readouterr().out
     assert world.ai_calls == []
+
+
+@pytest.mark.parametrize("was_logged_in", [False, True])
+def test_the_user_can_log_in_on_the_way(
+    world: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch, was_logged_in: bool
+) -> None:
+    """Never logged in before, or logged out again by the site."""
+    login, home = PORTAL_LOGINS["naukri"], "https://www.naukri.com/mnjuser/homepage"
+    enter = f"document.cookie = 'in=1; path=/'; setTimeout(() => location = '{home}', 300)"
+    leave = "if (document.cookie.includes('in=1')) document.querySelector('a').remove()"
+    page = site(
+        {
+            login: f"<input type=password><script>{enter}</script>",
+            home: "<p>My profile</p>",
+            NAUKRI: f"{job_data()}<a href=x>Register</a><script>{leave}</script>",
+        }
+    )
+    page.context.clear_cookies()
+    monkeypatch.setattr(browser_commands, "LOGIN_SETTLE_SECONDS", 1)
+    saved: list[str] = []
+    monkeypatch.setattr(SessionVault, "save", lambda _, key, state: saved.append(key))
+    world.logged_in = was_logged_in
+    world.user.replies = {"Log in now?": "yes", "submit this application": "no"}
+    assert launch_app(["--apply", NAUKRI]) == 0
+    assert [q for q in world.user.asked if "Log in now?" in q] == [world.user.asked[0]]
+    assert saved[0] == "naukri"
+    assert world.ai_calls == ["read", "tailor"]
+    assert world.job()["status"] == JobStatus.AWAITING_REVIEW
+
+
+ELSEWHERE = "https://forms.acme.example.com/ai-engineer"
+
+
+@pytest.mark.parametrize("choice", ["link", "form"])
+def test_an_advert_can_ask_to_apply_on_another_page(
+    world: World, site: Callable[..., Page], choice: str
+) -> None:
+    advert = job_data(description=f"<p>Python. Apply here first: {ELSEWHERE}</p>")
+    page = site({LINKEDIN: advert, ELSEWHERE: "<label>Email <input id=email></label>"})
+    world.user.replies = {"Choose link": choice, "submit this application": "no"}
+    assert launch_app(["--apply", LINKEDIN]) == 0
+    [question] = [q for q in world.user.asked if "Choose link" in q]
+    assert ELSEWHERE in question
+    if choice == "link":
+        assert page.url == ELSEWHERE
+        assert page.locator("#email").input_value() == "asha@example.com"
+    else:
+        assert page.url == LINKEDIN
 
 
 def test_without_confirmed_points_the_job_is_only_checked(

@@ -27,7 +27,7 @@ from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
 from job_copilot.automation.job_page import JobPageError, page_address, read_job, stays_logged_out
 from job_copilot.automation.job_search import SEARCH_PAGES
-from job_copilot.browser_commands import browser_problem
+from job_copilot.browser_commands import browser_problem, let_user_log_in, wants_to_log_in
 from job_copilot.commands import write_resume_pdf
 from job_copilot.compiler.latex import LatexError
 from job_copilot.console import console, say
@@ -161,16 +161,20 @@ def open_desk() -> Iterator[Desk]:
 
 
 @contextlib.contextmanager
-def browser_for(link: str) -> Iterator[BrowserContext]:
-    """A browser window with the saved login for this link's site."""
+def browser_for(link: str, *, may_ask: bool = False) -> Iterator[BrowserContext]:
+    """A browser window with the login for this link's site: the saved one, or one made now."""
     site, key = identify_site(link), session_key(link)
     vault = SessionVault(get_user_data_dir())
     login = vault.load(key)
-    if login is None and site in PORTAL_DOMAINS:
-        raise BrowserError(f"Log in first. Run: job-copilot --login {site}")
+    is_missing = login is None and site in PORTAL_DOMAINS
+    log_in_first = f"Log in first. Run: job-copilot --login {site}"
+    if is_missing and not (may_ask and wants_to_log_in(None, site)):
+        raise BrowserError(log_in_first)
     with open_browser(login) as context:
+        if is_missing and not let_user_log_in(context, site):
+            raise BrowserError(log_in_first)
         yield context
-        if login is not None and context.pages:
+        if (login is not None or is_missing) and context.pages:
             # Sites renew their login cookies, so keep the newest ones.
             vault.save(key, dict(context.storage_state()))
 

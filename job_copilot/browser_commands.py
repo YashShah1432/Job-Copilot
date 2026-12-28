@@ -20,7 +20,7 @@ from job_copilot.automation.browser import (
     open_browser,
 )
 from job_copilot.automation.job_page import needs_login
-from job_copilot.console import ask_user, console, say
+from job_copilot.console import YES_NO, ask_user, console, say
 from job_copilot.core.answers import AnswerBook, Match
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
@@ -82,31 +82,43 @@ def user_passed_check(context: BrowserContext) -> bool:
 
 
 def log_in(site: str) -> int:
-    """Let the user log in by hand, then save the login in encrypted form."""
-    url = login_page(site)
     try:
-        key = session_key(url)
         with open_browser() as context:
-            page = context.new_page()
-            page.goto(url, wait_until="domcontentloaded")
-            say("Log in in the browser window with your email, not with Google.")
-            if site not in PORTAL_LOGINS:
-                wait_for_enter(page, "Continue here once you see that you are logged in.")
-                if needs_login(current_page(context), url):
-                    say("The page still asks you to log in, so nothing was saved. Try again.")
-                    return 1
-            elif not _wait_for_login(context, url):
-                say("You did not log in within 10 minutes, so nothing was saved. Try again.")
-                return 1
-            SessionVault(get_user_data_dir()).save(key, dict(context.storage_state()))
+            return 0 if let_user_log_in(context, site) else 1
     except (BrowserError, VaultError, OSError, ValueError) as error:
         say(error)
         return 1
     except Error as error:
         say(browser_problem(error))
         return 1
+
+
+def let_user_log_in(context: BrowserContext, site: str) -> bool:
+    """Let the user log in by hand, then save the login in encrypted form."""
+    url = login_page(site)
+    key = session_key(url)
+    page = context.new_page()
+    page.goto(url, wait_until="domcontentloaded")
+    say("Log in in the browser window with your email, not with Google.")
+    if site not in PORTAL_LOGINS:
+        wait_for_enter(page, "Continue here once you see that you are logged in.")
+        if needs_login(current_page(context), url):
+            say("The page still asks you to log in, so nothing was saved. Try again.")
+            return False
+    elif not _wait_for_login(context, url):
+        say("You did not log in within 10 minutes, so nothing was saved. Try again.")
+        return False
+    SessionVault(get_user_data_dir()).save(key, dict(context.storage_state()))
     say(f"Login saved for {key}, encrypted for this Windows user.")
-    return 0
+    return True
+
+
+def wants_to_log_in(page: Page | None, site: str) -> bool:
+    question = (
+        f"\nJobCopilot has no login for {site} that works. Log in now?\n"
+        "The login page opens in the browser window, and JobCopilot goes on once you are in."
+    )
+    return ask_user(page, question, YES_NO).casefold() in ("yes", "y")
 
 
 def _wait_for_login(context: BrowserContext, url: str) -> bool:

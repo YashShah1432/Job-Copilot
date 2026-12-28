@@ -12,8 +12,10 @@ and JobCopilot can be built as a Windows program with its own window.
 
 What is left is for the user: decide about the sites that were set aside, and try the parts under Known
 Issues that need their accounts.
-The user has accounts on Hirist and Instahyre, with profiles filled in from the general resume. They
-applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site lets them in.
+The user has accounts on Hirist, Instahyre, Indeed, Unstop and Y Combinator, with profiles filled in from the
+general resume. They applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site
+lets them in. JobCopilot itself still needs their login on Unstop and Y Combinator, and the forms that open
+there after Apply were not seen yet.
 
 Suitable jobs of the last day or so, counted on Saturday, 2026-12-26, right after Christmas. On a normal
 weekday there may be more, so count again before deciding:
@@ -159,6 +161,13 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: A missing or ended login no longer stops an application: JobCopilot offers to log in right there, saves
+  the login and goes on with the job. `--prepare` and `--daily` still ask nothing.
+- 2026-12-28: Some adverts on portals ask to apply on another page ("Apply here first: https://..."). JobCopilot now
+  says so, shows the address, and opens and fills that page if the user chooses to. Seen on a real Y Combinator job.
+- 2026-12-28: "Distinguished" counts as a senior word. Lists of senior words that were never changed get it too.
+- 2026-12-28: The user's profiles on Unstop and Y Combinator are filled in from the general resume, and the one on
+  Hirist has the current numbers and resume.
 - 2026-12-28: Filled two real forms with the user's details, on Greenhouse and Lever, without submitting: resume,
   cover letter and known answers went in. Country, current employer, "What is your ...?" and cities in long
   lists are now answered too. Privacy notices, agreements and identity questions stay with the user.
