@@ -348,6 +348,24 @@ def test_titles_that_share_a_page_need_one_visit(
     assert set(jobs(search)) == {"ML Engineer", "Data Analyst"}
 
 
+def test_a_site_with_its_own_limit_keeps_older_jobs(
+    search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = CONFIG.model_copy(update={"job_titles": ["AI Engineer"]})
+    address = SEARCH_PAGES["unstop"].address("AI Engineer", config, PROFILE)
+    # Unstop shows only the day, and the end of it counts: this job is 24 to 48 hours old.
+    day = f"{date.today() - timedelta(days=2):%b %d, %Y}"
+    site({address: unstop_card(1, "AI Engineer", "In Office | Pune", "", day)})
+    path = search.data_dir / "config.json"
+    save_settings(path, config)
+    assert launch_app(["--search", "unstop"]) == 0
+    assert "1 TOO_OLD" in capsys.readouterr().out
+
+    save_settings(path, config.model_copy(update={"posted_within_hours_by_site": {"unstop": 48}}))
+    assert launch_app(["--search", "unstop"]) == 0
+    assert "1 job(s) waiting" in capsys.readouterr().out
+
+
 def test_cutshort_needs_one_visit_for_all_titles(
     search: World,
     site: Callable[..., Page],

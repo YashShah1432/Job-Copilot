@@ -115,7 +115,7 @@ press Apply. You check everything and submit.
   with the tailored one first.
 - **Hirist** and **Instahyre** may do the same, so put the tailored resume in your profile there before
   you press Apply.
-- **Old jobs** are skipped. Set the limit with `posted_within_hours` in `~/.job-copilot/config.json`.
+- **Old jobs** are skipped. Set the limit on the Settings page, where single sites can also have their own.
 - **Daily limit:** these sites may restrict accounts that use automation, so only 5 applications per site
   can be started each day (`max_applications_per_day`).
 

@@ -44,6 +44,24 @@ def test_senior_words_added_later_reach_lists_that_were_never_changed() -> None:
     assert Config(seniority_tags=[]).seniority_tags == []
 
 
+def test_a_site_can_have_its_own_age_limit() -> None:
+    config = Config(posted_within_hours=24, posted_within_hours_by_site={"unstop": 48})
+    assert config.for_sites(["unstop"]).posted_within_hours == 48
+    assert config.for_sites(["linkedin"]).posted_within_hours == 24
+    # A job that is on several sites stays as long as one of them allows.
+    assert config.for_sites(["linkedin", "unstop"]).posted_within_hours == 48
+    assert config.for_sites([]).posted_within_hours == 24
+    no_limit = config.model_copy(update={"posted_within_hours": None})
+    assert no_limit.for_sites(["linkedin", "unstop"]).posted_within_hours is None
+    # An empty box on the settings page means the general limit.
+    limits = {"unstop": None, "ycombinator": 48}
+    cleared = Config.model_validate({"posted_within_hours_by_site": limits})
+    assert cleared.posted_within_hours_by_site == {"ycombinator": 48}
+    for wrong in ({"unstop": 0}, {"unstopp": 48}):
+        with pytest.raises(ValidationError):
+            Config(posted_within_hours_by_site=wrong)
+
+
 def test_missing_file_gives_defaults_without_creating_it(tmp_path: Path) -> None:
     path = tmp_path / "profile.json"
     assert load_settings(path, Profile).years_experience is None

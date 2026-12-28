@@ -430,6 +430,9 @@ def test_settings_are_checked_before_they_are_saved(client: TestClient, data_dir
     response = client.put("/api/config", json=config | {"posted_within_hours": 12})
     assert response.status_code == 200
     assert load_settings(data_dir / "config.json", Config).posted_within_hours == 12
+    limits = {"posted_within_hours_by_site": {"unstop": 48, "naukri": None}}
+    saved = client.put("/api/config", json=config | {"posted_within_hours": 12} | limits).json()
+    assert saved["posted_within_hours_by_site"] == {"unstop": 48}
     wrong = client.put("/api/config", json=config | {"posted_within_hours": 0})
     assert wrong.status_code == 422
     assert "posted_within_hours" in wrong.json()["detail"]

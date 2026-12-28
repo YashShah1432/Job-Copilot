@@ -3,7 +3,7 @@
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -225,26 +225,27 @@ class JobStore:
         )
         return {row["job_id"] for row in rows}
 
-    def waiting(self, current_filter_hash: str, since: datetime | None) -> list[sqlite3.Row]:
+    def waiting(
+        self, current_filter_hash: str, oldest: Mapping[str, datetime]
+    ) -> list[sqlite3.Row]:
         """Jobs to work on, newest first: one row with a link per job and portal.
 
-        `since` is for portals. A company's own list only shows what is still open.
+        `oldest` is the limit per portal. A company's own list only shows what is still open.
         """
         return self._conn.execute(
             """SELECT j.*, s.portal, s.url
                FROM jobs j JOIN job_sources s ON s.job_id = j.id
+               LEFT JOIN json_each(?) oldest ON oldest.key = s.portal
                WHERE (j.status IN (?, ?) OR (j.status = ? AND j.filter_hash IS NOT ?))
-                 AND (COALESCE(j.posted_at, j.created_at) > ?
-                   OR s.portal NOT IN (SELECT value FROM json_each(?)))
+                 AND (oldest.value IS NULL OR COALESCE(j.posted_at, j.created_at) > oldest.value)
                GROUP BY j.id, s.portal
                ORDER BY COALESCE(j.posted_at, j.created_at) DESC, j.id""",
             (
+                json.dumps({portal: utc_text(since) for portal, since in oldest.items()}),
                 JobStatus.DISCOVERED,
                 JobStatus.READY,
                 JobStatus.SKIPPED_FILTER,
                 current_filter_hash,
-                utc_text(since) if since else "",
-                json.dumps(list(PORTAL_DOMAINS)),
             ),
         ).fetchall()
 

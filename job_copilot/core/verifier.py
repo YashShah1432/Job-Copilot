@@ -59,7 +59,9 @@ class JobVerifier:
             )
             return needs
 
-        verdict = assess(listing, jd_text, self._config, self._profile, read_and_save)
+        sites = self._conn.execute("SELECT portal FROM job_sources WHERE job_id = ?", (job_id,))
+        config = self._config.for_sites(row["portal"] for row in sites)
+        verdict = assess(listing, jd_text, config, self._profile, read_and_save)
         with transaction(self._conn):
             self._conn.execute(
                 "UPDATE jobs SET jd_text = ?, notes = ? WHERE id = ?",

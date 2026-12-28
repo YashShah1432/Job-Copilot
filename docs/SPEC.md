@@ -161,7 +161,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   company, only sometimes in the title, so a duplicate may only be noticed when the job page is read.
 - **Resume name:** always `First_Last_Resume.pdf`. The local name shows the company, so it is not sent.
 - **Age:** a portal listing older than `posted_within_hours` (24 for the user) is always skipped, with no
-  "Apply anyway". Dates on a company's own site are ignored, since they are often the first posting.
+  "Apply anyway". `posted_within_hours_by_site` replaces it for single sites (48 on Unstop and Y Combinator
+  for the user); a job found on several sites gets the longest of their limits. Dates on a company's own site are ignored, since they are often the first posting.
 - **Pace:** at most `max_applications_per_day` (default 5) are started per portal and day.
 - **By email:** if the job has no form but asks for an email, JobCopilot writes one from the resume, with
   the tailored resume attached, and saves it in Gmail's drafts over IMAP. This needs an app password,

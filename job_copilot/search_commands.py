@@ -32,7 +32,7 @@ from job_copilot.core.filters import (
     check_search_result,
     title_words,
 )
-from job_copilot.core.job_url import SET_ASIDE, external_id_from_url
+from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, external_id_from_url
 from job_copilot.core.jobs import JobPosting, JobStore
 from job_copilot.core.match_score import best_first
 from job_copilot.core.paths import get_user_data_dir
@@ -85,7 +85,8 @@ def find_jobs(site: str) -> int:
                         problems += 1
                         continue
                     with open_browser(login) as context:
-                        if not _search(context, portal, titles, store, config, profile):
+                        limits = config.for_sites([portal])
+                        if not _search(context, portal, titles, store, limits, profile):
                             problems += 1
                         elif not is_public:
                             # Sites renew their login cookies, so keep the newest ones.
@@ -305,9 +306,11 @@ def distinct_titles(titles: list[str]) -> list[str]:
     return list(found.values())
 
 
-def oldest_allowed(config: Config) -> datetime | None:
-    limit = config.posted_within_hours
-    return None if limit is None else datetime.now(UTC) - timedelta(hours=limit)
+def oldest_allowed(config: Config) -> dict[str, datetime]:
+    """How old a waiting job may be on each portal. Portals without a limit are left out."""
+    now = datetime.now(UTC)
+    limits = {site: config.for_sites([site]).posted_within_hours for site in PORTAL_DOMAINS}
+    return {site: now - timedelta(hours=hours) for site, hours in limits.items() if hours}
 
 
 def show_waiting(store: JobStore, config: Config, profile: Profile) -> None:

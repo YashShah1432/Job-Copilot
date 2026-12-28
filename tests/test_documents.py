@@ -149,7 +149,7 @@ def test_a_sheet_is_saved(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_both_are_shown_in_the_terminal(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    link = desk.store.waiting(desk.verifier.filter_hash, None)[0]["url"]
+    link = desk.store.waiting(desk.verifier.filter_hash, {})[0]["url"]
     monkeypatch.setattr(document_commands, "build_letter_pdf", lambda *_: b"%PDF-1.4 letter")
     assert launch_app(["--letter", link]) == 0
     assert "Dear Hiring Team" in capsys.readouterr().out

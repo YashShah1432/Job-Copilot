@@ -268,9 +268,11 @@ def test_the_search_reads_the_watched_companies(
         assert (job["title"], job["jd_text"]) == ("AI Engineer", "Build agents.\nPython")
         # It stays in the list for longer than a job of a portal would.
         conn.execute("UPDATE jobs SET created_at = '2026-01-01T00:00:00+00:00'")
-        assert len(JobStore(conn).waiting("hash", NOW - timedelta(hours=24))) == 1
+        oldest = {"naukri": NOW - timedelta(hours=24)}
+        assert len(JobStore(conn).waiting("hash", oldest)) == 1
         conn.execute("UPDATE job_sources SET portal = 'naukri'")
-        assert JobStore(conn).waiting("hash", NOW - timedelta(hours=24)) == []
+        assert JobStore(conn).waiting("hash", oldest) == []
+        assert len(JobStore(conn).waiting("hash", {"unstop": NOW})) == 1
 
 
 def test_the_second_search_finds_nothing_new(

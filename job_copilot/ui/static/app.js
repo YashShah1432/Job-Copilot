@@ -739,7 +739,7 @@ async function settingsPage() {
   const isDaily = h("input", { type: "checkbox", checked: daily.time !== null });
   const tags = (data, key, label, hint) => h("div", { class: "wide" }, h("div", { class: "label" }, label), tagEditor(data[key], label), hint && h("p", { class: "hint" }, hint));
   const number = (data, key, label, hint, options = {}) => h("label", {}, h("b", {}, label), h("input", {
-    type: "number", min: options.min ?? "0", step: options.step ?? "1", value: data[key] === null ? "" : Math.round(Number(data[key]) * (options.scale ?? 1) * 100) / 100,
+    type: "number", min: options.min ?? "0", step: options.step ?? "1", value: data[key] == null ? "" : Math.round(Number(data[key]) * (options.scale ?? 1) * 100) / 100,
     required: options.required,
     onchange: (event) => { data[key] = event.target.value === "" ? null : Number(event.target.value) / (options.scale ?? 1); },
   }), hint && h("p", { class: "hint" }, hint));
@@ -763,6 +763,10 @@ async function settingsPage() {
     h("div", { class: "wide" }, h("div", { class: "label" }, "Work mode"), h("div", { class: "row checks" },
       ["Remote", "Hybrid", "Onsite"].map((mode) => check(mode, config.work_modes.includes(mode), toggle(config.work_modes, mode))))),
     number(config, "posted_within_hours", "Posted within (hours)", "Older jobs are always skipped.", { min: "1" }),
+    h("details", { class: "wide" }, h("summary", {}, "A different limit for some sites"),
+      h("div", { class: "stack" },
+        h("p", { class: "hint" }, "In hours. Useful for sites with few new jobs. Leave a site empty to use the limit above."),
+        h("div", { class: "fields" }, info.portals.map(({ key }) => number(config.posted_within_hours_by_site, key, portal(key), "", { min: "1" }))))),
     number(config, "min_pay_lakhs", "Minimum pay (lakhs a year)", "Leave empty for any. Jobs that do not state pay are kept.", { step: "0.1" }),
     number(config, "min_experience", "Minimum experience (years)", "Jobs for people with less are skipped.", { step: "0.5", required: true }),
     number(config, "max_experience", "Maximum experience (years)", "Jobs that ask for more are skipped.", { step: "0.5" }),

@@ -4,9 +4,10 @@ import hashlib
 import json
 import os
 import shutil
+from collections.abc import Iterable
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -50,6 +51,8 @@ class Config(_Settings):
     min_experience: float = Field(default=0, ge=0)
     max_experience: float | None = Field(default=None, ge=0)
     posted_within_hours: int | None = Field(default=None, ge=1)
+    # Instead of the limit above, for sites where new jobs are rare.
+    posted_within_hours_by_site: dict[str, Annotated[int, Field(ge=1)]] = {}
     blacklisted_companies: list[str] = []
     excluded_keywords: list[str] = []
     fresher_mode: bool = False
@@ -88,9 +91,16 @@ class Config(_Settings):
                 data.setdefault("posted_within_hours", max(days, 1) * 24)
         return data
 
-    @field_validator("enabled_portals")
+    @field_validator("posted_within_hours_by_site", mode="before")
     @classmethod
-    def _known_portals(cls, portals: list[str]) -> list[str]:
+    def _without_empty_limits(cls, limits: object) -> object:
+        if isinstance(limits, dict):
+            return {site: hours for site, hours in limits.items() if hours is not None}
+        return limits
+
+    @field_validator("enabled_portals", "posted_within_hours_by_site")
+    @classmethod
+    def _known_portals[T: (list[str], dict[str, int])](cls, portals: T) -> T:
         if unknown := set(portals) - set(PORTAL_DOMAINS):
             raise ValueError(f"unknown portals: {', '.join(sorted(unknown))}")
         return portals
@@ -114,6 +124,14 @@ class Config(_Settings):
         if self.max_experience is not None and self.max_experience < self.min_experience:
             raise ValueError("max_experience is below min_experience")
         return self
+
+    def for_sites(self, sites: Iterable[str]) -> Self:
+        """The settings for a job on these sites, which has the longest of their age limits."""
+        by_site, general = self.posted_within_hours_by_site, self.posted_within_hours
+        limits = [by_site.get(site, general) for site in sites]
+        hours = [limit for limit in limits if limit is not None]
+        longest = max(hours) if limits and len(hours) == len(limits) else None
+        return self.model_copy(update={"posted_within_hours": longest if limits else general})
 
 
 class Education(_Settings):

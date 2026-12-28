@@ -161,6 +161,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Single sites can have their own age limit (`posted_within_hours_by_site`, also on the Settings page). The
+  user chose 48 hours for Unstop and Y Combinator, 24 for all others. Counted right after Christmas: of 89 Unstop jobs
+  none was under 48 hours old, 25 suitable ones were under 7 days; the newest on Y Combinator was 12 days old.
 - 2026-12-28: A job for "2 to 4 years" that adds "people with 1 to 2 years will also be considered", or that freshers
   can apply, is no longer skipped. Code looks for such words, not the AI. Found on a real Hirist job.
 - 2026-12-28: A missing or ended login no longer stops an application: JobCopilot offers to log in right there, saves

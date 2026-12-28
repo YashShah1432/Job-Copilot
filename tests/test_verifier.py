@@ -1,8 +1,10 @@
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from job_copilot.core.budget import DailyBudgetReachedError
+from job_copilot.core.filters import Reason
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.requirements import (
     AnyOfSkills,
@@ -128,6 +130,20 @@ def test_an_advert_can_also_take_people_with_less_experience(
     verdict = JobVerifier(db, Config(), profile, Reader()).verify(job_id, f"{JD} {more}")
     assert verdict.passed == passes
     assert any("less experience" in note for note in verdict.notes) == passes
+
+
+def test_the_age_limit_is_the_one_of_the_jobs_own_site(db: sqlite3.Connection) -> None:
+    config = Config(posted_within_hours=24, posted_within_hours_by_site={"unstop": 48})
+    verifier = JobVerifier(db, config, Profile(years_experience=4), Reader())
+    posted = datetime.now(UTC) - timedelta(hours=30)
+    links = {
+        "linkedin": "https://www.linkedin.com/jobs/view/1",
+        "unstop": "https://unstop.com/jobs/a-1",
+    }
+    for portal, link in links.items():
+        job = JobPosting(portal=portal, url=link, title=f"Engineer {portal}", posted_at=posted)
+        verdict = verifier.verify(JobStore(db).record(job).job_id, JD)
+        assert verdict.reason == (None if portal == "unstop" else Reason.TOO_OLD)
 
 
 def test_experience_without_a_number_is_not_a_number_of_years() -> None:
