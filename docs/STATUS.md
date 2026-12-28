@@ -14,8 +14,8 @@ What is left is for the user: decide about the sites that were set aside, and tr
 Issues that need their accounts.
 The user has accounts on Hirist, Instahyre, Indeed, Unstop and Y Combinator, with profiles filled in from the
 general resume. They applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site
-lets them in. JobCopilot itself still needs their login on Unstop and Y Combinator, and the forms that open
-there after Apply were not seen yet.
+lets them in. JobCopilot has their login on Unstop and Y Combinator too, but the forms that open there after
+Apply were not seen yet.
 
 Suitable jobs of the last day or so, counted on Saturday, 2026-12-26, right after Christmas. On a normal
 weekday there may be more, so count again before deciding:
@@ -134,9 +134,9 @@ weekday there may be more, so count again before deciding:
 - **Hirist, Instahyre and Cutshort were only tried without an account.** Not tested: their logins in the
   app. They are assumed to send the resume saved in the user's profile there, so the user is told to check
   that. The user has applied on Hirist in their own browser, where the job then shows "Applied".
-- **Unstop and Y Combinator were only tried without an account.** Not tested: their logins in the app and what
-  follows after Quick Apply or Apply. With the 24-hour limit, Unstop gives a job now and then and Y Combinator
-  mostly none: its newest job in India was 11 days old on 2026-12-28.
+- **Unstop and Y Combinator were tried with the user's login up to the Apply button** (2026-12-28). Not seen yet: what
+  follows after the user presses Quick Apply or Apply, and whether a sent application is noticed there. Few jobs pass
+  the age limit: the newest on Y Combinator's page for India was 12 days old.
 - **Cutshort is set aside** (user decision): it lists about 30 new jobs a day, and few suit the user. Its list
   can also be over a day old. On 2026-12-26 it still showed the copy made the day before, so with the 24-hour
   limit nothing was left. The search then says how old the list is.
@@ -161,6 +161,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-28: Tried on real Unstop jobs with the user's login. For a job that Unstop only passes on (4 of 7 looked at),
+  JobCopilot now offers the company's own page and fills in its form. It warns that Quick Apply can send at once. If the
+  job is gone at the company, it says so. It no longer takes a sign-up for job alerts for the application form.
 - 2026-12-28: Single sites can have their own age limit (`posted_within_hours_by_site`, also on the Settings page). The
   user chose 48 hours for Unstop and Y Combinator, 24 for all others. Counted right after Christmas: of 89 Unstop jobs
   none was under 48 hours old, 25 suitable ones were under 7 days; the newest on Y Combinator was 12 days old.

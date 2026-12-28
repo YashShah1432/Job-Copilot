@@ -25,7 +25,14 @@ from job_copilot.automation.assistant import (
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
 from job_copilot.automation.form_filler import upload_file
 from job_copilot.automation.form_reader import read_form
-from job_copilot.automation.job_page import JobPageError, page_address, read_job, stays_logged_out
+from job_copilot.automation.job_page import (
+    JobPageError,
+    company_page,
+    is_gone,
+    page_address,
+    read_job,
+    stays_logged_out,
+)
 from job_copilot.automation.naukri import replace_profile_resume
 from job_copilot.automation.sent import SentCheck
 from job_copilot.browser_commands import (
@@ -78,8 +85,9 @@ _PRESS_APPLY = {
     "nothing yet.",
     "indeed": "Press Apply with Indeed or Apply on company site in the browser window. That opens "
     "a form\nand sends nothing yet.",
-    "unstop": "Press Quick Apply in the browser window. Read what it shows before you confirm "
-    "anything:\nUnstop can take details from your profile there.",
+    "unstop": "Unstop can send your application as soon as you press Quick Apply, with the resume "
+    "and details in\nyour Unstop profile. If a form opens instead, nothing is sent yet and "
+    "JobCopilot helps to fill it in.\nWhen you are ready, press Quick Apply in the browser window.",
     "ycombinator": "Press Apply in the browser window. You may have to log in once more, and then "
     "write\na short message to the founders.",
     "naukri": "Naukri can send your application as soon as you press Apply, with the resume saved "
@@ -100,6 +108,7 @@ _PRESS_APPLY = {
 # left to the user.
 _SENDS_PROFILE = ("naukri", "hirist", "instahyre", "cutshort")
 GMAIL_DRAFTS = "https://mail.google.com/mail/#drafts"
+_GONE = "\nThis page says that the job no longer exists. Go on with it anyway?"
 _OPEN_FORM = "Open the application form in the browser window."
 
 
@@ -495,6 +504,7 @@ def _apply_with(
         question = _PRESS_APPLY.get(portal, _OPEN_FORM)
         choices: tuple[str, ...] = ()
         elsewhere = None
+        intro, here = "The advert asks to apply on another page:", "Or use the form here: "
         if address:
             choices = ("email", "form")
             question = (
@@ -502,13 +512,18 @@ def _apply_with(
                 f"Choose email to have it prepared, or use the form: {question}"
             )
         elif portal in PORTAL_DOMAINS:
-            elsewhere = find_application_link(job["jd_text"], link)
+            if elsewhere := company_page(current_page(context), link):
+                name = company or "The company"
+                intro = f"{name} takes applications for this job on its own page:"
+                here, question = "Choose form if you opened its form yourself.", ""
+            else:
+                elsewhere = find_application_link(job["jd_text"], link)
         if elsewhere:
             choices = ("link", "form")
             question = (
-                f"\nThe advert asks to apply on another page:\n{elsewhere}\n"
+                f"\n{intro}\n{elsewhere}\n"
                 "Choose link to open it and have it filled in, if you trust that address.\n"
-                f"Or use the form here: {question}"
+                f"{here}{question}"
             )
         form = application_form(link)
         if form and not address:
@@ -522,7 +537,11 @@ def _apply_with(
                 return
             by_email = answer.casefold() == "email"
             if elsewhere and answer.casefold() == "link":
-                open_page(context, elsewhere)
+                open_page(context, application_form(elsewhere) or elsewhere)
+                if is_gone(current_page(context)) and not _yes(context, _GONE):
+                    store.set_status(job_id, JobStatus.FAILED, detail="Closed at the company.")
+                    say("Left out. The job is closed at the company.")
+                    return
         on_portal = identify_site(current_page(context).url) in _SENDS_PROFILE
         if not by_email and not on_portal and (found := email_instead_of_form(context)):
             address = found

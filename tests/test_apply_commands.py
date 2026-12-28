@@ -19,7 +19,15 @@ from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.settings import Config, save_settings
 from job_copilot.core.vault import SessionVault
 from job_copilot.main import launch_app
-from tests.test_job_page import EASY_APPLY, LINKEDIN, NAUKRI, job_data
+from tests.test_job_page import (
+    EASY_APPLY,
+    LINKEDIN,
+    NAUKRI,
+    UNSTOP,
+    UNSTOP_DATA,
+    job_data,
+    unstop_data,
+)
 from tests.world import World
 
 
@@ -405,6 +413,51 @@ def test_an_advert_can_ask_to_apply_on_another_page(
         assert page.locator("#email").input_value() == "asha@example.com"
     else:
         assert page.url == LINKEDIN
+
+
+@pytest.mark.parametrize("choice", ["link", "form"])
+def test_a_job_on_unstop_can_lead_to_the_company(
+    world: World, site: Callable[..., Page], choice: str
+) -> None:
+    form = "https://jobs.lever.co/acme/0f8fad5b-d9cb-469f-a165-70867728950e"
+    contents = {UNSTOP: job_data(), UNSTOP_DATA: unstop_data(form)}
+    page = site(contents | {f"{form}/apply": "<label>Email <input id=email></label>"})
+    world.user.replies = {"Choose link": choice, "submit this application": "no"}
+    assert launch_app(["--apply", UNSTOP]) == 0
+    [question] = [q for q in world.user.asked if "Choose link" in q]
+    assert "Acme takes applications for this job on its own page" in question
+    assert form in question
+    if choice == "link":  # straight to the form, where the address of the job tells it
+        assert page.url == f"{form}/apply"
+        assert page.locator("#email").input_value() == "asha@example.com"
+    else:
+        assert page.url == UNSTOP
+
+
+@pytest.mark.parametrize("answer", ["no", "yes"])
+def test_a_job_that_is_gone_at_the_company_is_noticed(
+    world: World, site: Callable[..., Page], answer: str
+) -> None:
+    gone = "<h1>Sorry, this job is no longer available</h1><label>Email <input id=email></label>"
+    page = site({UNSTOP: job_data(), UNSTOP_DATA: unstop_data(ELSEWHERE), ELSEWHERE: gone})
+    world.user.replies = {
+        "Choose link": "link",
+        "Go on with it anyway": answer,
+        "submit this application": "no",
+    }
+    assert launch_app(["--apply", UNSTOP]) == 0
+    is_filled = page.locator("#email").input_value() != ""
+    assert is_filled == (answer == "yes")
+    assert world.job()["status"] == ("AWAITING_REVIEW" if answer == "yes" else "FAILED")
+
+
+def test_quick_apply_on_unstop_may_send_at_once(world: World, site: Callable[..., Page]) -> None:
+    site({UNSTOP: job_data(), UNSTOP_DATA: unstop_data(None)})
+    world.user.replies = {"submit this application": "no"}
+    assert launch_app(["--apply", UNSTOP]) == 0
+    [question] = [q for q in world.user.asked if "Quick Apply" in q]
+    assert "as soon as you press Quick Apply" in question
+    assert "Choose link" not in question
 
 
 def test_without_confirmed_points_the_job_is_only_checked(

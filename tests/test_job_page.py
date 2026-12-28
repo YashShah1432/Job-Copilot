@@ -6,12 +6,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import Browser, Page
 
 from job_copilot.automation import job_page
 from job_copilot.automation.assistant import RunState, find_problem
 from job_copilot.automation.job_page import (
     JobPageError,
+    company_page,
+    is_gone,
     is_logged_out,
     needs_login,
     page_address,
@@ -93,6 +95,49 @@ def test_unstop_says_closed_on_the_button_only(site: Callable[..., Page]) -> Non
     # Words like these inside a description mean nothing.
     text = job_data() + "<p>The last application closed a big deal.</p>"
     assert read_job(site({link: text}), link).posting.title == "AI Engineer"
+
+
+UNSTOP = "https://unstop.com/jobs/ai-engineer-acme-1893778"
+UNSTOP_DATA = "https://unstop.com/api/public/competition/1893778"
+
+
+def unstop_data(address: object) -> str:
+    return json.dumps({"data": {"competition": {"title": "AI Engineer", "regn_url": address}}})
+
+
+def test_unstop_tells_where_a_company_takes_applications(site: Callable[..., Page]) -> None:
+    acme = "https://careers.acme.example.com/job/7?utm_source=unstop"
+    page = site({UNSTOP: job_data(), UNSTOP_DATA: unstop_data(acme)})
+    assert company_page(page, UNSTOP) == acme
+    # Without an address, or with one that makes no sense, Unstop takes the applications itself.
+    for other in (None, "", 7, "javascript:alert(1)", "ftp://acme.example.com/", UNSTOP):
+        assert company_page(site({UNSTOP: "", UNSTOP_DATA: unstop_data(other)}), UNSTOP) is None
+    for broken in ("<p>Busy</p>", "[]", '{"data": null}'):
+        assert company_page(site({UNSTOP: "", UNSTOP_DATA: broken}), UNSTOP) is None
+
+
+def test_a_page_that_is_gone_is_noticed(browser: Browser) -> None:
+    link = "https://careers.acme.example.com/job/7"
+    page = browser.new_page()
+    answer: dict[str, Any] = {}
+    page.route(link, lambda route: route.fulfill(**answer))
+    for status, text, wanted in (
+        (404, "Search our jobs", True),
+        (410, "", True),
+        (200, "This job is no longer available.", True),
+        (200, "Apply now", False),
+    ):
+        answer.update(status=status, body=text)
+        page.goto(link)
+        assert is_gone(page) == wanted, (status, text)
+    page.close()
+
+
+def test_a_company_page_is_only_looked_up_on_unstop(site: Callable[..., Page]) -> None:
+    assert company_page(site({UNSTOP: job_data()}), UNSTOP) is None  # it does not answer
+    page = site({LINKEDIN: job_data()})
+    page.on("request", lambda request: pytest.fail(f"asked for {request.url}"))
+    assert company_page(page, LINKEDIN) is None
 
 
 def test_workday_employers_without_a_name_are_named_after_their_address(

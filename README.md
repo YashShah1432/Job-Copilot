@@ -115,6 +115,8 @@ press Apply. You check everything and submit.
   with the tailored one first.
 - **Hirist** and **Instahyre** may do the same, so put the tailored resume in your profile there before
   you press Apply.
+- **Unstop** may send your application as soon as you press Quick Apply, with the resume in your profile. If the
+  company takes applications on its own page, JobCopilot offers to open and fill in that page.
 - **Old jobs** are skipped. Set the limit on the Settings page, where single sites can also have their own.
 - **Daily limit:** these sites may restrict accounts that use automation, so only 5 applications per site
   can be started each day (`max_applications_per_day`).

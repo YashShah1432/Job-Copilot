@@ -73,6 +73,12 @@ _INDEED_MODES = {"REMOTE_ALWAYS": "Remote", "REMOTE_HYBRID": "Hybrid"}
 # Greenhouse's public list of the jobs a company has on its board.
 _GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards/{}/jobs/{}"
 _SMARTRECRUITERS = "https://api.smartrecruiters.com/v1/companies/{}/postings/{}"
+# Unstop's public data about a job, at an address that its robots.txt opens to programs.
+_UNSTOP = "https://unstop.com/api/public/competition/{}"
+_READ_DATA = """async address => {
+  const answer = await fetch(address, {signal: AbortSignal.timeout(10_000)});
+  return answer.ok ? answer.json() : null;
+}"""
 # On a company's own site, the board's name is only in the address of the embedded form or script.
 _EMBEDDED_BOARD = re.compile(r"\.greenhouse\.io/embed/[^?]*\?(?:[^#]*&)?for=([\w-]+)")
 # Headings around the description on pages that publish no job data.
@@ -158,6 +164,26 @@ def read_job(page: Page, link: str) -> JobPage:
                 "Copy it into a text file and use --tailor instead."
             )
         page.wait_for_timeout(500)
+
+
+def is_gone(page: Page) -> bool:
+    """Whether the page that was opened says that it, or its job, does not exist any more."""
+    status = page.evaluate("performance.getEntriesByType('navigation')[0]?.responseStatus")
+    return status in (404, 410) or bool(_CLOSED.search(page.locator("body").inner_text()))
+
+
+def company_page(page: Page, link: str) -> str | None:
+    """Where the company itself takes applications, for a job that Unstop only passes on."""
+    number = external_id_from_url(link)
+    if identify_site(link) != "unstop" or number is None:
+        return None
+    try:
+        data = page.evaluate(_READ_DATA, _UNSTOP.format(number))
+        address = str(data["data"]["competition"]["regn_url"] or "").strip()
+        is_elsewhere = identify_site(address) != "unstop"
+    except (Error, KeyError, TypeError, ValueError):  # no answer, or not a usable address
+        return None
+    return address if is_elsewhere else None
 
 
 def _from_job_data(page: Page, link: str) -> JobPage | None:

@@ -157,6 +157,13 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **Hirist, Instahyre, Cutshort:** treated like Naukri, but the user puts the tailored resume in the profile.
 - **Unstop, Y Combinator:** the user opens the form with the site's own button. Y Combinator's form is on
   `workatastartup.com` and asks for a message to the founders.
+- **Unstop** often only passes a job on: its button then says "Apply" and leads to the company's own page.
+  JobCopilot reads that address from Unstop's public data (`/api/public/`, which its robots.txt allows; other
+  parts of `/api/` it does not) and offers to open the page and fill it in. "Quick Apply" means that Unstop takes
+  the application itself. It can be sent with one click and the profile's resume, so the user is told before.
+- **Gone at the company:** if the page that opens answers "not found" or says the job is closed, the user is asked
+  before anything is filled in.
+- **Beside the form:** a job search or a sign-up for job alerts or a newsletter on the page is not filled in.
 - **Hirist's** cards show no
   company, only sometimes in the title, so a duplicate may only be noticed when the job page is read.
 - **Resume name:** always `First_Last_Resume.pdf`. The local name shows the company, so it is not sent.
