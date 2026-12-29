@@ -102,6 +102,8 @@ weekday there may be more, so count again before deciding:
 - Filling can send data before the user submits: Ashby saves each answer and the resume at once.
 - `--fill` does not check the job first; `--apply` does.
 - **Not tested on the real site:** replacing the resume in a Naukri profile.
+- **Indeed's form was not seen.** After two visits within minutes (2026-12-29) Indeed asked for a check for robots,
+  which is left to the user. Reading the job and making its resume worked.
 - Some companies' systems turn away browsers that a program runs (Darwinbox, seen on 2026-12-29). JobCopilot stops
   there, and the user applies in their own browser.
 - If LinkedIn or Naukri change how they give the company's address, the user is asked to press Apply instead.
