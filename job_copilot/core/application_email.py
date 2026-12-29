@@ -32,6 +32,14 @@ _OTHER_PURPOSE = re.compile(
     r"|press|media enquir|customer (?:care|support)|complaint",
     re.I,
 )
+# Said after an address that is only there for questions.
+_TAKES_NONE = re.compile(
+    r"\b(?:inbox|mailbox|e-?mail|address(?:es)?)\b[^.]{0,30}\b(?:not|cannot|never)\b[^.]{0,40}"
+    r"\b(?:resumes?|cvs?|applications?)\b"
+    r"|\bnot (?:accept|process)\w* (?:resumes?|cvs?|applications?) (?:by|via|through|over) e-?mail"
+    r"|\bapplications? must be (?:made|submitted) (?:through|via|on|using) (?!(?:this )?e-?mail)",
+    re.I,
+)
 
 
 class EmailError(Exception):
@@ -51,6 +59,8 @@ def find_application_email(text: str) -> str | None:
         before = re.split(r"[.!?]\s|\n\s*\n", text[max(0, match.start() - 200) : match.start()])[-1]
         after = re.split(r"[.!?]\s|\n\s*\n", text[match.end() : match.end() + 100])[0]
         around = f"{before} {match[0].split('@')[0]} {after}"
+        if _TAKES_NONE.search(text[match.end() : match.end() + 250]):
+            continue
         if _INVITES.search(around) and not _OTHER_PURPOSE.search(around):
             return match[0]
     return None

@@ -38,6 +38,12 @@ from tests.test_vault import windows_only
         ("Report recruitment fraud to security@acme.com", None),
         ("We never ask for money. Questions? info@acme.com", None),
         ("Apply on our website", None),
+        (
+            "Hiring in India: hr@acme.com. This inbox does not process resume submissions.",
+            None,
+        ),
+        ("Careers: hr@acme.com. Applications must be made through posted job openings", None),
+        ("Careers: hr@acme.com. Applications must be submitted via email", "hr@acme.com"),
     ],
 )
 def test_only_addresses_meant_for_applications_are_found(text: str, address: str | None) -> None:
