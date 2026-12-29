@@ -15,8 +15,9 @@ Issues that need their accounts.
 The user has accounts on Hirist, Instahyre, Indeed, Unstop and Y Combinator, with profiles filled in from the
 general resume. They applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site
 lets them in. JobCopilot has their login on Unstop and Y Combinator too, but the forms that open there after
-Apply were not seen yet. All three internships are on their Unstop profile (2026-12-29). They still have to save their
-login on the Accounts page and start the first real sign-up. From LinkedIn and Naukri it now goes to the company's form by itself (2026-12-29).
+Apply were not seen yet. All three internships are on their Unstop profile (2026-12-29). Their login is saved on the
+Accounts page, and with it the first account was created and the first application sent (2026-12-29). Next they try a
+second company, where the emailed code and the end of the application should need nothing from them.
 
 Suitable jobs of the last day or so, counted on Saturday, 2026-12-26, right after Christmas. On a normal
 weekday there may be more, so count again before deciding:
