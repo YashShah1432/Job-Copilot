@@ -329,7 +329,7 @@ def _mark_applied(desk: Desk, job_id: int, message: str) -> None:
 def _is_open(desk: Desk, portal: str) -> bool:
     """Whether today's limit still allows applications there."""
     started = len(desk.store.started_today(portal))
-    return portal not in PORTAL_DOMAINS or started < desk.config.max_applications_per_day
+    return portal not in PORTAL_DOMAINS or started < desk.config.applications_per_day(portal)
 
 
 def _is_link(text: str) -> bool:
@@ -424,7 +424,8 @@ def _apply(
     if _already_handled(context, store, job_id, from_list=from_list):
         return Outcome.SKIPPED
 
-    started, limit = store.started_today(posting.portal), desk.config.max_applications_per_day
+    started = store.started_today(posting.portal)
+    limit = desk.config.applications_per_day(posting.portal)
     if posting.portal in PORTAL_DOMAINS and job_id not in started and len(started) >= limit:
         say(
             f"You already started {len(started)} application(s) on {posting.portal} today. "

@@ -123,8 +123,10 @@ press Apply. You check everything and submit.
 - **Unstop** may send your application as soon as you press Quick Apply, with the resume in your profile. If the
   company takes applications on its own page, JobCopilot offers to open and fill in that page.
 - **Old jobs** are skipped. Set the limit on the Settings page, where single sites can also have their own.
-- **Daily limit:** these sites may restrict accounts that use automation, so only 5 applications per site
-  can be started each day (`max_applications_per_day`).
+- **Daily limit:** at most 50 applications a day can be started on LinkedIn and on Naukri, and 5 on every other
+  site. Naukri allows 50. LinkedIn does not say how many, and most people report 50. It also pauses accounts
+  that apply very quickly, and both sites may restrict accounts that use automation, so spread them over the day.
+  The numbers are on the Settings page.
 
 ## Jobs that want an email
 

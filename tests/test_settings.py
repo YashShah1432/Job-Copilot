@@ -62,6 +62,17 @@ def test_a_site_can_have_its_own_age_limit() -> None:
             Config(posted_within_hours_by_site=wrong)
 
 
+def test_a_site_can_have_its_own_number_of_applications() -> None:
+    # A settings file from before this existed gets the numbers for LinkedIn and Naukri too.
+    config = Config.model_validate({"max_applications_per_day": 3})
+    assert [config.applications_per_day(s) for s in ("linkedin", "naukri", "hirist")] == [50, 50, 3]
+    limits = {"linkedin": None, "naukri": 20}
+    changed = Config.model_validate({"max_applications_per_day_by_site": limits})
+    assert [changed.applications_per_day(s) for s in ("linkedin", "naukri")] == [5, 20]
+    with pytest.raises(ValidationError):
+        Config(max_applications_per_day_by_site={"linkedin": -1})
+
+
 def test_missing_file_gives_defaults_without_creating_it(tmp_path: Path) -> None:
     path = tmp_path / "profile.json"
     assert load_settings(path, Profile).years_experience is None
@@ -94,5 +105,6 @@ def test_filter_hash_changes_only_when_filters_or_profile_change() -> None:
     base = filter_hash(Config(), Profile())
     assert filter_hash(Config(priority_urls=["https://a.com"]), Profile()) == base
     assert filter_hash(Config(daily_ai_budget_usd=Decimal("0.5")), Profile()) == base
+    assert filter_hash(Config(max_applications_per_day_by_site={}), Profile()) == base
     assert filter_hash(Config(fresher_mode=True), Profile()) != base
     assert filter_hash(Config(), Profile(years_experience=1)) != base

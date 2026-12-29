@@ -65,6 +65,11 @@ class Config(_Settings):
     repost_window_days: int = Field(default=45, ge=0)
     # Started applications per portal. Portals restrict accounts that apply to many jobs quickly.
     max_applications_per_day: int = Field(default=5, ge=0)
+    # Instead of the limit above. Naukri states 50 a day. LinkedIn only says that there is a limit,
+    # and most users report 50.
+    max_applications_per_day_by_site: dict[str, Annotated[int, Field(ge=0)]] = Field(
+        default_factory=lambda: {"linkedin": 50, "naukri": 50}
+    )
     # Job titles searched per portal each time, for the same reason.
     max_searches_per_run: int = Field(default=5, ge=0)
     # Resumes that `--prepare` makes for the best jobs, before the user looks at them.
@@ -91,14 +96,18 @@ class Config(_Settings):
                 data.setdefault("posted_within_hours", max(days, 1) * 24)
         return data
 
-    @field_validator("posted_within_hours_by_site", mode="before")
+    @field_validator(
+        "posted_within_hours_by_site", "max_applications_per_day_by_site", mode="before"
+    )
     @classmethod
     def _without_empty_limits(cls, limits: object) -> object:
         if isinstance(limits, dict):
-            return {site: hours for site, hours in limits.items() if hours is not None}
+            return {site: limit for site, limit in limits.items() if limit is not None}
         return limits
 
-    @field_validator("enabled_portals", "posted_within_hours_by_site")
+    @field_validator(
+        "enabled_portals", "posted_within_hours_by_site", "max_applications_per_day_by_site"
+    )
     @classmethod
     def _known_portals[T: (list[str], dict[str, int])](cls, portals: T) -> T:
         if unknown := set(portals) - set(PORTAL_DOMAINS):
@@ -124,6 +133,9 @@ class Config(_Settings):
         if self.max_experience is not None and self.max_experience < self.min_experience:
             raise ValueError("max_experience is below min_experience")
         return self
+
+    def applications_per_day(self, site: str) -> int:
+        return self.max_applications_per_day_by_site.get(site, self.max_applications_per_day)
 
     def for_sites(self, sites: Iterable[str]) -> Self:
         """The settings for a job on these sites, which has the longest of their age limits."""
@@ -184,6 +196,7 @@ def filter_hash(config: Config, profile: Profile) -> str:
             "repost_window_days",
             "daily_ai_budget_usd",
             "max_applications_per_day",
+            "max_applications_per_day_by_site",
             "max_searches_per_run",
             "resumes_in_advance",
             "forms_at_once",

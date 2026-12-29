@@ -57,6 +57,7 @@ weekday there may be more, so count again before deciding:
 | 2026-12-23 | JobCopilot never presses Apply on a portal | On Naukri it can submit at once |
 | 2026-12-24 | Portal jobs over 24 hours old (2 days before) are always skipped; dates on company sites are ignored | User decision |
 | 2026-12-23 | At most 5 applications started per portal and day | User agreed to go slowly; protects their accounts |
+| 2026-12-29 | 50 a day on LinkedIn and Naukri, 5 elsewhere | User decision; 50 is what Naukri's FAQ is quoted with and what most LinkedIn users report |
 | 2026-12-23 | Emails go to Gmail's drafts over IMAP, never SMTP | The user sends; drafts can carry the attachment |
 | 2026-12-23 | One search per job title, a few per run, no paging | Few visits; Naukri ignores its filters for combined titles |
 | 2026-12-23 | Search saves only jobs that pass the free checks; `--next` reads each description | Few visits, and AI is paid only for likely jobs |
@@ -167,6 +168,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-29: Up to 50 applications a day on LinkedIn and on Naukri instead of 5, and each site can have its own number on
+  the Settings page. LinkedIn publishes no number; it also pauses accounts that apply very quickly.
 - 2026-12-29: **From LinkedIn and Naukri to the end of a company's form.** JobCopilot opens the company's page itself,
   presses "Apply now" there until the form is open, fills in each step, and stops before the last button. Before, the
   user had to open the form. Where only the user can go on (a login, a code by email, an answer), it waits and then

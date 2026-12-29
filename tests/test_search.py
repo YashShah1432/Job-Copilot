@@ -674,7 +674,8 @@ def test_the_list_stops_at_the_daily_limit(
     search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:
     save_settings(
-        search.data_dir / "config.json", CONFIG.model_copy(update={"max_applications_per_day": 1})
+        search.data_dir / "config.json",
+        CONFIG.model_copy(update={"max_applications_per_day_by_site": {"naukri": 1}}),
     )
     found_on_naukri(site, "AI Engineer", "AI Engineer, Vision")
     search.user.replies = {"Make a resume": "yes", "Did you submit": "yes", "next job": "yes"}

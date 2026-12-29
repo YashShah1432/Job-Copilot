@@ -182,13 +182,13 @@ def overview() -> dict[str, Any]:
             ),
             "ai_spent": float(AiBudget(conn, config.daily_ai_budget_usd).spent_today()),
             "ai_limit": float(config.daily_ai_budget_usd),
-            "daily_limit": config.max_applications_per_day,
             "portals": [
                 {
                     "key": portal,
                     "enabled": portal in config.enabled_portals,
                     "logged_in": vault.has(portal),
                     "started_today": len(store.started_today(portal)),
+                    "daily_limit": config.applications_per_day(portal),
                 }
                 for portal in PORTAL_DOMAINS
                 if portal not in SET_ASIDE

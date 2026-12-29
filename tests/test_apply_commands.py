@@ -323,8 +323,9 @@ def test_a_started_application_can_go_on_after_the_limit(
 def test_only_a_few_applications_a_day_are_started_per_portal(
     world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:
+    limits = {"max_applications_per_day": 1, "max_applications_per_day_by_site": {}}
     save_settings(
-        world.data_dir / "config.json", Config(job_titles=["Engineer"], max_applications_per_day=1)
+        world.data_dir / "config.json", Config(job_titles=["Engineer"]).model_copy(update=limits)
     )
     second = NAUKRI + "9"
     site(

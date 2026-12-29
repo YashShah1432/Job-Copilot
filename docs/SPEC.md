@@ -184,6 +184,9 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   "Apply anyway", except for an application the user already started. `posted_within_hours_by_site` replaces it for single sites (48 on Unstop and Y Combinator
   for the user); a job found on several sites gets the longest of their limits. Dates on a company's own site are ignored, since they are often the first posting.
 - **Pace:** at most `max_applications_per_day` (default 5) are started per portal and day.
+  `max_applications_per_day_by_site` replaces it for single sites, by default 50 on LinkedIn and Naukri. Naukri's FAQ
+  is quoted with 50 a day. LinkedIn's help only says that there is a daily limit, which starts again at midnight UTC,
+  and that quick applying pauses Easy Apply; users report about 50. Applications on company pages count here too.
 - **By email:** if the job has no form but asks for an email (or offers both, and the user chooses the email),
   JobCopilot writes one from the resume, with
   the tailored resume attached, and saves it in Gmail's drafts over IMAP. This needs an app password,
