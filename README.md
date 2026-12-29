@@ -110,6 +110,11 @@ uv run job-copilot --apply "https://www.linkedin.com/jobs/view/123456"
 It reads the job, checks it against your filters, makes a tailored resume, and fills in the form after you
 press Apply. You check everything and submit.
 
+- **Jobs on the company's own site:** many jobs on LinkedIn and Naukri are applied for there. JobCopilot shows you the
+  address, opens it if you agree, presses "Apply now" until the form is open, and fills it in step by step. It
+  stops before the last button.
+- **Accounts:** if a company wants an account, create it yourself in the browser window. The same goes for passwords,
+  codes sent by email, and checks for robots. JobCopilot waits and then goes on by itself.
 - **LinkedIn** takes a separate resume for each application, so the tailored one is attached to the form.
 - **Naukri** sends the resume in your profile, as soon as you press Apply. JobCopilot offers to replace it
   with the tailored one first.

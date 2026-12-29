@@ -15,7 +15,7 @@ Issues that need their accounts.
 The user has accounts on Hirist, Instahyre, Indeed, Unstop and Y Combinator, with profiles filled in from the
 general resume. They applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site
 lets them in. JobCopilot has their login on Unstop and Y Combinator too, but the forms that open there after
-Apply were not seen yet.
+Apply were not seen yet. From LinkedIn and Naukri it now goes to the company's form by itself (2026-12-29).
 
 Suitable jobs of the last day or so, counted on Saturday, 2026-12-26, right after Christmas. On a normal
 weekday there may be more, so count again before deciding:
@@ -101,8 +101,10 @@ weekday there may be more, so count again before deciding:
   The user can delete them after logging in again with `--login`.
 - Filling can send data before the user submits: Ashby saves each answer and the resume at once.
 - `--fill` does not check the job first; `--apply` does.
-- **Not tested on the real sites:** filling LinkedIn's Easy Apply, and replacing the resume in a Naukri
-  profile. Reading jobs and saved logins do work there while logged in.
+- **Not tested on the real site:** replacing the resume in a Naukri profile.
+- Some companies' systems turn away browsers that a program runs (Darwinbox, seen on 2026-12-29). JobCopilot stops
+  there, and the user applies in their own browser.
+- If LinkedIn or Naukri change how they give the company's address, the user is asked to press Apply instead.
 - The user has connected Gmail. Looking for answers works there, but no company had answered yet (2026-12-28).
   Not tested there: saving a draft.
 - The Restart button does not install new dependencies. After an update that adds one, close JobCopilot and
@@ -117,10 +119,12 @@ weekday there may be more, so count again before deciding:
 - LinkedIn does not show the needed experience in its results, so such jobs are ruled out by `--next`.
 - **Emails and letters are written by the AI**, and their check compares words, not meaning. It notices a skill
   named with the wrong company, but not "3 backend services" for "3 AI features". The user reads each one.
-- **SmartRecruiters and Taleo forms were not seen**, only what comes before them: a slider check on SmartRecruiters,
+- **SmartRecruiters and Taleo forms were not seen**, only what comes before them: a slider check on SmartRecruiters
+  (again on 2026-12-29),
   a login or "Apply as Guest" on Taleo. Both are left to the user.
 - Greenhouse jobs on its European server (`eu.greenhouse.io`) are not read; its interface was not found.
-- **Workday's form was not tried on the real site**, since it needs an account per employer. It was tested with a
+- **Workday's form was not tried on the real site**, since it needs an account per employer. JobCopilot gets as far as
+  its "Create Account" page there and goes on once the user has an account. The form itself was tested with a
   page built like it. "How did you hear about us?" and the lists of jobs and schools are left to the user.
 - A login saved for a Workday employer is used when the link itself leads there, not when Apply on LinkedIn
   or another portal opens it.
@@ -161,6 +165,21 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-29: **From LinkedIn and Naukri to the end of a company's form.** JobCopilot opens the company's page itself,
+  presses "Apply now" there until the form is open, fills in each step, and stops before the last button. Before, the
+  user had to open the form. Where only the user can go on (a login, a code by email, an answer), it waits and then
+  goes on by itself. Tried on three jobs from LinkedIn and five from Naukri, without sending
+  anything: six forms were filled as far as they go without the user, one led to a login and one refused the browser.
+- 2026-12-29: An Unstop job led to the company's form on Ashby, which was filled completely. Workday was tried up to its
+  login, Oracle up to the code it sends by email, SmartRecruiters up to a slider check, and Unstop's own jobs,
+  Hirist and Indeed up to Apply. JobCopilot now says that the slider is a check for robots.
+- 2026-12-29: An address "that does not process resumes" is no longer taken for a way to apply. If a job has both an
+  email address and a page at the company, the user can choose.
+- 2026-12-29: LinkedIn's Easy Apply was tried on two real jobs up to "Submit application". Its new way to upload a resume
+  and its yes/no questions were not recognised before.
+- 2026-12-29: More answers are known: skills and current job title from the resume, start date without a notice period,
+  and more wordings for years of experience, email and LinkedIn.
+- 2026-12-29: Slow company pages get 40 seconds instead of 15, and pages that forward several times are waited for.
 - 2026-12-28: "Continue applying" works after the age limit too: for an application that was already started, the user is
   asked instead of being turned away.
 - 2026-12-28: Tried on real Unstop jobs with the user's login. For a job that Unstop only passes on (4 of 7 looked at),

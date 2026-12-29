@@ -10,6 +10,8 @@ resume to it, and fills in the application. **The user always submits.**
    the user. Pressing Enter in a form and calling `form.submit()` are also banned.
    Only `automation/click_guard.py` may click. It also refuses any button that submits a form,
    whatever its wording, and blocks submit events while the automation is working.
+   On a company's own site it may also press "Apply now", if that only opens the form, "Upload resume", and the
+   button that refuses cookies. It never does the first on a portal, and never accepts cookies.
 2. **Verify before effort.** Read the full job description (JD) and check it before tailoring or filling.
 3. **Priority links first**, in the user's order. They go through the same verification.
 4. **Never process a job twice**, including the same job on another portal.
@@ -144,8 +146,18 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **Reading:** use the schema.org `JobPosting` data that LinkedIn, Naukri, Lever and Ashby publish.
   Greenhouse jobs come from its public job board interface, also when a company shows them on its own site
   (`gh_jid` or a number at the end of the link). Otherwise use the text under "About the job". The portal's expiry date is ignored for deduplication.
-- **LinkedIn:** the user presses Easy Apply. Only the pop-up is filled, never the page behind it.
-  Apply on a company's site opens a new tab, which is filled like any other form.
+- **LinkedIn:** the user presses Easy Apply. Only the pop-up is filled, never the page behind it. The tailored
+  resume goes in through its "Upload resume" button, and LinkedIn then selects it.
+- **Company pages from LinkedIn and Naukri:** many of their jobs are applied for on the company's own site.
+  JobCopilot reads that address from the job page (on Naukri from the data the page loads for itself), shows it, and
+  opens it if the user agrees.
+- **From an advert to its form:** on a company's site JobCopilot presses "Apply", "Apply now" or the like, up to four
+  times in a row, also into new tabs, until a form is open. If a page lists several jobs, it only presses the button
+  beside this job's title. It never does this on a portal.
+- **Steps:** after each step it presses Next itself. If it may not (the button sends the page, as one does that emails
+  a code) or the site wants something more, it shows what is left (`PAUSED_NEXT_STEP`). As soon as the user has moved
+  on, or has finished a login, it goes on by itself.
+- **Accounts:** creating one, and typing passwords or codes, is always left to the user.
 - **Indeed:** Apply opens a form in the browser, which is filled like any other form.
 - **Workday:** every employer needs an account of its own, which the user creates. A login done during an
   application is saved for that employer. Questions asked with a button that opens a list are filled too.
@@ -171,7 +183,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   "Apply anyway", except for an application the user already started. `posted_within_hours_by_site` replaces it for single sites (48 on Unstop and Y Combinator
   for the user); a job found on several sites gets the longest of their limits. Dates on a company's own site are ignored, since they are often the first posting.
 - **Pace:** at most `max_applications_per_day` (default 5) are started per portal and day.
-- **By email:** if the job has no form but asks for an email, JobCopilot writes one from the resume, with
+- **By email:** if the job has no form but asks for an email (or offers both, and the user chooses the email),
+  JobCopilot writes one from the resume, with
   the tailored resume attached, and saves it in Gmail's drafts over IMAP. This needs an app password,
   saved encrypted by `--gmail` (or `GMAIL_APP_PASSWORD`). Without one it is saved as a file. There is no code that can send email.
 - The job is `AWAITING_REVIEW` from the moment the user may submit, and `APPLIED` when the page shows that it
