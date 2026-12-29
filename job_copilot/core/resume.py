@@ -76,10 +76,10 @@ class Resume(_Part):
         return [job for job in self.experience if not job.confirmed]
 
 
-def current_employer(resume: Resume) -> str:
+def current_job(resume: Resume) -> Experience | None:
     """Where the user works now, if the dates in the resume say so."""
     now = re.compile(r"\b(?:present|current|now|today|ongoing)\s*$", re.I)
-    return next((job.company for job in resume.experience if now.search(job.dates)), "")
+    return next((job for job in resume.experience if now.search(job.dates)), None)
 
 
 def load_resume(data_dir: Path) -> Resume:

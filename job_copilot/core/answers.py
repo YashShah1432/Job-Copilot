@@ -7,7 +7,7 @@ from collections.abc import Callable
 from job_copilot.core.company_boards import is_in_india
 from job_copilot.core.database import transaction, utc_text
 from job_copilot.core.jobs import normalise_company
-from job_copilot.core.resume import Contact
+from job_copilot.core.resume import Contact, Resume, current_job
 from job_copilot.core.settings import Profile
 from job_copilot.core.text import contains_phrase, normalise
 
@@ -33,9 +33,9 @@ _FACTS = {
     "name": _YOU + r"(?:full |full legal |legal )?name",
     "first_name": _YOU + r"(?:legal )?(?:first|given) name",
     "last_name": _YOU + r"(?:legal )?(?:last|family) name|surname",
-    "email": _YOU + r"(?:e ?mail)(?: address| id)?",
+    "email": _YOU + r"(?:(?:work|personal|primary) )?(?:e ?mail)(?: address| id)?",
     "phone": _YOU + r"(?:(?:mobile|phone|contact|telephone)(?: phone)?(?: number| no)?|mobile)",
-    "linkedin": _YOU + "linked ?in" + _LINK,
+    "linkedin": _YOU + "linked ?in" + _LINK + r"(?: or (?:portfolio|website)(?: url| link)?)?",
     "github": _YOU + "github" + _LINK,
     "leetcode": _YOU + "leetcode" + _LINK,
     "city": _YOU + r"(?:current )?(?:city|location|location city|city of residence)"
@@ -45,9 +45,15 @@ _FACTS = {
     + _YOU
     + r"(?:current|present) (?:company|employer|organi[sz]ation)"
     r"(?: name)?",
+    "designation": _YOU + r"(?:current|present) (?:designation|job title|title|role|position)",
+    "skills": _YOU + r"(?:(?:key|technical|top|primary|main|core) )?skills?(?: set| sets)?",
     "notice": _YOU + r"(?:current )?notice period(?: in days| days)?|available to join in days",
+    "start": r"(?:your )?(?:(?:current )?notice period (?:and |or )?)?(?:your )?"
+    r"(?:earliest|expected|preferred|possible|available)(?: possible)? (?:start|joining) date"
+    r"|(?:when|how soon|how early) (?:can|could|are) you (?:able to |available to )?(?:start|join)"
+    r"(?: us)?|date available|available from|availability",
     "years": _YOU + r"(?:(?:total )?(?:years of (?:work )?experience|(?:work )?experience in years)"
-    r"|total (?:work )?experience(?: in years)?)",
+    r"|total (?:(?:work|professional) )?experience(?:(?: in)? (?:years|yrs))?)",
     "degree": r"(?:highest )?(?:degree|qualification|education|education level|level of education)",
     "college": r"(?:college|university|institution|school)(?: name)?",
     "graduation": r"(?:graduation year|(?:year of )(?:graduation|passing)|passing year)",
@@ -70,10 +76,10 @@ class AnswerBook:
         contact: Contact,
         profile: Profile,
         match: Match | None = None,
-        employer: str = "",
+        resume: Resume | None = None,
     ) -> None:
         self._conn = conn
-        self._facts = _facts(contact, profile) | ({"employer": [employer]} if employer else {})
+        self._facts = _facts(contact, profile) | (_resume_facts(resume) if resume else {})
         self.full_name = contact.name
         self._match = match
         # New question to the saved one with the same meaning, or None if there is none.
@@ -143,6 +149,16 @@ class AnswerBook:
         return True
 
 
+def _resume_facts(resume: Resume) -> dict[str, list[str]]:
+    skills = dict.fromkeys(skill for group in resume.skills for skill in group.skills)
+    facts = {"skills": [", ".join(skills)]} if skills else {}
+    if job := current_job(resume):
+        # "Junior Engineer - Internship" is a title with the kind of work behind it.
+        title = re.split(r"\s+[-\u2013\u2014]\s+", job.role)[0]
+        facts |= {"employer": [job.company], "designation": [title]}
+    return facts
+
+
 def _facts(contact: Contact, profile: Profile) -> dict[str, list[str]]:
     first, _, last = contact.name.partition(" ")
     links = {link.text.casefold(): link.url for link in contact.links}
@@ -160,6 +176,7 @@ def _facts(contact: Contact, profile: Profile) -> dict[str, list[str]]:
     if (days := profile.notice_period_days) is not None:
         facts["notice"] = [str(days), f"{days} days"]
         if days == 0:
+            facts["start"] = ["Immediately", "Immediate", "Immediate joiner", "0", "0 days"]
             facts["notice"] += ["Immediate", "Immediately", "Immediate joiner", "No notice period"]
     if (years := profile.years_experience) is not None:
         facts["years"] = [f"{years:g}", f"{years:g} year" + ("" if years == 1 else "s")]

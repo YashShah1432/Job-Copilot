@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 
 from job_copilot.core.answers import AnswerBook, is_personal
-from job_copilot.core.resume import Link, current_employer
+from job_copilot.core.resume import Link, current_job
 from job_copilot.core.settings import Education, Profile
 from tests.resume_data import RESUME
 
@@ -96,9 +96,9 @@ def test_the_current_employer_comes_from_the_resume(
     db: sqlite3.Connection, question: str, is_known: bool
 ) -> None:
     resume = RESUME.model_copy(deep=True)
-    assert current_employer(resume) == ""  # that job has ended
+    assert current_job(resume) is None  # that job has ended
     resume.experience[0].dates = "Jun 2026 - Present"
-    book = AnswerBook(db, CONTACT, PROFILE, employer=current_employer(resume))
+    book = AnswerBook(db, CONTACT, PROFILE, resume=resume)
     assert book.find(question) == (["Acme & Sons"] if is_known else [])
 
 
@@ -189,3 +189,45 @@ def test_personal_and_legal_questions_are_never_answered_or_stored(
 @pytest.mark.parametrize("question", ["Languages you know", "Company name", "Engagement model"])
 def test_ordinary_questions_are_not_mistaken_for_personal_ones(question: str) -> None:
     assert not is_personal(question)
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("Total Experience (Years)", "1"),
+        ("Total professional experience in years", "1"),
+        ("What is your current notice period/your preferred start date?", "Immediately"),
+        ("When can you start?", "Immediately"),
+        ("How soon can you join us?", "Immediately"),
+        ("Earliest possible start date", "Immediately"),
+        ("Notice period (in days)", "0"),
+        ("Total experience with Java", None),
+        ("Start date of your last job", None),
+    ],
+)
+def test_experience_and_start_are_asked_in_many_ways(
+    db: sqlite3.Connection, question: str, answer: str | None
+) -> None:
+    book = AnswerBook(db, CONTACT, PROFILE)
+    assert next(iter(book.find(question)), None) == answer
+    # Somebody with a notice period has to work out the day themselves.
+    busy = AnswerBook(db, CONTACT, PROFILE.model_copy(update={"notice_period_days": 30}))
+    assert busy.find("When can you start?") == []
+
+
+def test_title_and_skills_come_from_the_resume(db: sqlite3.Connection) -> None:
+    resume = RESUME.model_copy(deep=True)
+    book = AnswerBook(db, CONTACT, PROFILE, resume=resume)
+    assert book.find("Current designation") == []  # that job has ended
+    [skills] = book.find("Key Skills")
+    assert skills.split(", ") == [skill for group in resume.skills for skill in group.skills]
+    resume.experience[0].dates, resume.experience[0].role = "Jun 2026 - Present", "Tester - Intern"
+    book = AnswerBook(db, CONTACT, PROFILE, resume=resume)
+    assert book.find("Current Job Title") == ["Tester"]
+    assert book.find("Rate your skills in Python") == book.find("Position applied for") == []
+
+
+def test_other_names_for_the_same_details(book: AnswerBook) -> None:
+    assert book.find("Work email") == [CONTACT.email]
+    assert book.find("LinkedIn or portfolio") == ["https://linkedin.com/in/example"]
+    assert book.find("Manager's work email") == []
