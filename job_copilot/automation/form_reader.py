@@ -21,7 +21,7 @@ _POPUP_ONLY = ("linkedin", "naukri")
 
 # Sites often leave a field without a proper label, so the text around it is used instead.
 _DESCRIBE = r"""el => {
-  const NOISE = new RegExp('^([*✱•:]+|\\(?(required|optional)\\)?|attach|browse|enter manually'
+  const NOISE = new RegExp('^([*✱•:×]+|\\(?(required|optional)\\)?|attach|browse|enter manually'
     + '|(upload|choose|select)( a| your)? files?( \\(.*\\))?|drop files? here|or'
     + '|select\\.*|type (here|your response)\\.*'
     + '|(or )?drag and drop.*|accepted file types.*|dropbox|google drive|onedrive)$', 'i');
@@ -53,7 +53,10 @@ _DESCRIBE = r"""el => {
   if (isOther && !form.querySelector('input[type=file], textarea')) return null;
   // The select2 script hides the real list and shows its own beside it.
   const shownInstead = el.matches('.select2-hidden-accessible') && el.nextElementSibling;
-  const seen = shownInstead || el;
+  // LinkedIn's choices have no size at all. Their label draws the circle.
+  const isChoice = ['radio', 'checkbox'].includes(type);
+  const drawnBy = isChoice && !el.getBoundingClientRect().width && el.labels?.[0];
+  const seen = shownInstead || drawnBy || el;
   if (el.disabled || el.readOnly || closest(seen, '[aria-hidden=true], [inert]')) return null;
   // Uploads are normally hidden behind a button. Other hidden fields are traps for bots.
   if (type === 'file') {
@@ -63,7 +66,7 @@ _DESCRIBE = r"""el => {
   } else {
     const box = seen.getBoundingClientRect();
     // Styled choices, and lists that show the picked entry, keep the real field transparent.
-    const choice = ['radio', 'checkbox'].includes(type) || el.getAttribute('role') === 'combobox';
+    const choice = isChoice || el.getAttribute('role') === 'combobox';
     if (box.width < 2 || box.height < 2 || box.right + scrollX <= 0 || box.bottom + scrollY <= 0
         || !seen.checkVisibility({visibilityProperty: true, opacityProperty: !choice})) return null;
   }
@@ -79,7 +82,17 @@ _DESCRIBE = r"""el => {
   const labelledBy = e => byId(e?.getAttribute('aria-labelledby'));
   const ownLabel = e => lines(e.labels?.[0]?.innerText)[0] || lines(labelledBy(e))[0]
     || lines(e.getAttribute('aria-label'))[0] || '';
-  const options = kind === 'radio' ? group.map(e => ownLabel(e) || e.value)
+  // Where each choice is labelled with the question, the text beside it is the answer.
+  const beside = e => {
+    let box = e;
+    while (box.parentElement && !group.some(o => o !== e && box.parentElement.contains(o)))
+      box = box.parentElement;
+    return lines(box.innerText).join(' ');
+  };
+  const names = group.map(ownLabel);
+  const isSame = kind === 'radio' && group.length > 1 && new Set(names).size === 1;
+  const options = isSame ? group.map(e => beside(e) || e.value)
+    : kind === 'radio' ? group.map((e, i) => names[i] || e.value)
     : kind === 'select' ? [...el.options].filter(o => o.value).map(o => o.text.trim()) : [];
 
   let question = kind === 'radio' ? '' : ownLabel(el);
@@ -95,9 +108,15 @@ _DESCRIBE = r"""el => {
       || lines(box.innerText).find(line => !choices.includes(line))
       || (box.shadowRoot && lines(box.getAttribute('label'))[0]) || '';
   }
-  question ||= el.placeholder || '';
+  question ||= el.placeholder || (isSame && names[0]) || '';
   if (!question && kind === 'select' && options.length && options.every(o => /^\+\d/.test(o)))
     question = 'Country code';
+
+  // Some uploads are only labelled "From device". Their name in the page then tells the purpose.
+  const codeName = `${el.name} ${el.id}`.replace(/([a-z])([A-Z])/g, '$1 $2');
+  if (kind === 'file' && /(^|[^a-z])(resume|cv)([^a-z]|$)/i.test(codeName)
+      && !/resume|cv|photo|picture|image|letter|certificate|mark ?sheet|transcript/i.test(question))
+    question = `Resume: ${question}`;
 
   const starred = /[*✱]/.test(question + (el.labels?.[0]?.innerText || '')
     + labelledBy(el) + labelledBy(el.closest('[role=group]')));

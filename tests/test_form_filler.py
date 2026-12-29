@@ -13,7 +13,7 @@ from job_copilot.automation.assistant import (
     fill_open_form,
     open_page,
 )
-from job_copilot.automation.form_filler import fill_form
+from job_copilot.automation.form_filler import fill_form, is_resume_upload
 from job_copilot.automation.form_reader import read_form
 from job_copilot.browser_commands import PRACTICE_FORM
 from job_copilot.core.answers import AnswerBook
@@ -411,3 +411,42 @@ def test_fields_built_as_components_are_read_and_filled(
         "Mobile number",
     ]
     assert page.locator("x-labelled input").input_value() == CONTACT.email
+
+
+@pytest.mark.parametrize(
+    ("label", "name", "is_resume"),
+    [
+        ("From Device", "resumeFile", True),
+        ("Choose a document", "candidate_cv", True),
+        ("Photo", "resume_photo", False),
+        ("Cover letter", "resume2", False),
+        ("From Device", "cvsImport", False),
+        ("From Device", "attachment", False),
+    ],
+)
+def test_the_name_of_an_upload_can_tell_what_it_is_for(
+    site: Callable[..., Page], label: str, name: str, is_resume: bool
+) -> None:
+    [field] = read_form(site({URL: f"<label>{label} <input type=file name={name}></label>"}))
+    assert is_resume_upload(field) is is_resume
+
+
+def test_choices_drawn_by_an_empty_label_are_read_and_picked(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    question = "Are you comfortable commuting to this job's location?"
+    choices = "".join(
+        f"""<div><div><input type=radio name=r id=r{answer} aria-label="{question}"
+          style='position:absolute;width:0;height:0;margin:0;opacity:0'>
+          <label for=r{answer} style='display:block;width:24px;height:20px'></label></div>
+          <p>{answer}</p></div>"""
+        for answer in ("Yes", "No")
+    )
+    page = site({URL: f"<div><p>{question}*</p><fieldset>{choices}</fieldset></div>"})
+    [field] = read_form(page)
+    assert (field.question, field.kind, field.options) == (question, "radio", ["Yes", "No"])
+    assert field.required and not field.value
+    book.remember(question, "No", company="Acme")
+    fill_form(page, book, "Acme", None)
+    assert page.locator("#rNo").is_checked()
+    assert read_form(page)[0].value == "No"

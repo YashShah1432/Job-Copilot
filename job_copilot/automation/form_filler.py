@@ -158,8 +158,12 @@ def _match(answers: list[str], options: list[str]) -> int | None:
 
 def _radio(first: ElementHandle, index: int) -> ElementHandle:
     handle = first.evaluate_handle(
-        """(el, index) => [...el.getRootNode().querySelectorAll('input[type=radio]')]
-          .filter(other => other.name === el.name && other.form === el.form)[index]""",
+        """(el, index) => {
+          const choice = [...el.getRootNode().querySelectorAll('input[type=radio]')]
+            .filter(other => other.name === el.name && other.form === el.form)[index];
+          // One without any size is drawn by its label.
+          return choice?.getBoundingClientRect().width ? choice : choice?.labels[0] || choice;
+        }""",
         index,
     ).as_element()
     if handle is None:
