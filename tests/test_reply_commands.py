@@ -15,7 +15,7 @@ from job_copilot import daily_commands
 from job_copilot.core.application_email import EmailError, GmailAccount
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
-from job_copilot.core.mailbox import find_mail
+from job_copilot.core.mailbox import find_mail, open_inbox
 from job_copilot.core.replies import ReplyKind, ReplyStore
 from job_copilot.daily_commands import last_result
 from job_copilot.main import launch_app
@@ -83,6 +83,24 @@ def test_mail_is_found_without_changing_anything(server: MailServer) -> None:
     assert set(server.commands) <= {
         *("CAPABILITY", "LOGIN", "LIST", "EXAMINE", "UID SEARCH", "UID FETCH", "LOGOUT")
     }
+
+
+def test_new_mail_is_waited_for_without_changing_anything(server: MailServer) -> None:
+    asked = datetime(2026, 12, 28, 4, 29, tzinfo=UTC)
+    with open_inbox(ACCOUNT) as inbox:
+        assert inbox.since(asked) == []
+        server.mails.append(raw_mail("Acme", "Your code is 482913."))
+        [mail] = inbox.since(asked)
+        assert mail.text == "Your code is 482913."
+        assert inbox.since(asked + timedelta(minutes=5)) == []  # Gmail may be less exact
+    assert server.searches[0] == f"after:{int(asked.timestamp())} -in:sent -in:drafts -in:chats"
+    assert server.commands.count("LOGIN secret") <= 1
+    assert "EXAMINE" in server.commands
+    assert not {"SELECT", "UID STORE", "APPEND"} & set(server.commands)
+    server.password = "other"  # noqa: S105 - made up
+    with pytest.raises(EmailError) as caught, open_inbox(ACCOUNT):
+        pass
+    assert "secret" not in str(caught.value)
 
 
 def test_a_refused_login_does_not_show_the_password(server: MailServer) -> None:

@@ -102,6 +102,15 @@ MIGRATIONS = (
       UNIQUE (job_id, kind)
     );
     """,
+    # Where the login for company sites was used.
+    """
+    CREATE TABLE site_accounts (
+      site TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      state TEXT NOT NULL,
+      used_at TEXT NOT NULL
+    );
+    """,
 )
 
 

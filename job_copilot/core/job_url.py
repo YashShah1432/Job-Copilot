@@ -94,6 +94,7 @@ _FORMS = {
     "ashby": re.compile(r"/[^/]+/[0-9a-f-]{36}(?:/application)?/?"),
 }
 _FORM_PATHS = {"greenhouse": "", "lever": "/apply", "ashby": "/application"}
+_SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu", "gen", "ind", "firm"}
 # Sites that only serve to log in.
 LOGIN_HOSTS = {"account.ycombinator.com"}
 
@@ -109,11 +110,22 @@ def _host(url: str) -> str:
     return host.removeprefix("www.")
 
 
+def belongs_to(host: str, domain: str) -> bool:
+    return host == domain or host.endswith(f".{domain}")
+
+
+def main_domain(host: str) -> str:
+    """The part that somebody registered: careers.acme.co.in belongs to acme.co.in."""
+    labels = host.casefold().split(".")
+    is_long = len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL
+    return ".".join(labels[-3 if is_long else -2 :])
+
+
 def identify_site(url: str) -> str:
     """Key of the portal or ATS that owns the link, or "other"."""
     host = _host(url)
     for key, domains in (PORTAL_DOMAINS | ATS_DOMAINS).items():
-        if any(host == domain or host.endswith(f".{domain}") for domain in domains):
+        if any(belongs_to(host, domain) for domain in domains):
             return key
     return "other"
 

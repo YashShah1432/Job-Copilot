@@ -17,6 +17,7 @@ class MailServer(socketserver.ThreadingTCPServer):
         self.commands: list[str] = []
         self.searches: list[str] = []
         self.drafts: list[bytes] = []
+        self.arrived = "28-Dec-2026 10:00:00 +0530"
         self.password = "secret"  # noqa: S105 - made up
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -66,7 +67,7 @@ class _Session(socketserver.StreamRequestHandler):
             case ["UID", "SEARCH", *_]:
                 query = literal.decode()
                 server.searches.append(query)
-                phrase = query.split('"')[1].casefold()
+                phrase = query.split('"')[1].casefold() if '"' in query else ""
                 found = [
                     str(n) for n, m in enumerate(server.mails, 1) if phrase in m.decode().casefold()
                 ]
@@ -74,7 +75,7 @@ class _Session(socketserver.StreamRequestHandler):
             case ["UID", "FETCH", number, *_]:
                 raw = server.mails[int(number) - 1]
                 self._send(
-                    f'* {number} FETCH (UID {number} INTERNALDATE "28-Dec-2026 10:00:00 +0530"'
+                    f'* {number} FETCH (UID {number} INTERNALDATE "{server.arrived}"'
                     f" BODY[]<0> {{{len(raw)}}}"
                 )
                 self.wfile.write(raw + b")\r\n")

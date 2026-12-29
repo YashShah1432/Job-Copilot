@@ -1,7 +1,9 @@
 """Look for emails in the user's Gmail. Read-only: nothing is marked as read, moved or sent."""
 
+import contextlib
 import email
 import email.policy
+import html
 import imaplib
 import re
 import time
@@ -22,6 +24,8 @@ from job_copilot.core.text import html_to_text
 MAX_PER_SEARCH = 25
 MAX_BYTES = 150_000  # the text comes before attachments
 MAX_TEXT = 8_000
+MAX_LINKS = 50
+MAX_NEWEST = 10
 
 
 @dataclass(frozen=True)
@@ -34,6 +38,7 @@ class Mail:
     received_at: datetime
     # A newsletter or another mail that went to many people.
     is_bulk: bool = False
+    links: tuple[str, ...] = ()
 
     @property
     def sender(self) -> str:
@@ -58,10 +63,50 @@ def find_mail(
                         seen[number] = _fetch(server, number)
                 yield phrase, [mail for number in numbers if (mail := seen[number])]
     except (imaplib.IMAP4.error, OSError) as error:
-        # The server's own text could contain account details.
-        raise EmailError(
-            "Your Gmail could not be read. Check your connection, or run: job-copilot --gmail"
-        ) from error
+        raise _unreadable() from error
+
+
+class Inbox:
+    """Emails that arrive while somebody waits for them, over one connection."""
+
+    def __init__(self, server: imaplib.IMAP4) -> None:
+        self._server = server
+        self._seen: dict[bytes, Mail | None] = {}
+
+    def since(self, moment: datetime) -> list[Mail]:
+        """The newest emails that came after this moment, whatever they are about."""
+        try:
+            _open_all_mail(self._server)  # opening it again shows what is new
+            query = f"after:{int(moment.timestamp())} -in:sent -in:drafts -in:chats"
+            numbers = _search(self._server, query)[-MAX_NEWEST:]
+            for number in numbers:
+                if number not in self._seen:
+                    self._seen[number] = _fetch(self._server, number)
+        except (imaplib.IMAP4.error, OSError) as error:
+            raise _unreadable() from error
+        found = [mail for number in numbers if (mail := self._seen[number])]
+        return [mail for mail in found if mail.received_at >= moment.replace(microsecond=0)]
+
+
+@contextlib.contextmanager
+def open_inbox(account: GmailAccount) -> Iterator[Inbox]:
+    try:
+        server = imaplib.IMAP4_SSL(GMAIL_SERVER, timeout=TIMEOUT_SECONDS)
+    except OSError as error:
+        raise _unreadable() from error
+    with server:
+        try:
+            server.login(account.address, account.app_password)
+        except (imaplib.IMAP4.error, OSError) as error:
+            raise _unreadable() from error
+        yield Inbox(server)
+
+
+def _unreadable() -> EmailError:
+    # The server's own text could contain account details.
+    return EmailError(
+        "Your Gmail could not be read. Check your connection, or run: job-copilot --gmail"
+    )
 
 
 def _open_all_mail(server: imaplib.IMAP4) -> None:
@@ -110,6 +155,7 @@ def read_mail(raw: bytes, arrived: datetime | None = None) -> Mail | None:
             sender_address=address,
             subject=" ".join(str(message["Subject"] or "").split()),
             text=_text(message)[:MAX_TEXT],
+            links=_links(message),
             received_at=received if received.tzinfo else received.replace(tzinfo=UTC),
             is_bulk=bool(bulk),
         )
@@ -123,3 +169,13 @@ def _text(message: EmailMessage) -> str:
         return ""
     content = str(body.get_content())
     return html_to_text(content) if body.get_content_subtype() == "html" else content
+
+
+def _links(message: EmailMessage) -> tuple[str, ...]:
+    body = message.get_body(("html", "plain"))
+    if body is None:
+        return ()
+    content = str(body.get_content())
+    found = re.findall(r"""href\s*=\s*["']([^"'\s]+)""", content, re.IGNORECASE)
+    found = [html.unescape(link) for link in found] or re.findall(r"https://[^\s<>\"')]+", content)
+    return tuple(dict.fromkeys(found))[:MAX_LINKS]
