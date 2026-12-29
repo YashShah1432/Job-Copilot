@@ -18,7 +18,7 @@ from job_copilot.core.site_login import AccountState, SiteAccounts, SiteLogin, s
 from job_copilot.main import launch_app
 from tests.mail_server import MailServer
 from tests.test_job_page import NAUKRI, UNSTOP, UNSTOP_DATA, job_data, unstop_data
-from tests.test_sign_in import CODE, FORM, HOST, PASSWORD, URL, workday
+from tests.test_sign_in import CODE, FORM, HOST, PASSWORD, PHONE, URL, workday
 from tests.world import World
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="saved logins need Windows")
@@ -151,3 +151,33 @@ def test_a_login_that_ended_is_renewed_while_nobody_is_there(
     assert launch_app(["--prepare"]) == 0
     assert world.user.asked == []
     assert world.job()["company"] == "Acme"
+
+
+def test_the_user_is_called_where_only_a_phone_number_is_accepted(
+    world: World,
+    site: Callable[..., Page],
+    server: MailServer,
+) -> None:
+    """They log in with their phone, and the application goes on by itself."""
+    save(world)
+    page = site(
+        {
+            UNSTOP: job_data(),
+            UNSTOP_DATA: unstop_data(URL),
+            URL: f"{PHONE}<script>window.form = `{QUESTIONS}`</script>",
+        }
+    )
+
+    def log_in(shown: Page) -> str | None:
+        shown.evaluate("document.body.innerHTML = window.form")
+        return None
+
+    world.user.replies = {
+        "Choose link": "link",
+        "only lets people in with a phone number": log_in,
+        "submit this application": "no",
+    }
+    assert launch_app(["--apply", UNSTOP]) == 0
+    assert any("only lets people in with a phone number" in asked for asked in world.user.asked)
+    assert page.locator("#first").input_value() == "Asha"
+    assert world.job()["status"] == JobStatus.AWAITING_REVIEW

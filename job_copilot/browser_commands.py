@@ -13,6 +13,7 @@ from playwright.sync_api import BrowserContext, Error, Page
 from job_copilot.ai.answer_matcher import AnswerMatcher
 from job_copilot.ai.answer_reasoner import AnswerReasoner
 from job_copilot.ai.groq_client import AiError, GroqClient, load_ai_settings
+from job_copilot.automation.account_page import AccountPage, read_account_form
 from job_copilot.automation.assistant import Report, RunState, assist, find_problem
 from job_copilot.automation.browser import (
     BrowserError,
@@ -21,7 +22,7 @@ from job_copilot.automation.browser import (
     open_browser,
 )
 from job_copilot.automation.job_page import needs_login
-from job_copilot.console import YES_NO, ask_user, console, say
+from job_copilot.console import YES_NO, ask_user, call_user, console, say
 from job_copilot.core.answers import AnswerBook, Known, Unknown
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
@@ -74,8 +75,26 @@ _ADVICE = {
 }
 
 
-def wait_for_enter(page: Page, message: str) -> None:
-    ask_user(page, message)
+_LOGIN_ADVICE = {
+    AccountPage.PHONE: "This site only lets people in with a phone number. Enter your number and "
+    "the code it sends you in the browser window. JobCopilot waits for you.",
+    AccountPage.CODE: "This site wants a code that JobCopilot could not read, for example one sent "
+    "to your phone. Enter it in the browser window. JobCopilot waits for you.",
+}
+
+
+def wait_for_enter(page: Page, message: str, *, urgent: bool = False) -> None:
+    ask_user(page, message, urgent=urgent)
+
+
+def login_advice(page: Page) -> str:
+    """What the user has to do at a login that JobCopilot could not get past."""
+    form = None
+    with contextlib.suppress(Error):  # between two pages
+        form = read_account_form(page)
+    return _LOGIN_ADVICE.get(
+        form.kind if form else AccountPage.LOG_IN, _ADVICE[RunState.PAUSED_LOGIN]
+    )
 
 
 def user_passed_check(context: BrowserContext) -> bool:
@@ -145,13 +164,17 @@ def logs_in_by_itself(context: BrowserContext, link: str) -> bool:
 
 def _logs_in_by_hand(context: BrowserContext, site: str) -> bool:
     page, url = current_page(context), login_page(site)
-    say("Log in in the browser window with your email, not with Google.")
+    by_email = "Log in in the browser window with your email, not with Google."
+    advice = login_advice(page)
+    say(advice if advice in _LOGIN_ADVICE.values() else by_email)
     if site not in PORTAL_LOGINS:
-        wait_for_enter(page, "Continue here once you see that you are logged in.")
+        wait_for_enter(page, "Continue here once you see that you are logged in.", urgent=True)
         if needs_login(current_page(context), url):
             say("The page still asks you to log in, so nothing was saved. Try again.")
             return False
-    elif not _wait_for_login(context, url):
+        return True
+    call_user(page, f"Log in to {site} in the browser window.")
+    if not _wait_for_login(context, url):
         say("You did not log in within 10 minutes, so nothing was saved. Try again.")
         return False
     return True
@@ -363,7 +386,7 @@ def show_report(page: Page, report: Report) -> None:
     describe_report(report)
     answer = ask_user(
         page,
-        _ADVICE[report.state],
+        login_advice(page) if report.state is RunState.PAUSED_LOGIN else _ADVICE[report.state],
         (),
         lambda: GO_ON if report.is_done() else None,
         urgent=report.state in (RunState.PAUSED_BLOCKED, RunState.PAUSED_LOGIN),

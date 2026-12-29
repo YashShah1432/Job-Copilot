@@ -11,6 +11,7 @@ from playwright.sync_api import Page
 from job_copilot.automation import click_guard
 from job_copilot.automation import sign_in as module
 from job_copilot.automation.account_page import AccountPage, read_account_form
+from job_copilot.automation.assistant import RunState, find_problem
 from job_copilot.automation.click_guard import (
     UnsafeClickError,
     accept_terms,
@@ -543,3 +544,54 @@ def test_the_buttons_of_an_email_page(site: Callable[..., Page]) -> None:
     ):
         page.locator("button").evaluate("(el, text) => el.innerText = text", text)
         assert not account_button("email", page.locator("#e").element_handles())
+
+
+PHONE = """<h1>Log in to apply</h1><div id=box>
+  <label>Mobile number <input type=tel id=number></label>
+  <button onclick="window.sent = 'code'">Send OTP</button></div>"""
+
+
+def test_a_login_by_phone_only_is_left_to_the_user(site: Callable[..., Page], make: Make) -> None:
+    page, said = site({URL: PHONE}), list[str]()
+    form = read_account_form(page)
+    assert form
+    assert form.kind is AccountPage.PHONE
+    assert find_problem(page) is RunState.PAUSED_LOGIN
+    assert not make(said=said)(page.context)
+    assert said == [f"{HOST} only lets people in with a phone number and a code sent to it."]
+    # Nothing is typed, and no code is asked for.
+    assert page.locator("#number").input_value() == ""
+    assert page.evaluate("window.sent") is None
+
+
+def test_the_way_by_email_is_taken_where_a_phone_number_comes_first(
+    site: Callable[..., Page], make: Make
+) -> None:
+    by_email = workday(account=PASSWORD, first="in")
+    way = '<button onclick="box.hidden = true; main.hidden = false">Continue with email</button>'
+    start = PHONE + way + by_email.replace("<div id=main>", "<div id=main hidden>")
+    page = site({URL: start})
+    assert make()(page.context)
+    assert page.evaluate("sent") == ["in"]
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "<h1>Contact details</h1><label>Phone <input type=tel></label><button>Next</button>",
+        "<h1>Log in</h1><label>Phone <input></label><label>City <input></label>"
+        "<label>Notice period <input></label><button>Next</button>",
+        "<h1>Sign up for news</h1><label>Search jobs <input></label>",
+    ],
+)
+def test_a_question_for_the_phone_number_is_no_login(site: Callable[..., Page], form: str) -> None:
+    page = site({URL: form})
+    assert read_account_form(page) is None
+    assert find_problem(page) is None
+
+
+def test_a_code_page_waits_for_the_user(site: Callable[..., Page]) -> None:
+    page = site(
+        {URL: "<p>We sent an SMS.</p><label>Enter OTP <input></label><button>Verify</button>"}
+    )
+    assert find_problem(page) is RunState.PAUSED_LOGIN

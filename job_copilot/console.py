@@ -116,7 +116,7 @@ def ask_user(
                 return noticed
             if must_call:  # not if there was an answer at once, as at night
                 must_call = False
-                _call_user(page, question)
+                call_user(page, question)
             if page is None:
                 time.sleep(POLL_SECONDS)
             else:
@@ -127,7 +127,8 @@ def ask_user(
         _last_answer.append(time.monotonic())
 
 
-def _call_user(page: Page | None, question: str) -> None:
+def call_user(page: Page | None, question: str) -> None:
+    """Show a Windows message, and the browser window in front."""
     if page:
         with contextlib.suppress(Error):
             current_page(page.context).bring_to_front()

@@ -155,8 +155,10 @@ class SignIn:
         if self._waits_for_link(page, form):
             return self._confirm_by_link(context, page, site)
         before = _state(page)
-        if form is None:
+        if form is None or form.kind is AccountPage.PHONE:
             moved = self._once(site, "with_password") and follow_account_link(page, "with_password")
+            if form and not moved:
+                self.say(f"{host} only lets people in with a phone number and a code sent to it.")
         elif form.kind is AccountPage.CODE:
             moved = self._enter_code(page, form, site)
         elif form.kind is AccountPage.EMAIL:

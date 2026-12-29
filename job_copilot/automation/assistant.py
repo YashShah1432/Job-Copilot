@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import BrowserContext, Error, Page
 
+from job_copilot.automation.account_page import AccountPage, read_account_form
 from job_copilot.automation.browser import current_page
 from job_copilot.automation.click_guard import (
     click_next,
@@ -34,6 +35,7 @@ from job_copilot.core.application_email import find_application_email
 from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
 
 MAX_STEPS = 15
+MAX_LOGIN_FIELDS = 12
 MAX_WAYS_IN = 4  # "Apply" on the company's page, then on its job system, then "Apply Manually"
 SETTLE_MS = 1000
 FORM_WAIT_MS = 5000
@@ -367,7 +369,7 @@ def _find_problem(page: Page) -> RunState | None:
         return RunState.PAUSED_BLOCKED
     address = urlsplit(page.url)
     is_login = address.hostname in LOGIN_HOSTS or _LOGIN_PATH.search(address.path)
-    if is_login or _wants_password(page):
+    if is_login or _wants_password(page) or _wants_phone_or_code(page):
         return RunState.PAUSED_LOGIN
     return None
 
@@ -386,6 +388,14 @@ def _wants_password(page: Page) -> bool:
         return False
     # Some companies show a login only beside the upload that starts an application.
     return not any(f.kind == "file" for f in read_form(page))
+
+
+def _wants_phone_or_code(page: Page) -> bool:
+    """Logins without a password. Such a page has little else on it, which is quick to see."""
+    if page.locator("input:visible, textarea:visible").count() > MAX_LOGIN_FIELDS:
+        return False
+    form = read_account_form(page)
+    return form is not None and form.kind in (AccountPage.PHONE, AccountPage.CODE)
 
 
 def _questions(page: Page) -> list[str]:

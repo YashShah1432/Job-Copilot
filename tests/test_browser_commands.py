@@ -149,7 +149,7 @@ def test_on_other_sites_the_user_says_when_they_are_logged_in(
     login_site({"https://jobs.weekday.works/": content})
     saved: list[str] = []
     monkeypatch.setattr(SessionVault, "save", lambda _, key, __: saved.append(key))
-    monkeypatch.setattr(browser_commands, "wait_for_enter", lambda *_: None)
+    monkeypatch.setattr(browser_commands, "wait_for_enter", lambda *_, **__: None)
     assert launch_app(["--login", "weekday"]) == (0 if saves else 1)
     assert saved == (["weekday"] if saves else [])
 

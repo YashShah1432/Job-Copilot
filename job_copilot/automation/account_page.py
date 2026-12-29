@@ -1,4 +1,4 @@
-"""Recognise pages that ask for a login, a new account or an emailed code. Reads only."""
+"""Recognise pages that ask for a login, a new account or a code. Reads only."""
 
 import re
 from dataclasses import dataclass, field
@@ -16,12 +16,18 @@ class AccountPage(StrEnum):
     SIGN_UP = "sign_up"
     EMAIL = "email"  # the email address comes first, alone
     CODE = "code"
+    PHONE = "phone"  # only a phone number is accepted, so the user has to do it
 
 
 _EMAIL = re.compile(r"\b(?:e ?mail|user ?name|user id|login id)\b")
 _CODE = re.compile(
     r"\b(?:(?:verification|security|one time|confirmation|access|login|authentication)"
     r" (?:code|pin|passcode|password)|otp|passcode|enter (?:the )?(?:\w+ )?code|\d digit code)\b"
+)
+_PHONE = re.compile(r"\b(?:mobile|phone|cell|whats ?app)\b")
+_FOR_LOGIN = re.compile(
+    r"\b(?:(?:sign|log) ?in|sign ?up|register|otp|one time|verif(?:y|ication)"
+    r"|create (?:an )?account)\b"
 )
 _NEW_ACCOUNT = re.compile(r"\b(?:create (?:an |your |a )?(?:account|profile)|sign ?up|register)\b")
 _LOGS_IN = re.compile(r"\b(?:sign|log) ?in\b")
@@ -90,6 +96,14 @@ def read_account_form(page: Page) -> AccountForm | None:
         return AccountForm(
             AccountPage.EMAIL, typed[0].element, terms=_terms(fields), others=_unticked(fields)
         )
+    if len(typed) == 1 and len(questions) <= 2 and _is_phone(typed[0], about):
+        # The second one can be the country code. In an application it is an ordinary question.
+        texts = page.locator("h1, h2, h3, button, [role=button], input[type=submit]")
+        shown = texts.evaluate_all(
+            "all => all.filter(e => e.checkVisibility()).map(e => e.innerText || e.value || '')"
+        )
+        if any(_FOR_LOGIN.search(normalise(text)) for text in shown):
+            return AccountForm(AccountPage.PHONE, others=typed)
     return None
 
 
@@ -134,6 +148,12 @@ def _is_email(field: Field, about: dict[int, dict[str, object]]) -> bool:
     if details["type"] == "email" or str(details["auto"]).startswith(("email", "username")):
         return True
     return bool(_EMAIL.search(normalise(field.question)))
+
+
+def _is_phone(field: Field, about: dict[int, dict[str, object]]) -> bool:
+    details = about[id(field)]
+    is_phone = details["type"] == "tel" or str(details["auto"]).startswith("tel")
+    return is_phone or bool(_PHONE.search(normalise(f"{field.question} {details['name']}")))
 
 
 def _is_code(field: Field, about: dict[int, dict[str, object]]) -> bool:
