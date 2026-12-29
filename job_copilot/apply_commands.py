@@ -38,6 +38,7 @@ from job_copilot.automation.job_page import (
 from job_copilot.automation.naukri import replace_profile_resume
 from job_copilot.automation.sent import SentCheck
 from job_copilot.browser_commands import (
+    GO_ON,
     browser_problem,
     describe_report,
     let_user_log_in,
@@ -510,8 +511,7 @@ def _apply_with(
     # From here on the user may submit at any moment, so never lose track of the job.
     store.set_status(job_id, JobStatus.AWAITING_REVIEW)
     by_email = False
-    typed: Typed | None = None
-    book: AnswerBook | None = None
+    is_sent: bool | None = None
     try:
         address = find_application_email(job["jd_text"])
         elsewhere = company_page(current_page(context), link, loaded)
@@ -584,12 +584,16 @@ def _apply_with(
             keep_login = _login_keeping_report(context, SessionVault(desk.data_dir))
 
             def report(page: Page, shown: Report) -> None:
-                nonlocal typed
-                if shown.state is RunState.PAUSED_REVIEW:
-                    describe_report(shown)  # the question below lets the user check it
-                    typed = Typed(page, shown.left)
-                else:
+                nonlocal is_sent
+                if shown.state is not RunState.PAUSED_REVIEW:
                     keep_login(page, shown)
+                    return
+                describe_report(shown)
+                typed = Typed(page, shown.left)
+                answer = _ask(context, _SUBMITTED, typed, shown)
+                typed.remember(book, company)
+                shown.goes_on = answer == GO_ON
+                is_sent = None if shown.goes_on else _is_yes(answer)
 
             letter = LetterForForm(desk, job_id)
             fill_open_form(context, book, report, company=company, resume=pdf, letter=letter)
@@ -597,14 +601,8 @@ def _apply_with(
         say(browser_problem(error) if isinstance(error, Error) else error)
     if by_email:
         is_sent = _yes(context, "\nDid you send the email?")
-    else:
-        question = (
-            "\nCheck every answer in the browser window, fill in what is left and submit it "
-            "yourself.\nDid you submit this application?"
-        )
-        is_sent = _yes(context, question, typed)
-        if typed and book:
-            typed.remember(book, company)
+    elif is_sent is None:
+        is_sent = _yes(context, _SUBMITTED)
     if is_sent:
         _mark_applied(desk, job_id, "Marked as applied.")
     else:
@@ -691,6 +689,10 @@ def _already_handled(
 
 
 SENT = "sent"  # the answer when nobody had to give one
+_SUBMITTED = (
+    "\nCheck every answer in the browser window, fill in what is left and submit it yourself.\n"
+    "Did you submit this application?"
+)
 
 
 def _sent_notice(check: SentCheck, typed: Typed | None = None) -> Callable[[], str | None]:
@@ -702,12 +704,31 @@ def _sent_notice(check: SentCheck, typed: Typed | None = None) -> Callable[[], s
     return notice
 
 
-def _yes(context: BrowserContext, question: str, typed: Typed | None = None) -> bool:
-    """With `typed`, the question answers itself once the form in the newest tab was sent."""
+def _yes(context: BrowserContext, question: str) -> bool:
+    return _is_yes(_ask(context, question))
+
+
+def _is_yes(answer: str) -> bool:
+    return answer.casefold() in ("yes", "y", SENT)
+
+
+def _ask(
+    context: BrowserContext, question: str, typed: Typed | None = None, shown: Report | None = None
+) -> str:
+    """With a form's last step, the question answers itself once that was sent.
+
+    The answer is `GO_ON` if it was not the last step, and the user went to the next one.
+    """
     page: Page | None = context.pages[-1] if context.pages else None
     try:
-        notice = _sent_notice(SentCheck(page), typed) if page and typed else None
-        return ask_user(page, question, YES_NO, notice).casefold() in ("yes", "y", SENT)
+        notice = None
+        if page and typed and shown:
+            is_sent = _sent_notice(SentCheck(page), typed)
+
+            def notice() -> str | None:
+                return is_sent() or (GO_ON if shown.is_done() else None)
+
+        return ask_user(page, question, YES_NO, notice)
     except (BrowserError, Error):
         # The window was closed while waiting. The answer still matters.
-        return ask_user(None, question, YES_NO).casefold() in ("yes", "y")
+        return ask_user(None, question, YES_NO)

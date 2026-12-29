@@ -68,6 +68,8 @@ class Report:
     # Whether the user did their part, so that nobody has to say so.
     is_done: Callable[[], bool] = lambda: False
     note: str = ""
+    # Set by whoever shows the last step, if the user went on to yet another one.
+    goes_on: bool = False
 
 
 type Ask = Callable[[Page, Report], None]
@@ -130,6 +132,8 @@ def fill_open_form(
             resume = None
         if any(f.kind == "file" and is_letter_field(f) for f in result.filled):
             letter = None
+        if any(f.kind == "file" for f in result.filled):
+            page.wait_for_timeout(SETTLE_MS)  # "Continue" can appear only now
         in_dialog = any(f.in_popup for f in read_form(page)) or _is_popup_open(page)
         if resume and (file := _upload_with_button(page, resume, book.full_name, in_dialog)):
             resume = None
@@ -137,8 +141,10 @@ def fill_open_form(
                 ask(page, Report(RunState.PAUSED_UNKNOWN_FIELD, note=_UPLOAD_NOT_SEEN))
         questions = _questions(page)
         has_next = _steady(page, partial(shows_next, in_dialog=in_dialog))
-        if not questions and moved_on and not has_next:
-            break  # the last step only shows a summary
+        if not questions and moved_on and not has_next:  # the last step only shows a summary
+            if not _review(page, result.filled, ask, book, company):
+                break
+            continue
         needed = [f for f in result.left if f.required]
         step = _Step(context, page, questions, Typed(page, result.left))
         if needed or not (questions or moved_on):
@@ -160,12 +166,32 @@ def fill_open_form(
             step.typed.remember(book, company)
             moved_on = step.is_done()
         if not moved_on:
+            moved_on = _review(page, result.filled, ask, book, company)
+        if not moved_on:
             break
-
-    left = [f for f in read_form(page) if not f.value]
-    ask(page, Report(RunState.PAUSED_REVIEW, result.filled, left))
-    _remember(page, left, book, company)
     return RunState.PAUSED_REVIEW
+
+
+def _review(page: Page, filled: list[Field], ask: Ask, book: AnswerBook, company: str) -> bool:
+    """Let the user check what looks like the last step. Returns whether another one followed.
+
+    Some buttons for the next step cannot be told from others, or appear only later.
+    """
+    fields = read_form(page)
+    before = {f.question for f in fields}
+
+    def is_done() -> bool:
+        with contextlib.suppress(Error):  # closed, or between two pages
+            shown = set(_questions(page))
+            is_new = len(before & shown) * 2 < len(before) or not before
+            return is_new and has_form(page) and not find_problem(page)
+        return False
+
+    left = [f for f in fields if not f.value]
+    report = Report(RunState.PAUSED_REVIEW, filled, left, is_done)
+    ask(page, report)
+    _remember(page, left, book, company)
+    return report.goes_on
 
 
 class _Step:

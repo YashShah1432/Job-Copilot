@@ -177,6 +177,9 @@ weekday there may be more, so count again before deciding:
   Hirist and Indeed up to Apply. JobCopilot now says that the slider is a check for robots.
 - 2026-12-29: An address "that does not process resumes" is no longer taken for a way to apply. If a job has both an
   email address and a page at the company, the user can choose.
+- 2026-12-29: Some next buttons cannot be recognised, or appear only after an upload (seen at MetLife). If the user
+  presses one, JobCopilot now goes on with the next step, even if it took the step before for the last one. Tested with
+  pages built like it, since "Continue" sends the resume there.
 - 2026-12-29: LinkedIn's Easy Apply was tried on two real jobs up to "Submit application". Its new way to upload a resume
   and its yes/no questions were not recognised before.
 - 2026-12-29: More answers are known: skills and current job title from the resume, start date without a notice period,

@@ -56,6 +56,7 @@ PRACTICE_URL = "https://practice.localhost/"
 HTML = "text/html; charset=utf-8"
 LOGIN_WAIT_SECONDS = 600
 LOGIN_SETTLE_SECONDS = 4
+GO_ON = "go on"  # the answer when the user went to the next step instead of giving one
 
 _ADVICE = {
     RunState.PAUSED_LOGIN: "This site needs you to log in, or to create an account first. "
@@ -298,7 +299,8 @@ def company_from_url(url: str) -> str:
 
 def show_report(page: Page, report: Report) -> None:
     describe_report(report)
-    ask_user(page, _ADVICE[report.state], (), lambda: "done" if report.is_done() else None)
+    answer = ask_user(page, _ADVICE[report.state], (), lambda: GO_ON if report.is_done() else None)
+    report.goes_on = answer == GO_ON
 
 
 def describe_report(report: Report) -> None:

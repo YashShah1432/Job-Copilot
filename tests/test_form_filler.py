@@ -624,3 +624,18 @@ def test_a_resume_that_does_not_appear_is_mentioned(
     fill_open_form(page.context, book, lambda _, report: notes.append(report.note), resume=resume)
     assert "did not show the new resume" in notes[0]
     assert not any(notes[1:])
+
+
+def test_a_button_that_appears_after_the_upload_is_noticed(
+    site: Callable[..., Page], book: AnswerBook, resume: Path
+) -> None:
+    show = "setTimeout(() => go.hidden = false, 200)"
+    page = site(
+        {
+            URL: f"""<form><label>Resume* <input type=file onchange="{show}"></label>
+              <button id=go hidden>Continue</button></form>"""
+        }
+    )
+    seen: list[RunState] = []
+    fill_open_form(page.context, book, lambda _, report: seen.append(report.state), resume=resume)
+    assert seen[0] is RunState.PAUSED_NEXT_STEP  # it sends the page, so it is the user's

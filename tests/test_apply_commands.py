@@ -544,3 +544,42 @@ def test_an_email_address_does_not_hide_the_companys_page(
     [question] = [q for q in world.user.asked if "Choose email" in q]
     assert "jobs@acme.example.com" in question and ELSEWHERE in question
     assert (page.url == ELSEWHERE) is (choice == "link")
+
+
+@pytest.mark.parametrize("is_sent", [False, True])
+def test_it_goes_on_when_the_last_step_was_not_the_last_one(
+    world: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    is_sent: bool,
+) -> None:
+    link = "https://jobs.example.com/apply/7"
+    fields = "".join(f"<label>{q} <input></label>" for q in ("Phone", "City", "GitHub"))
+    thanks = "<h1>Thank you for applying!</h1>" * is_sent
+    further = f"<main>{thanks}{fields}<button>Submit</button></main>"
+    # This button only appears once the user has opened something, so the first step looks final.
+    page = site({link: job_data() + "<label>Email* <input></label>", f"{link}/2": further})
+    waits = 0
+
+    def ask(tab: Page | None, question: str, choices: object = (), notice: Any = None) -> str:
+        nonlocal waits
+        world.user.asked.append(question)
+        if "submit this application" not in question:
+            return "yes"
+        waits += 1
+        assert tab and notice and notice() is None
+        if waits > 1:
+            return "no"
+        tab.goto(f"{link}/2")
+        return str(notice())
+
+    monkeypatch.setattr(apply_commands, "ask_user", ask)
+    assert launch_app(["--apply", link]) == 0
+    filled = [box.input_value() for box in page.locator("main input").all()]
+    if is_sent:  # what a page shows after sending is none of our business
+        assert (waits, filled) == (1, ["", "", ""])
+        assert world.job()["status"] == JobStatus.APPLIED
+    else:
+        assert waits == 2
+        assert all(filled)
+        assert world.job()["status"] == JobStatus.AWAITING_REVIEW

@@ -156,7 +156,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   beside this job's title. It never does this on a portal.
 - **Steps:** after each step it presses Next itself. If it may not (the button sends the page, as one does that emails
   a code) or the site wants something more, it shows what is left (`PAUSED_NEXT_STEP`). As soon as the user has moved
-  on, or has finished a login, it goes on by itself.
+  on, or has finished a login, it goes on by itself. That also holds while it asks "Did you submit this
+  application?": a new form in the same tab, on a page that does not say it was sent, is the next step.
 - **Accounts:** creating one, and typing passwords or codes, is always left to the user.
 - **Indeed:** Apply opens a form in the browser, which is filled like any other form.
 - **Workday:** every employer needs an account of its own, which the user creates. A login done during an
