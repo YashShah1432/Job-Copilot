@@ -29,6 +29,8 @@ _FOR_LOGIN = re.compile(
     r"\b(?:(?:sign|log) ?in|sign ?up|register|otp|one time|verif(?:y|ication)"
     r"|create (?:an )?account)\b"
 )
+_SENDS_CODE = re.compile(r"send (?:me )?(?:a |the )?(?:\w+ )?code")
+_CHECKS_CODE = re.compile(r"(?:verify|confirm|validate) (?:the )?(?:\w+ )?code")
 _NEW_ACCOUNT = re.compile(r"\b(?:create (?:an |your |a )?(?:account|profile)|sign ?up|register)\b")
 _LOGS_IN = re.compile(r"\b(?:sign|log) ?in\b")
 _TERMS = re.compile(r"\b(?:terms|privacy|polic(?:y|ies)|conditions|data protection|consent)\b")
@@ -55,6 +57,7 @@ MIN_CODE_BOXES = 4
 class AccountForm:
     kind: AccountPage
     email: ElementHandle | None = None
+    email_again: list[ElementHandle] = field(default_factory=list)
     passwords: list[ElementHandle] = field(default_factory=list)
     code: list[ElementHandle] = field(default_factory=list)
     terms: list[ElementHandle] = field(default_factory=list)
@@ -63,7 +66,7 @@ class AccountForm:
     @property
     def fields(self) -> list[ElementHandle]:
         """What the button beside them sends."""
-        return self.code or [*([self.email] if self.email else []), *self.passwords]
+        return [*self.code, *([self.email] if self.email else []), *self.passwords]
 
     @property
     def length(self) -> int:
@@ -81,6 +84,8 @@ def read_account_form(page: Page) -> AccountForm | None:
     ]
     about = {id(f): f.element.evaluate(_ABOUT) for f in fields}
     typed = [f for f in fields if f.kind == "text"]
+    if len(passwords) != 1 and (stage := _stage(typed, about)):
+        return stage
     if passwords:
         first = passwords[0].evaluate(_ABOUT)
         near = [f for f in fields if about[id(f)]["form"] == first["form"]]
@@ -107,6 +112,19 @@ def read_account_form(page: Page) -> AccountForm | None:
     return None
 
 
+def _stage(typed: list[Field], about: dict[int, dict[str, object]]) -> AccountForm | None:
+    """Microsoft's sign-up has the email address checked first, on a page with more questions."""
+    codes = [f.element for f in typed if _is_code(f, about)]
+    emails = [f.element for f in typed if _is_email(f, about)]
+    if len(codes) > 1 or len(emails) != 1:
+        return None
+    if codes and _CHECKS_CODE.fullmatch(account_button("code", [*codes, *emails])):
+        return AccountForm(AccountPage.CODE, emails[0], code=codes)
+    if not codes and _SENDS_CODE.fullmatch(account_button("email", emails)):
+        return AccountForm(AccountPage.EMAIL, emails[0])
+    return None
+
+
 def _with_password(
     page: Page,
     fields: list[Field],
@@ -124,6 +142,7 @@ def _with_password(
     form = AccountForm(
         AccountPage.LOG_IN,
         emails[0].element if emails else None,
+        [f.element for f in emails[1:]],
         passwords,
         terms=_terms(fields),
         others=[f for f in fields if f not in emails],

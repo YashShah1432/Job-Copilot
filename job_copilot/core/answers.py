@@ -81,7 +81,7 @@ _FACTS = {
     "region": r"(?:in )?(?:what|which) city and state (?:is your (?:primary |current )?residence"
     r"|do you (?:currently )?(?:live|reside)(?: in)?)"
     r"|" + _YOU + r"(?:current )?city (?:and )?state(?: of residence)?",
-    "country": _YOU + r"(?:current )?country(?: of residence)?",
+    "country": _YOU + r"(?:current )?country(?: (?:or )?region)?(?: of residence)?",
     "employer": r"(?:name of )?"
     + _YOU
     + r"(?:current|present) (?:company|employer|organi[sz]ation)"

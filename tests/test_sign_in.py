@@ -183,6 +183,53 @@ def test_it_signs_up_when_the_login_is_not_known(
     assert accounts.state(HOST) is AccountState.CREATED
 
 
+# Like SuccessFactors: the email address twice, and a window with the privacy statement.
+SUCCESS_FACTORS = f"""
+<div id=main><form onsubmit="return false"><label>Email Address: <input id=e1></label>
+<label>Password: <input type=password></label><button>Sign In</button></form>
+<a href="#" onclick="main.hidden = true; up.hidden = false">Create an account</a></div>
+<form id=up hidden onsubmit="return false">
+<label>Email Address: <input id=mail1></label><label>Retype Email Address: <input id=mail2></label>
+<label>Choose Password: <input type=password id=p1></label>
+<label>Retype Password: <input type=password id=p2></label>
+<label>First Name: <input id=name1></label>
+<label>Country/Region of Residence: <select id=country><option value="">- Select -</option>
+<option>Albania</option><option>India</option></select></label>
+<label><input type=checkbox id=ads> Hear more about career opportunities</label>
+<a role=button tabindex=0 onclick="if (country.value) terms.hidden = false">
+  Read and accept the data privacy statement.</a>
+<button onclick="if (terms.dataset.yes && mail1.value === mail2.value) {{
+  window.made = mail1.value; up.hidden = true; after.hidden = false }}">Create Account</button>
+</form>
+<div id=terms role=dialog hidden><p>Data Privacy Consent Statement</p>
+<button type=button onclick="terms.dataset.yes = 1; terms.hidden = true">Accept</button>
+<button type=button onclick="terms.hidden = true">Decline</button></div>
+<div id=after hidden>{FORM}</div>"""
+
+
+def test_a_privacy_statement_in_a_window_is_accepted_for_a_new_account(
+    site: Callable[..., Page], make: Make
+) -> None:
+    page = site({URL: SUCCESS_FACTORS})
+    assert make(email="login@example.com")(page.context)
+    assert page.evaluate("[made, country.value, ads.checked]") == [
+        "login@example.com",
+        "India",
+        False,
+    ]
+
+
+def test_a_privacy_statement_that_does_not_open_is_left_to_the_user(
+    site: Callable[..., Page], make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(click_guard, "WINDOW_WAIT_MS", 300)
+    page = site({URL: SUCCESS_FACTORS.replace("terms.hidden = false", "0")})
+    said: list[str] = []
+    assert not make(said=said)(page.context)
+    assert not page.evaluate("window.made")
+    assert "privacy statement" in said[-1]
+
+
 def test_another_password_is_tried_once_and_then_left_to_the_user(
     site: Callable[..., Page], make: Make, accounts: SiteAccounts
 ) -> None:
@@ -285,6 +332,46 @@ def test_the_code_comes_from_the_email(
     # Only emails that came after the page was asked for one.
     assert 0 < (datetime.now(UTC) - inbox.asked[0]).total_seconds() < 90
     assert "482913" not in " ".join(said)
+
+
+# Like Microsoft's sign-up, which Accenture uses. The password only appears after the code.
+STAGES = f"""
+<div id=whole><form onsubmit="return false"><h1>Sign In Details</h1>
+<ul><li><label>Email Address <input id=mail type=email></label>
+<div id=enter hidden><label>Verification Code <input id=code></label></div>
+<button type=button id=send onclick="window.steps = ['send']; send.hidden = true;
+  enter.hidden = check.hidden = false">Send verification code</button>
+<button type=button id=check hidden onclick="if (code.value !== '482913') return;
+  steps.push('check'); enter.hidden = check.hidden = true; mail.disabled = true;
+  secret.hidden = false">Verify code</button></li>
+<li id=secret hidden><label>New Password <input type=password id=p1></label>
+<label>Confirm New Password <input type=password id=p2></label></li>
+<li><label>First Name <input id=name1></label></li>
+<li><label>Country/Region <select id=country><option value="">Select an option</option>
+<option>India</option></select></label></li></ul>
+<button type=button onclick="if (!p1.value || p1.value !== p2.value) return; steps.push('create');
+  window.made = [mail.value, name1.value, country.value];
+  whole.hidden = true; after.hidden = false">Create</button>
+<button type=button onclick="steps.push('cancel')">Cancel</button></form></div>
+<div id=after hidden>{FORM}</div>"""
+
+
+def test_a_sign_up_can_check_the_email_address_first(site: Callable[..., Page], make: Make) -> None:
+    page = site({URL: STAGES})
+    assert make(Inbox(mail("Your verification code is 482913")))(page.context)
+    assert page.evaluate("steps") == ["send", "check", "create"]
+    assert page.evaluate("made") == ["asha@example.com", "Asha", "India"]
+
+
+def test_without_the_code_that_sign_up_waits_for_the_user(
+    site: Callable[..., Page], make: Make
+) -> None:
+    page, said = site({URL: STAGES}), list[str]()
+    code = mail("Your verification code is 482913", "team@elsewhere.example")
+    assert not make(Inbox(code), said=said)(page.context)
+    assert page.evaluate("steps") == ["send"]
+    assert find_problem(page) is RunState.PAUSED_LOGIN
+    assert "certain" in said[-1]
 
 
 def test_a_wrong_code_or_none_is_left_to_the_user(site: Callable[..., Page], make: Make) -> None:
@@ -460,6 +547,19 @@ def test_links_to_other_sites_are_not_followed(site: Callable[..., Page]) -> Non
     )
     assert follow_account_link(page, "log_in", page.locator("input").element_handle())
     assert page.evaluate("near")
+
+
+@pytest.mark.parametrize(
+    "label", ["New User", "Create an account", "Register", "START APPLICATION"]
+)
+def test_the_ways_to_a_new_account(site: Callable[..., Page], label: str) -> None:
+    page = site({URL: f"<button type=button onclick='window.up = 1'>{label}</button>"})
+    assert follow_account_link(page, "sign_up")
+    assert page.evaluate("up") == 1
+    # Taleo builds it in an old way.
+    page.set_content(f"<input type=button value='New User' onclick='window.up = 2'>{label}")
+    assert follow_account_link(page, "sign_up")
+    assert page.evaluate("up") == 2
 
 
 def test_only_checkboxes_can_be_accepted(site: Callable[..., Page]) -> None:

@@ -158,8 +158,9 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   JobCopilot reads that address from the job page (on Naukri from the data the page loads for itself), shows it, and
   opens it if the user agrees.
 - **From an advert to its form:** on a company's site JobCopilot presses "Apply", "Apply now" or the like, up to four
-  times in a row, also into new tabs, until a form is open. If a page lists several jobs, it only presses the button
-  beside this job's title. It never does this on a portal.
+  times in a row, also into new tabs or in the menu that Apply opens, until a form or a login is open. It waits while
+  a page is still empty, and looks again when a page loads anew. If a page lists several jobs, it only presses the
+  button beside this job's title. It never does this on a portal.
 - **Steps:** after each step it presses Next itself. If it may not (the button sends the page, as one does that emails
   a code) or the site wants something more, it shows what is left (`PAUSED_NEXT_STEP`). As soon as the user has moved
   on, or has finished a login, it goes on by itself. That also holds while it asks "Did you submit this
@@ -237,7 +238,10 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - The user saves one email address and password on the Accounts page. It is encrypted with Windows DPAPI in
   `site_login.secret`, and used on every site that asks for a login (user decision, 2026-12-29).
 - `account_page.py` tells apart a login, a sign-up, a page that only asks for the email address, and one that asks for a
-  code. A form with an upload or a long text is part of an application and none of these.
+  code. A form with an upload or a long text is part of an application and none of these. A page that only takes a phone
+  number is left to the user, who is called with a Windows message; a way by email on it is tried first.
+- A sign-up can come in stages: Microsoft's pages (Accenture) check the email address with a code before they ask for a
+  password. SuccessFactors shows its privacy statement in a window, which is accepted like a box to tick.
 - **Order:** the page that is open is used first. If the login is not known, JobCopilot goes to the sign-up; if the site
   says that there is an account, to the login. Each is tried once. A site that refuses the login is not tried again, on
   any day, until the user saves the login again, so that no account gets locked.

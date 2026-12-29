@@ -36,9 +36,11 @@ from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
 
 MAX_STEPS = 15
 MAX_LOGIN_FIELDS = 12
+MAX_LOOKS = 10
 MAX_WAYS_IN = 4  # "Apply" on the company's page, then on its job system, then "Apply Manually"
 SETTLE_MS = 1000
 FORM_WAIT_MS = 5000
+EMPTY_WAIT_MS = 20_000
 UPLOAD_WAIT_MS = 10_000
 _UPLOAD_NOT_SEEN = "The site did not show the new resume. Check that the right one is selected."
 CHECK_WAIT_SECONDS = 20
@@ -51,6 +53,7 @@ _BLOCKED_TITLE = re.compile(
 )
 _CHECK_TITLE = re.compile(r"just a moment", re.IGNORECASE)
 _CHECK_HOST = "captcha-delivery.com"  # shows a slider in place of the page, as on SmartRecruiters
+_STILL_LOADING = re.compile(r"(?:loading|please wait|redirecting)\b.{0,40}$", re.I | re.DOTALL)
 _LOGIN_PATH = re.compile(r"/(?:log-?in|sign-?in|authwall)\b", re.IGNORECASE)
 
 
@@ -241,7 +244,8 @@ class _Step:
 def _close_cookie_notice(page: Page) -> None:
     # On a portal the user is logged in and decides about it themselves.
     if identify_site(page.url) not in PORTAL_DOMAINS:
-        _steady(page, decline_cookies)
+        with contextlib.suppress(Error):  # some sites load the page again after it
+            _steady(page, decline_cookies)
 
 
 def _steady[T](page: Page, look: Callable[[Page], T]) -> T:
@@ -269,21 +273,44 @@ def go_to_form(context: BrowserContext, title: str = "") -> bool:
     `title` is the job's, for pages that show several. Returns whether there was a way in.
     """
     pressed: set[tuple[str, str]] = set()  # where, and which button
-    for _ in range(MAX_WAYS_IN):
+    for _ in range(MAX_LOOKS):
+        _wait_until_shown(context)
         page = current_page(context)
         _settle(page)
         _require_https(page.url)
         _close_cookie_notice(page)
-        if find_problem(page) or has_form(page):
-            break
         address = page.url
         done = frozenset(text for where, text in pressed if where == address)
-        text = _steady(page, partial(open_form, pressed=done, title=title))
-        if text is None:
-            break
-        pressed.add((address, text))
-        _wait_for_change(context, page, address)
+        text = _find_way_in(page, done, title) if len(pressed) < MAX_WAYS_IN else None
+        if text:
+            pressed.add((address, text))
+            _wait_for_change(context, page, address)
+        elif current_page(context) == page and page.url == address:
+            break  # and otherwise the page went on by itself
     return bool(pressed)
+
+
+def _find_way_in(page: Page, pressed: frozenset[str], title: str) -> str | None:
+    """Press the button to the form. It can appear late, or the page can load again meanwhile."""
+    deadline = time.monotonic() + FORM_WAIT_MS / 1000
+    while not find_problem(page) and not _steady(page, has_form):
+        text = _steady(page, partial(open_form, pressed=pressed, title=title))
+        if text is not None or time.monotonic() > deadline:
+            return text
+        page.wait_for_timeout(500)
+    return None
+
+
+def _wait_until_shown(context: BrowserContext) -> None:
+    """Company logins go through several empty pages before they show anything."""
+    deadline = time.monotonic() + EMPTY_WAIT_MS / 1000
+    while time.monotonic() < deadline:
+        page = current_page(context)
+        with contextlib.suppress(Error):  # between two pages
+            text = page.locator("body").inner_text(timeout=FORM_WAIT_MS).strip()
+            if text and not _STILL_LOADING.match(text):
+                return
+        page.wait_for_timeout(250)
 
 
 def _wait_for_change(context: BrowserContext, page: Page, address: str) -> None:
@@ -291,7 +318,8 @@ def _wait_for_change(context: BrowserContext, page: Page, address: str) -> None:
     deadline = time.monotonic() + FORM_WAIT_MS / 1000
     while time.monotonic() < deadline:
         with contextlib.suppress(Error):  # between two pages
-            if current_page(context) != page or page.url != address or has_form(page):
+            is_new = current_page(context) != page or page.url != address
+            if is_new or page.locator("[role=menuitem]:visible").count() or has_form(page):
                 return
         page.wait_for_timeout(250)
 
@@ -300,9 +328,14 @@ def has_form(page: Page) -> bool:
     """Whether the page asks more than a search box or a newsletter does."""
     fields = [f for f in read_form(page) if f.kind != "checkbox"]
     return len(fields) > 2 or any(
-        f.in_popup or f.kind == "file" or (f.kind in ("text", "long_text") and f.value)
+        f.in_popup or f.kind == "file" or (f.kind in ("text", "long_text") and _is_words(f.value))
         for f in fields
     )
+
+
+def _is_words(value: str) -> bool:
+    """A number alone can be a setting, such as every how many days to send job alerts."""
+    return any(letter.isalpha() for letter in value)
 
 
 def email_instead_of_form(context: BrowserContext) -> str | None:

@@ -47,8 +47,11 @@ _IS_LIST_BUTTON = "el => el.matches('button[type=button][aria-haspopup=listbox]'
 _DESCRIBE_WAY_IN = """el => ({
   text: el.innerText || el.value || '',
   inForm: Boolean(el.closest('form')),
+  inMenu: el.matches('[role=menuitem]'),
   link: el.closest('a[href]')?.href || '',
 })"""
+_WAYS_IN = "button, input[type=button], [role=button], [role=menuitem], a"
+_IN_MENU = " (in the menu)"
 # What stands around each of several buttons, up to where the next one begins.
 _AROUND_EACH = """buttons => buttons.map(button => {
   let box = button;
@@ -65,13 +68,15 @@ _IN_COOKIE_NOTICE = r"""el => {
   return false;
 }"""
 _PUBLISHED_JOBS = """() => [...document.querySelectorAll('script[type="application/ld+json"]')]
-  .flatMap(script => script.textContent.match(/"JobPosting"/g) || []).length"""
+  .flatMap(script => script.textContent.match(/"JobPosting"/g) || []).length
+  || document.querySelectorAll('[itemtype$="schema.org/JobPosting"]').length"""
 _ACCOUNT = r"(?:an |a |your |my |the |new )*"
 _CODE_WORD = r"(?:code|otp|pin|passcode)"
 # What sends a login, a sign-up, an email address or an emailed code. The full wording must match.
 _ACCOUNT_BUTTONS = {
     "log_in": r"(?:sign ?in|log ?in)(?: now| securely)?|continue|next|submit",
-    "sign_up": rf"create {_ACCOUNT}(?:account|profile)|(?:sign ?up|register)(?: now)?|continue|next"
+    "sign_up": rf"create(?: {_ACCOUNT}(?:account|profile))?|(?:sign ?up|register)(?: now)?"
+    r"|continue|next(?: step)?"
     r"|agree (?:and )?(?:continue|join|create account)",
     "email": r"next|continue(?: with email)?|sign ?in|log ?in"
     rf"|(?:send|get|request|email)(?: me)? {_ACCOUNT}(?:(?:verification|security|one time|login) )?"
@@ -85,11 +90,22 @@ _ACCOUNT_LINKS = {
     "log_in": r"(?:already (?:have an account|registered|a member) )?(?:sign ?in|log ?in)"
     r"(?: here| now| to your account)?",
     "sign_up": r"(?:new user |not registered(?: yet)? |don t have an account(?: yet)? )?"
-    rf"(?:create {_ACCOUNT}(?:account|profile)|sign ?up|register)(?: now| here| for free)?",
+    rf"(?:create {_ACCOUNT}(?:account|profile)|sign ?up|register)(?: now| here| for free)?"
+    r"|(?:i m a )?new (?:user|candidate|applicant)s?(?: registration)?"
+    r"|start (?:an |a new |your |new )?application",  # beside Accenture's login
     "with_password": r"(?:sign ?in|log ?in|continue) with (?:e ?mail(?: address)?|(?:a )?password)"
     r"|use (?:a )?password(?: instead)?"
     r"|(?:use|try|with) (?:your |an )?e ?mail(?: address| id)?(?: instead)?",
 }
+# SuccessFactors shows its privacy statement in a window, in place of a box to tick.
+_READ_AND_ACCEPT = re.compile(
+    r"(?:please )?read and (?:accept|agree to) (?:the |our )?(?:\w+ ){0,3}"
+    r"(?:privacy|terms|polic(?:y|ies)|conditions)\b[\w ]{0,40}"
+)
+_ACCEPT = re.compile(r"(?:i )?(?:accept|agree)(?: and continue)?")
+_IS_ABOUT_TERMS = """el => /privacy|terms|consent/i.test(el.innerText)
+  && !el.querySelector('input:not([type=hidden]), textarea, select')"""
+_LINKS = "a, button, input[type=button], [role=button], [role=link], [role=tab]"
 _SENDS_APPLICATION = re.compile(r"\b(?:submit|send|complete|finish)\b.*\bapplication\b|^apply\b")
 # Looks at what is around the fields of a login. Nothing there may belong to an application.
 _ONLY_ACCOUNT = r"""(box, [anchors, mayAskMore]) => {
@@ -113,6 +129,7 @@ _STEPS_BETWEEN = """(el, field) => {
 }"""
 _BUTTONS = "button, input[type=button], input[type=submit], [role=button]:not(a)"
 MAX_LEVELS = 15
+WINDOW_WAIT_MS = 8000
 # A cookie notice may cover the button.
 CLICK_WAIT_MS = 3000
 _BLOCK = """() => {
@@ -180,6 +197,7 @@ def _buttons(page: Page, *, in_dialog: bool) -> list[ElementHandle]:
 def open_form(page: Page, pressed: frozenset[str] = frozenset(), title: str = "") -> str | None:
     """Go from a company's advert to its form, such as with "Apply now". Returns the button's text.
 
+    "Apply now" can also open a menu with "Apply now" in it, so that one counts as another button.
     Only for a page where nothing is filled in yet. Never on a portal, where Apply can send the
     application at once. Buttons in `pressed` are left alone, since they did not help. On a page
     with several jobs, `title` tells which one is meant.
@@ -187,14 +205,18 @@ def open_form(page: Page, pressed: frozenset[str] = frozenset(), title: str = ""
     if identify_site(page.url) in PORTAL_DOMAINS:
         return None
     found: list[tuple[str, str, ElementHandle]] = []
-    for button in page.locator("button, input[type=button], [role=button], a").element_handles():
+    for button in page.locator(_WAYS_IN).element_handles():
         with contextlib.suppress(Error):  # the page can redraw meanwhile
             about = button.evaluate(_DESCRIBE_WAY_IN)
             text, link = normalise(about["text"]), about["link"]
-            if text not in _OPENS_FORM or text in pressed or about["inForm"]:
+            if text not in _OPENS_FORM or about["inForm"]:
+                continue
+            text += _IN_MENU if about["inMenu"] else ""
+            if text in pressed:
                 continue
             if button.is_visible() and button.is_enabled() and _is_way_in(link):
                 found.append((text, link, button))
+    found = [way for way in found if way[0].endswith(_IN_MENU)] or found  # an open menu comes first
     # Several of them may belong to different jobs, unless the page is about a single one.
     is_same = len(found) == 1 or (len({link for _, link, _ in found}) == 1 and found[0][1])
     if found and not is_same and page.evaluate(_PUBLISHED_JOBS) != 1:
@@ -278,7 +300,7 @@ def follow_account_link(page: Page, to: str, field: ElementHandle | None = None)
     """
     wording = re.compile(_ACCOUNT_LINKS[to])
     found: list[tuple[int, ElementHandle]] = []
-    links = page.locator("a, button, [role=button], [role=link], [role=tab]").element_handles()
+    links = page.locator(_LINKS).element_handles()
     for link in links:
         with contextlib.suppress(Error, ValueError):  # the page can redraw meanwhile
             if not wording.fullmatch(_wording(link)) or not link.is_visible():
@@ -303,6 +325,26 @@ def accept_terms(box: ElementHandle) -> bool:
     except Error:  # drawn by its label, whose middle can be a link to the terms
         box.evaluate("el => { if (!el.checked) el.click(); }")
     return box.is_checked()
+
+
+def accept_terms_in_window(page: Page) -> bool:
+    """The same where the terms open in a window. Returns whether there was nothing or it worked."""
+    for link in page.locator("a, button, [role=button]").element_handles():
+        if not _READ_AND_ACCEPT.fullmatch(_wording(link)) or not link.is_visible():
+            continue
+        with contextlib.suppress(Error):
+            link.click(timeout=CLICK_WAIT_MS)
+            page.wait_for_selector("[role=dialog] button", timeout=WINDOW_WAIT_MS)
+        for window in page.locator("[role=dialog]").element_handles():
+            if not window.is_visible() or not window.evaluate(_IS_ABOUT_TERMS):
+                continue
+            for button in window.query_selector_all("button, [role=button]"):
+                if _ACCEPT.fullmatch(_wording(button)) and button.is_visible():
+                    with submissions_blocked(page):  # it only closes the window
+                        button.click(timeout=CLICK_WAIT_MS)
+                    return True
+        return False
+    return True
 
 
 def _wording(button: ElementHandle) -> str:

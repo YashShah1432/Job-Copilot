@@ -20,6 +20,7 @@ from job_copilot.automation.assistant import RunState, find_problem
 from job_copilot.automation.browser import current_page
 from job_copilot.automation.click_guard import (
     accept_terms,
+    accept_terms_in_window,
     follow_account_link,
     send_account_form,
 )
@@ -211,8 +212,12 @@ class SignIn:
         if form.kind is not AccountPage.LOG_IN and self._may_create_at(page.url):
             for box in form.terms:
                 accept_terms(box)
-        if form.email:
-            _type(form.email, self.login.email)
+            if form.kind is AccountPage.SIGN_UP and not accept_terms_in_window(page):
+                self.say("Accept the site's privacy statement yourself, then create the account.")
+                return False
+        for box in [*([form.email] if form.email else []), *form.email_again]:
+            if box.input_value() != self.login.email:  # one that was checked may be locked
+                _type(box, self.login.email)
         for password in form.passwords:
             _type(password, self.login.password)
         if _shows_captcha(page):

@@ -141,7 +141,10 @@ weekday there may be more, so count again before deciding:
   page built like it. "How did you hear about us?" and the lists of jobs and schools are left to the user.
 - A login saved for a Workday employer is used when the link itself leads there, not when Apply on LinkedIn
   or another portal opens it.
-- Custom widgets are left to the user: yes/no buttons (Ashby), and Lever's location search.
+- **Company logins were followed on the real pages up to the last button of the sign-up** (2026-12-29), with nothing
+  typed: Workday (Fractal, Fidelity), Oracle (American Express), SuccessFactors (Black & Veatch), Taleo (Optum),
+  Microsoft (Accenture) and Eightfold (Qualcomm). What each shows after that button was not seen.
+- Codes that Microsoft emails for a company come from one address for all its customers, so they are left to the user.
 - A "Continue" button that sends the application by script, without a form, would pass the click
   guard. None is known.
 - Google may refuse sign-in in an automated browser. Log in with email and password instead.
@@ -178,6 +181,15 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-29: **Finds the way to more company logins and sign-ups.** Tried on seven real systems (see Known Issues).
+  New: Apply buttons that open a menu, pages that load again after cookies are declined, slow empty pages in between,
+  "New User" and "Start Application" beside a login, a privacy statement in a window, an email address asked twice, and
+  sign-ups that check the address first.
+- 2026-12-29: **Logins that only take a phone number** call the user with a Windows message and wait.
+- 2026-12-29: **Company forms filled better.** 16 real forms on Greenhouse, Lever and Ashby were filled with the user's
+  data and the general resume; nothing was sent. New: Ashby's yes and no buttons, Lever's location search, ranges such
+  as "1-3 years", waiting for a site that reads the resume, and more wordings that companies use. Every answer that was
+  filled in was checked and right. Pay, consent, "How did you hear about us?" and texts in own words stay with the user.
 - 2026-12-29: **Less waiting at checks for robots.** The check stays with the user, but Windows now shows a message when
   one needs them, or when a question comes up after JobCopilot worked alone for a while. Once the site lets the browser
   in, JobCopilot goes on without a press on Continue.
