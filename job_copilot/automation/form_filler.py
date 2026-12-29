@@ -19,7 +19,7 @@ from job_copilot.automation.click_guard import (
 from job_copilot.automation.form_reader import Field, read_form
 from job_copilot.core.answers import AnswerBook, Unknown, is_closed, is_personal
 from job_copilot.core.ranges import NUMBER, fits
-from job_copilot.core.text import contains_phrase, normalise
+from job_copilot.core.text import contains_phrase, normalise, without_accents
 
 ACTION_TIMEOUT_MS = 3000
 LIST_WAIT_SECONDS = 3
@@ -189,8 +189,8 @@ _SAME_CHOICE = (
 
 
 def _match(answers: list[str], options: list[str], question: str = "") -> int | None:
-    names = [normalise(option) for option in options]
-    wanted = [normalise(answer) for answer in answers]
+    names = [without_accents(option) for option in options]
+    wanted = [without_accents(answer) for answer in answers]
     for answer in wanted:
         if names.count(answer) == 1:
             return names.index(answer)
@@ -244,7 +244,7 @@ def _neighbour(first: ElementHandle, index: int) -> ElementHandle:
 
 def _pick_from_list(field: Field, answer: str) -> bool:
     """Open a list, type into it if it can be searched, and choose the one entry that fits."""
-    element, wanted = field.element, normalise(answer)
+    element, wanted = field.element, without_accents(answer)
     open_list(element)
     if field.kind == "combobox":
         element.fill(answer, timeout=ACTION_TIMEOUT_MS)
@@ -254,15 +254,17 @@ def _pick_from_list(field: Field, answer: str) -> bool:
     while time.monotonic() < deadline:
         shown = [option for option in _open_options(field) if option.is_visible()]
         texts = [option.inner_text() for option in shown]
-        options = dict(zip(map(normalise, texts), shown, strict=True))
+        options = dict(zip(map(without_accents, texts), shown, strict=True))
         close = [name for name in options if f"{name} ".startswith(f"{wanted} ")]
         if len(close) > 1:  # "Pune, Maharashtra, India" is Pune, and "Pune Purwa, India" is not
-            exact = {normalise(t) for t in texts if normalise(t.split(",")[0]) == wanted}
+            exact = {
+                without_accents(t) for t in texts if without_accents(t.split(",")[0]) == wanted
+            }
             close = [name for name in close if name in exact] or close
         if wanted.startswith("+"):  # a country remembered by its phone code
             close = [name for name in options if name.endswith(f" {wanted}")]
         if not close and (index := _match([answer], texts, field.question)) is not None:
-            close = [normalise(texts[index])]
+            close = [without_accents(texts[index])]
         if name := wanted if wanted in options else close[0] if len(close) == 1 else None:
             choose_option(options[name])
             return True

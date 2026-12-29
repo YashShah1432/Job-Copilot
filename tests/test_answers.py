@@ -507,3 +507,39 @@ def test_a_newer_profile_wins_over_an_older_correction(book: AnswerBook) -> None
     changed = facts_known(CONTACT, PROFILE.model_copy(update={"notice_period_days": 60}))
     forget_corrections(book._conn, before, changed)
     assert saved(book) == {"Current city": "Nashik"}
+
+
+def test_state_and_field_of_study_are_known(db: sqlite3.Connection) -> None:
+    job = RESUME.experience[0].model_copy(update={"location": "Pune, Maharashtra"})
+    resume = RESUME.model_copy(update={"experience": [job]})
+    school = PROFILE.education[0].model_copy(update={"field": "Computer Science and Engineering"})
+    profile = PROFILE.model_copy(update={"education": [school]})
+    book = AnswerBook(db, CONTACT, profile, resume=resume)
+    for question in ("State", "Current state", "State / Province", "Please select your state"):
+        assert book.find(question) == ["Maharashtra"], question
+    for question in ("Field of Study", "Major", "Your specialization", "Field of study or major"):
+        assert book.find(question) == ["Computer Science and Engineering", "Computer Science"]
+    assert book.find("State the reason for leaving") == []
+    assert book.find("Bank branch") == []
+
+    book.remember("City", "Kochi", instead_of="Pune")
+    assert book.find("State") == []  # it was the state of the other city
+
+
+def test_other_fields_of_study_are_not_shortened(db: sqlite3.Connection) -> None:
+    school = PROFILE.education[0].model_copy(update={"field": "Information and Communication"})
+    book = AnswerBook(db, CONTACT, PROFILE.model_copy(update={"education": [school]}))
+    assert book.find("Major") == ["Information and Communication"]
+
+
+def test_a_short_fact_in_a_large_box_counts_everywhere(book: AnswerBook) -> None:
+    book.remember("Enter the roll number of your degree", "AB 12345", "Acme", long_text=True)
+    assert book.find("Enter the roll number of your degree", "Initech") == ["AB 12345"]
+    book.remember("Your motivation", "I like to build AI tools", "Acme", long_text=True)
+    assert book.find("Your motivation", "Initech") == []
+
+
+def test_a_box_that_adds_skills_has_no_single_answer(book: AnswerBook) -> None:
+    assert not book.remember("Type to Add Skills", "JavaScript")
+    assert book.find("Type to Add Skills") == []
+    assert book.remember("Skills", "Python, SQL")

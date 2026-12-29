@@ -18,7 +18,9 @@ _NEVER_KEPT = re.compile(
     r"\b(?:consent\w*|agree|agreements?|acknowledge\w*|certify|declar\w+|privacy|terms|signature"
     r"|aadha+r|pan|passport|ssn|social security|(?:voter|national|tax) id|uan|bank|ifsc|upi|cvv"
     r"|(?:credit|debit) card|password|passcode|otp|captcha"
-    r"|(?:verification|security|confirmation|access|one time) code)\b"
+    r"|(?:verification|security|confirmation|access|one time) code"
+    # A box that adds one skill after the other: no single answer is right.
+    r"|(?:type to )?add (?:your )?skills?)\b"
 )
 # About the user as a person. The answers stay on this computer and are never sent to the AI.
 _PERSONAL = re.compile(
@@ -36,6 +38,8 @@ _CLOSED = re.compile(
     r"|\b(?:are|do|have|will|would|can|could|does|is) (?:you|that|this)\b"
 )
 MAX_CLOSED_WORDS = 30
+# A longer answer in a box for long texts was written for the company.
+MAX_FACT_WORDS = 3
 # Whether the user was at the company before. Not about relatives, and not about "work with us".
 _WORKED_HERE = re.compile(
     r"\b(?:worked|work|employed|employee|employment|interned|contract\w*)\b.*\b(?:at|by|for|with|of|here)\b"
@@ -82,6 +86,8 @@ _FACTS = {
     "region": r"(?:in )?(?:what|which) city and state (?:is your (?:primary |current )?residence"
     r"|do you (?:currently )?(?:live|reside)(?: in)?)"
     r"|" + _YOU + r"(?:current )?city (?:and )?state(?: of residence)?",
+    "state": _YOU + r"(?:current |home )?(?:state|province)(?:(?: or)? (?:state|province|region))?"
+    r"(?: of residence)?",
     "country": _YOU + r"(?:current )?country(?: (?:or )?region)?(?: of residence)?",
     "employer": r"(?:name of )?"
     + _YOU
@@ -101,6 +107,9 @@ _FACTS = {
     r"|how many (?:total )?years of (?:(?:total|overall|work|professional) )*experience do you have"
     r"|total (?:(?:work|professional) )?experience(?:(?: in)? (?:years|yrs))?)",
     "degree": r"(?:highest )?(?:degree|qualification|education|education level|level of education)",
+    "field": _YOU + r"(?:(?:field|area|branch|course) of study|(?:academic |college )?major"
+    r"|(?:field of study|major) (?:or|and) (?:major|speciali[sz]ation)"
+    r"|(?:academic )?speciali[sz]ation)(?: name)?",
     "college": r"(?:college|university|institution|school)(?: name)?",
     "graduation": r"(?:graduation year|(?:year of )(?:graduation|passing)|passing year)",
 }
@@ -117,11 +126,12 @@ _FACT_NAMES = {
     "start": "When can you start?",
     "years": "Total years of experience",
     "degree": "Highest degree",
+    "field": "Field of study",
     "college": "College",
     "graduation": "Year of graduation",
 }
 # A corrected fact makes the other one doubtful, so that one is not used any more.
-_GOES_WITH = {"region": "city", "start": "notice", "notice": "start"}
+_GOES_WITH = {"region": "city", "state": "city", "start": "notice", "notice": "start"}
 _FACT = "fact:"
 MAX_KNOWN_LENGTH = 200
 # Many forms only ask for the level.
@@ -344,8 +354,9 @@ class AnswerBook:
         if not text or not answer.strip() or is_never_kept(question):
             return False
         about = re.sub(r"\bthe us\b", "", text)  # the country, not the company
+        is_essay = long_text and len(answer.split()) > MAX_FACT_WORDS
         specific = not _REFERRAL.match(text) and (
-            long_text or bool(_ABOUT_COMPANY.search(about)) or contains_phrase(text, employer)
+            is_essay or bool(_ABOUT_COMPANY.search(about)) or contains_phrase(text, employer)
         )
         if specific and not employer:
             return False
@@ -488,6 +499,7 @@ def _facts(contact: Contact, profile: Profile, resume: Resume | None) -> dict[st
     if region := _region(facts["city"][0], resume):
         facts["city"].append(region)  # tells it apart from places with the same name
         facts["region"] = [region]
+        facts["state"] = [region.partition(", ")[2]]
     if is_in_india(facts["city"][0] or ""):
         facts["country"] = ["India"]
     facts |= {site: [links.get(site)] for site in ("linkedin", "github", "leetcode")}
@@ -502,6 +514,9 @@ def _facts(contact: Contact, profile: Profile, resume: Resume | None) -> dict[st
     if profile.education:
         latest = profile.education[0]
         facts["degree"] = [latest.degree, *_level(latest.degree)]
+        facts["field"] = [latest.field]
+        if latest.field.startswith("Computer Science "):  # many lists only have the short name
+            facts["field"].append("Computer Science")
         facts["college"] = [latest.institution]
         facts["graduation"] = [str(latest.graduation_year or "")]
     return {fact: [v for v in values if v] for fact, values in facts.items()}

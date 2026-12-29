@@ -82,10 +82,13 @@ weekday there may be more, so count again before deciding:
 
 ## Known Issues / Tech Debt
 
-- **The saved login was never used on a real site.** Read-only, the real login pages of LinkedIn, Naukri, Unstop, Indeed
-  and Y Combinator and the sign-up pages of Workday and Oracle are recognised, with their buttons. Unstop shows its
+- **The saved login was used on one real site so far:** a Workday, where the account was created on 2026-12-29. Read-only,
+  the real login pages of LinkedIn, Naukri, Unstop, Indeed and Y Combinator and the sign-up page of Oracle are
+  recognised, with their buttons. Unstop shows its
   button only after typing, so that one was not seen. Hirist's login opens over its home page and is not recognised;
   there, and at Accenture (a login page of its own), the user logs in by hand.
+- "How did you hear about us?" is remembered for every company, whichever site the job was found on, so the user has to
+  check it.
 - **One password for every site** means that a leak at one of them opens the others. The user decided so on 2026-12-29 and
   was told that Gmail needs another one.
 - Naukri, Hirist and Unstop show only the day of posting, so there a job from yesterday counts as within 24 hours. It can
@@ -181,6 +184,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-29: **First real account made by JobCopilot**, on a company's Workday, started by the user, and the application
+  sent by them. From what they had to type there: state and field of study now come from the resume and profile, names
+  match with and without accents, a short fact in a large box counts for every company, and a box that adds one skill
+  after the other is left to the user each time.
 - 2026-12-29: **Corrected answers replace the old ones everywhere.** What the user changes in a form, or on the Answers
   page, now counts for every wording of that question, and for facts such as the notice period too. JobCopilot says
   what it learned. New column `meaning` in `qa_memory` (database version 7), so older programs cannot open the

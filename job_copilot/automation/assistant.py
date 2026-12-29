@@ -33,6 +33,7 @@ from job_copilot.automation.form_reader import Field, read_form
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import find_application_email
 from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
+from job_copilot.core.text import without_accents
 
 MAX_STEPS = 15
 MAX_LOGIN_FIELDS = 12
@@ -509,5 +510,5 @@ class Typed:
 
 def _is_same_value(before: str, now: str) -> bool:
     """Sites like to put what was typed in their own form, which is no correction."""
-    one, other = (re.sub(r"[\W_]", "", text.casefold()) for text in (before, now))
+    one, other = (re.sub(r"[\W_]", "", without_accents(text)) for text in (before, now))
     return one == other or (bool(one) and now.casefold().startswith(f"{before.casefold()},"))

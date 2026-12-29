@@ -31,6 +31,12 @@ def normalise(text: str) -> str:
     return " ".join(re.sub(r"[^\w+#]+", " ", text).split())
 
 
+def without_accents(text: str) -> str:
+    """Normalised text in which "Mah\u0101r\u0101shtra" and "Maharashtra" are the same."""
+    letters = unicodedata.normalize("NFD", normalise(text))
+    return unicodedata.normalize("NFC", re.sub("[\u0300-\u036f]", "", letters))
+
+
 def contains_phrase(text: str, phrase: str) -> bool:
     """Whether normalised `text` contains normalised `phrase` as whole words."""
     return bool(phrase) and f" {phrase} " in f" {text} "

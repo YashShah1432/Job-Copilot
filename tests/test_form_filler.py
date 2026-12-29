@@ -651,6 +651,8 @@ def test_a_button_that_appears_after_the_upload_is_noticed(
         ("Prefer not to say", ("Yes", "No", "I do not want to answer"), "I do not want to answer"),
         ("No", ("Yes, I have one", "No, I do not have one"), "No, I do not have one"),
         ("No, I am not", ("Yes", "No"), "No"),
+        ("Maharashtra", ("Kerala", "Mahārāshtra"), "Mahārāshtra"),
+        ("Mahārāshtra", ("Kerala", "Maharashtra"), "Maharashtra"),
         ("Yes", ("Yes, now", "Yes, later", "No"), None),  # two could be meant
         ("Yes, now", ("Yes, later", "No"), None),
         ("Maybe", ("Yes", "No"), None),
