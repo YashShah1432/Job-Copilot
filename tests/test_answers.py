@@ -2,7 +2,14 @@ import sqlite3
 
 import pytest
 
-from job_copilot.core.answers import AnswerBook, Known, Unknown, is_never_kept, is_personal
+from job_copilot.core.answers import (
+    AnswerBook,
+    Known,
+    Unknown,
+    is_closed,
+    is_never_kept,
+    is_personal,
+)
 from job_copilot.core.resume import Link, current_job
 from job_copilot.core.settings import Education, Profile
 from tests.resume_data import RESUME
@@ -242,6 +249,8 @@ def test_nothing_personal_is_sent_to_work_out_answers(db: sqlite3.Connection) ->
         ("Are you authorised to work in Germany?", []),
         ("Are you authorized to work in India without sponsorship?", []),
         ("Are you legally authorized to work in this country?", []),
+        ("Are you legally authorized to work in the country you reside?", ["Yes"]),
+        ("Are you authorized to work in the country you are applying to?", []),
         ("What kind of permit to work in India do you have?", []),
     ],
 )
@@ -302,3 +311,93 @@ def test_other_names_for_the_same_details(book: AnswerBook) -> None:
     assert book.find("Work email") == [CONTACT.email]
     assert book.find("LinkedIn or portfolio") == ["https://linkedin.com/in/example"]
     assert book.find("Manager's work email") == []
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("Number of years of experience", "1"),
+        ("Please indicate your experience in number of years", "1"),
+        ("How many years of work experience do you have?", "1"),
+        ("What is your official notice period?", "0"),
+        ("Preferred Name", "Asha"),
+        ("In what city and state is your primary residence? (e.g. San Jose, CA)", "Pune, India"),
+        ("Current location (e.g. Mumbai)", "Pune"),
+    ],
+)
+def test_wordings_seen_on_real_forms(db: sqlite3.Connection, question: str, answer: str) -> None:
+    resume = RESUME.model_copy(deep=True)
+    resume.experience[0].location = "Pune, India"
+    assert AnswerBook(db, CONTACT, PROFILE, resume=resume).find(question)[0] == answer
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How many years of experience do you have working with a SaaS firm?",
+        "How many years of Python experience do you have?",
+        "In which city and state is this job?",
+    ],
+)
+def test_wordings_that_ask_for_something_else(book: AnswerBook, question: str) -> None:
+    assert book.find(question) == []
+
+
+def test_a_degree_is_known_by_its_level(book: AnswerBook) -> None:
+    known = book.find("Degree")
+    assert known[0] == "B.Tech"
+    assert {"Bachelor's Degree", "Bachelor of Technology"} < set(known)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Have you ever worked at Initech before?",
+        "Do you currently work for, or have you previously worked for Initech?",
+        "Are you currently or have you ever been employed by Initech or contracted to provide "
+        "services to Initech?",
+        "Have you previously been employed by us?",
+    ],
+)
+def test_the_resume_tells_whether_the_user_was_at_the_company(
+    db: sqlite3.Connection, question: str
+) -> None:
+    book = AnswerBook(db, CONTACT, PROFILE, resume=RESUME)
+    assert book.find(question, "Initech Pvt. Ltd.") == ["No"]
+    assert not book.is_certain(question, "Initech Pvt. Ltd.")
+    book.remember(question, "Yes", "Initech Pvt. Ltd.")
+    assert book.find(question, "Initech Pvt. Ltd.") == ["Yes"]
+    assert book.is_certain(question, "Initech Pvt. Ltd.")
+    # A former employer, and a book that does not know the jobs.
+    company = RESUME.experience[0].company
+    assert book.find(question.replace("Initech", company), company) == ["Yes"]
+    assert AnswerBook(db, CONTACT, PROFILE).find(question, "Umbrella") == []
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Are any of your family members currently employed by Initech?",
+        "Have you ever worked with a client of Initech?",
+        "Why do you currently want to work for Initech?",
+        "Have you ever worked at Umbrella?",
+        "Are you currently bound by a non-compete that affects your work for Initech?",
+    ],
+)
+def test_similar_questions_about_the_company_are_left(
+    db: sqlite3.Connection, question: str
+) -> None:
+    assert AnswerBook(db, CONTACT, PROFILE, resume=RESUME).find(question, "Initech") == []
+
+
+@pytest.mark.parametrize(
+    ("question", "short"),
+    [
+        ("Are you open to relocating to Pune?", True),
+        ("This is a 5 day work from office from BLR. Would that be comfortable for you?", True),
+        ("What excites you about Acme?", False),
+        ("What was the hardest problem you faced?", False),
+    ],
+)
+def test_some_large_boxes_only_need_a_short_answer(question: str, short: bool) -> None:
+    assert is_closed(question) is short

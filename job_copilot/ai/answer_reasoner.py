@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from job_copilot.ai.answer_matcher import FILLER, details, is_about_experience
 from job_copilot.ai.groq_client import GroqClient
 from job_copilot.core.answers import Known, Unknown
+from job_copilot.core.ranges import NUMBER, fits
 from job_copilot.core.text import normalise
 
 MIN_CONFIDENCE = 0.85
@@ -45,12 +46,6 @@ _ALSO_FILLER = frozenset(
         no you your ve completed"""
     ).split()
 )
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
-_BELOW = re.compile(r"\b(?:less than|under|below|fewer than|up to|upto)\b|<", re.IGNORECASE)
-_ABOVE = re.compile(r"\b(?:more than|over|above|at least|or more|and above|plus)\b|[+>]", re.I)
-
-_UNITS = {"day": 1.0, "week": 7.0, "month": 365 / 12, "(?:year|yr)": 365.0}
-_HAS_UNIT = re.compile(r"(?:day|week|month|year|yr)s?\b", re.IGNORECASE)
 
 
 class _Answer(BaseModel):
@@ -130,49 +125,9 @@ def proven(question: Unknown, answer: str, facts: list[Known]) -> str | None:
     )
     if not subject <= set().union(*known):
         return None
-    if _NUMBER.search(answer):
+    if NUMBER.search(answer):
         # Only a fact about the very same thing has the right number.
         about_it = [fact for fact in facts if subject <= set(normalise(fact.question).split())]
-        if not any(_fits(answer, fact, question.options) for fact in about_it):
+        if not any(fits(answer, f.question, f.answer, question.options) for f in about_it):
             return None
     return answer
-
-
-def _fits(option: str, fact: Known, options: tuple[str, ...]) -> bool:
-    """Whether the number of a fact lies in this option and in no other one."""
-    numbers = _NUMBER.findall(fact.answer)
-    if len(numbers) != 1:
-        return normalise(option) == normalise(fact.answer)
-    value, days = float(numbers[0]), _days(f"{fact.question} {fact.answer}")
-    if not options:
-        return _contains(option, value, days)
-    return [other for other in options if _contains(other, value, days)] == [option]
-
-
-def _days(text: str) -> float | None:
-    """The unit of time in a text, in days. None if there is none, or several."""
-    units = {
-        length for unit, length in _UNITS.items() if re.search(rf"(?:\b|\d){unit}s?\b", text, re.I)
-    }
-    return units.pop() if len(units) == 1 else None
-
-
-def _contains(option: str, value: float, days: float | None) -> bool:
-    """Whether the number is in this range. In doubt it is, so that no option is certain."""
-    numbers = [float(number) for number in _NUMBER.findall(option)]
-    if not numbers:
-        return False
-    unit = _days(option)
-    if len(numbers) > 2 or (unit is None and _HAS_UNIT.search(option)):
-        return True
-    if unit and days:
-        value *= days / unit
-    if len(numbers) == 2:
-        return numbers[0] <= value <= numbers[1]
-    [limit] = numbers
-    if _BELOW.search(option):
-        return value <= limit if re.search(r"\bup ?to\b", option, re.I) else value < limit
-    if _ABOVE.search(option):
-        is_without = re.search(r"\b(?:more than|over)\b|(?<!and )\babove\b|>", option, re.I)
-        return value > limit if is_without else value >= limit
-    return value == limit

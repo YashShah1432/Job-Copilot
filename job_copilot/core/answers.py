@@ -29,10 +29,30 @@ _PERSONAL = re.compile(
 _MONEY = re.compile(r"\b(?:salary|ctc|compensation|pay|stipend|remuneration|lpa|package|wages?)\b")
 # What a text about the user's own reasons or words looks like. Nothing to work out there.
 _OPEN = re.compile(r"\b(?:why|describe|explain|tell (?:us|me)|share|elaborate)\b")
+# A question that yes, no or a number answers.
+_CLOSED = re.compile(
+    r"^(?:are|do|does|did|have|has|is|will|would|can|could|how many)\b"
+    r"|\b(?:are|do|have|will|would|can|could|does|is) (?:you|that|this)\b"
+)
+MAX_CLOSED_WORDS = 30
+# Whether the user was at the company before. Not about relatives, and not about "work with us".
+_WORKED_HERE = re.compile(
+    r"\b(?:worked|work|employed|employee|employment|interned|contract\w*)\b.*\b(?:at|by|for|with|of|here)\b"
+)
+_BEFORE = re.compile(r"\b(?:ever|previously|currently|before|former|formerly|past|prior)\b")
+_SOMEONE_ELSE = re.compile(
+    r"\b(?:relatives?|family|friends?|spouse|anyone|someone|members?|partner|government|competitors?"
+    r"|referr\w+|clients?|customers?|vendors?|visa|years|non compete)\b"
+)
+_EXAMPLE = re.compile(r"\((?:e\.? ?g|i\.? ?e|for example|ex)\b[^)]*\)?", re.IGNORECASE)
 _CONTACT = re.compile(r"@|https?:|www\.|\d{7}")
 _MAY_WORK = re.compile(
     r"^(?:are|do|can|have) you\b.*\b(?:authori[sz]ed|eligible|permitted|allowed|right|permission"
     r"|permit)\b.*\bwork\b"
+)
+_WHERE_THEY_LIVE = re.compile(
+    r"\bcountry (?:in which |where |that )?you (?:currently |presently )?"
+    r"(?:reside|live|are (?:residing|living|located|based))\b"
 )
 _ABOUT_COMPANY = re.compile(r"\b(?:why|us|our|this (?:role|position|job|company|team))\b")
 # Mentions the company, but the answer is the same everywhere.
@@ -43,10 +63,13 @@ _REFERRAL = re.compile(
 _LINK = r"(?: profile| account| id)?(?: url| link)*"
 _YOU = r"(?:your |candidate |applicant )?"
 # The whole question must match, so that "Manager's name" is not taken for "Name".
-_ASKING = r"(?:(?:what is|what s|please enter|please provide|please share|enter) )?(?:the )?"
+_ASKING = (
+    r"(?:(?:what is|what s|(?:(?:please|kindly) )?"
+    r"(?:enter|provide|share|mention|indicate|specify|state|select|confirm)) )?(?:the )?"
+)
 _FACTS = {
     "name": _YOU + r"(?:full |full legal |legal )?name",
-    "first_name": _YOU + r"(?:legal )?(?:first|given) name",
+    "first_name": _YOU + r"(?:(?:legal |preferred )?(?:first|given) name|preferred name)",
     "last_name": _YOU + r"(?:legal )?(?:last|family) name|surname",
     "email": _YOU + r"(?:(?:work|personal|primary) )?(?:e ?mail)(?: address| id)?",
     "phone": _YOU + r"(?:(?:mobile|phone|contact|telephone)(?: phone)?(?: number| no)?|mobile)",
@@ -55,6 +78,9 @@ _FACTS = {
     "leetcode": _YOU + "leetcode" + _LINK,
     "city": _YOU + r"(?:current )?(?:city|location|location city|city of residence)"
     r"|where are you (?:currently )?(?:based|located|living)(?: out of)?",
+    "region": r"(?:in )?(?:what|which) city and state (?:is your (?:primary |current )?residence"
+    r"|do you (?:currently )?(?:live|reside)(?: in)?)"
+    r"|" + _YOU + r"(?:current )?city (?:and )?state(?: of residence)?",
     "country": _YOU + r"(?:current )?country(?: of residence)?",
     "employer": r"(?:name of )?"
     + _YOU
@@ -62,12 +88,16 @@ _FACTS = {
     r"(?: name)?",
     "designation": _YOU + r"(?:current|present) (?:designation|job title|title|role|position)",
     "skills": _YOU + r"(?:(?:key|technical|top|primary|main|core) )?skills?(?: set| sets)?",
-    "notice": _YOU + r"(?:current )?notice period(?: in days| days)?|available to join in days",
+    "notice": _YOU
+    + r"(?:current |official )?notice period(?: in days| days)?|available to join in days",
     "start": r"(?:your )?(?:(?:current )?notice period (?:and |or )?)?(?:your )?"
     r"(?:earliest|expected|preferred|possible|available)(?: possible)? (?:start|joining) date"
     r"|(?:when|how soon|how early) (?:can|could|are) you (?:able to |available to )?(?:start|join)"
     r"(?: us)?|date available|available from|availability",
-    "years": _YOU + r"(?:(?:total )?(?:years of (?:work )?experience|(?:work )?experience in years)"
+    "years": _YOU
+    + r"(?:(?:total )?(?:(?:number of )?years of (?:(?:work|professional) )?experience"
+    r"|(?:(?:work|professional) )?experience in (?:number of )?years)"
+    r"|how many (?:total )?years of (?:(?:total|overall|work|professional) )*experience do you have"
     r"|total (?:(?:work|professional) )?experience(?:(?: in)? (?:years|yrs))?)",
     "degree": r"(?:highest )?(?:degree|qualification|education|education level|level of education)",
     "college": r"(?:college|university|institution|school)(?: name)?",
@@ -90,6 +120,11 @@ _FACT_NAMES = {
     "graduation": "Year of graduation",
 }
 MAX_KNOWN_LENGTH = 200
+# Many forms only ask for the level.
+_LEVELS = (
+    (re.compile(r"b ?(?:tech|e|sc|ca|com|a|s)?|bachelor.*"), "Bachelor's"),
+    (re.compile(r"m ?(?:tech|e|sc|ca|com|a|s|ba)|master.*"), "Master's"),
+)
 
 
 @dataclass(frozen=True)
@@ -122,6 +157,13 @@ def is_personal(question: str) -> bool:
     return bool(_PERSONAL.search(normalise(question)))
 
 
+def is_closed(question: str) -> bool:
+    """Whether a short answer is enough, also if the form has room for a long one."""
+    text = normalise(question)
+    is_short = len(text.split()) <= MAX_CLOSED_WORDS and not _OPEN.search(text)
+    return is_short and bool(_CLOSED.search(text))
+
+
 class AnswerBook:
     def __init__(
         self,
@@ -134,7 +176,7 @@ class AnswerBook:
         wishes: Mapping[str, str] | None = None,
     ) -> None:
         self._conn = conn
-        self._facts = _facts(contact, profile) | (_resume_facts(resume) if resume else {})
+        self._facts = _facts(contact, profile, resume) | (_resume_facts(resume) if resume else {})
         self.full_name = contact.name
         self._match = match
         # New question to the saved one with the same meaning, or None if there is none.
@@ -143,6 +185,10 @@ class AnswerBook:
         # What the user looks for in a job, as questions and answers.
         self._wishes = dict(wishes or {})
         self._worked_out: dict[tuple[str, str], str | None] = {}
+        # Without a resume it is not known where the user worked.
+        self._employers = (
+            {normalise_company(job.company) for job in resume.experience} if resume else None
+        )
         self._may_work_in = [normalise(c) for c in profile.work_authorised_countries]
 
     def prepare(self, questions: list[str], company: str = "") -> None:
@@ -212,7 +258,9 @@ class AnswerBook:
         if is_personal(question):
             return False
         text, employer = normalise(question), normalise_company(company)
-        return not self._worked_out.get((text, employer)) or bool(self._saved(text, employer))
+        if self._saved(text, employer):
+            return True
+        return not (self._worked_out.get((text, employer)) or self._worked_at(text, employer))
 
     def find(self, question: str, company: str = "") -> list[str]:
         """Possible wordings of the answer, best first. Empty if it is not known."""
@@ -221,17 +269,33 @@ class AnswerBook:
             return []
         if saved := self._saved(text, employer):
             return saved
+        plain = normalise(_EXAMPLE.sub(" ", question))
         for fact, pattern in _FACTS.items():
-            if re.fullmatch(f"{_ASKING}(?:{pattern})", text) and (known := self._facts.get(fact)):
+            if re.fullmatch(f"{_ASKING}(?:{pattern})", plain) and (known := self._facts.get(fact)):
                 return known
         same = self._same.get((text, employer))
         if same and (saved := self._saved(normalise(same), employer)):
             return saved
         if _MAY_WORK.search(text) and "sponsor" not in text and " not " not in text:
-            named = [country for country in self._may_work_in if contains_phrase(text, country)]
+            home = normalise(next(iter(self._facts.get("country", [])), ""))
+            place = f"{text} {home}" if _WHERE_THEY_LIVE.search(text) else text
+            named = [country for country in self._may_work_in if contains_phrase(place, country)]
             return ["Yes"] if named else []
+        if was_there := self._worked_at(text, employer):
+            return [was_there]
         worked_out = self._worked_out.get((text, employer))
         return [worked_out] if worked_out else []
+
+    def _worked_at(self, text: str, employer: str) -> str | None:
+        """Whether the user has worked at this company, by the jobs in their resume."""
+        if self._employers is None or not employer or _SOMEONE_ELSE.search(text):
+            return None
+        is_here = contains_phrase(text, employer) or bool(
+            re.search(r"\b(?:us|here|our company|this company|(?:us|company) before)$", text)
+        )
+        if not (is_here and is_closed(text) and _BEFORE.search(text) and _WORKED_HERE.search(text)):
+            return None
+        return "Yes" if employer in self._employers else "No"
 
     def _saved(self, text: str, employer: str) -> list[str]:
         row = self._conn.execute(
@@ -275,7 +339,23 @@ def _resume_facts(resume: Resume) -> dict[str, list[str]]:
     return facts
 
 
-def _facts(contact: Contact, profile: Profile) -> dict[str, list[str]]:
+def _region(city: str | None, resume: Resume | None) -> str | None:
+    """The city with its state, as the resume has it for a job there."""
+    places = [job.location for job in resume.experience] if resume else []
+    named = (place for place in places if city and place.startswith(f"{city}, "))
+    return next(named, None)
+
+
+def _level(degree: str) -> list[str]:
+    for pattern, level in _LEVELS:
+        if pattern.fullmatch(normalise(degree)):
+            names = [f"{level} Degree", level, level.replace("'", "")]
+            is_technology = normalise(degree).endswith("tech")
+            return [*names, f"{level[:-2]} of Technology"] if is_technology else names
+    return []
+
+
+def _facts(contact: Contact, profile: Profile, resume: Resume | None) -> dict[str, list[str]]:
     first, _, last = contact.name.partition(" ")
     links = {link.text.casefold(): link.url for link in contact.links}
     facts: dict[str, list[str | None]] = {
@@ -286,6 +366,9 @@ def _facts(contact: Contact, profile: Profile) -> dict[str, list[str]]:
         "phone": [contact.phone],
         "city": [profile.current_location or contact.city],
     }
+    if region := _region(facts["city"][0], resume):
+        facts["city"].append(region)  # tells it apart from places with the same name
+        facts["region"] = [region]
     if is_in_india(facts["city"][0] or ""):
         facts["country"] = ["India"]
     facts |= {site: [links.get(site)] for site in ("linkedin", "github", "leetcode")}
@@ -294,11 +377,12 @@ def _facts(contact: Contact, profile: Profile) -> dict[str, list[str]]:
         if days == 0:
             facts["start"] = ["Immediately", "Immediate", "Immediate joiner", "0", "0 days"]
             facts["notice"] += ["Immediate", "Immediately", "Immediate joiner", "No notice period"]
+            facts["notice"] += ["Immediately available", "Available immediately"]
     if (years := profile.years_experience) is not None:
         facts["years"] = [f"{years:g}", f"{years:g} year" + ("" if years == 1 else "s")]
     if profile.education:
         latest = profile.education[0]
-        facts["degree"] = [latest.degree]
+        facts["degree"] = [latest.degree, *_level(latest.degree)]
         facts["college"] = [latest.institution]
         facts["graduation"] = [str(latest.graduation_year or "")]
     return {fact: [v for v in values if v] for fact, values in facts.items()}
