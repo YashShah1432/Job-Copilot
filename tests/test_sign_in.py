@@ -14,6 +14,7 @@ from job_copilot.automation.account_page import AccountPage, read_account_form
 from job_copilot.automation.click_guard import (
     UnsafeClickError,
     accept_terms,
+    account_button,
     follow_account_link,
     send_account_form,
 )
@@ -103,6 +104,8 @@ type Make = Callable[..., SignIn]
 @pytest.fixture
 def make(db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> Make:
     monkeypatch.setattr(module, "ANSWER_WAIT_SECONDS", 2)
+    monkeypatch.setattr(module, "FORM_WAIT_SECONDS", 0.5)
+    monkeypatch.setattr(module, "BUTTON_WAIT_SECONDS", 0.5)
     monkeypatch.setattr(module, "MAIL_WAIT_SECONDS", 0.5)
     monkeypatch.setattr(module, "MAIL_PAUSE_MS", 100)
     monkeypatch.setattr(module, "LOOK_MS", 50)
@@ -426,6 +429,13 @@ def test_nothing_of_an_application_is_ever_sent(
             "<input type=password><input type=password><button>Continue</button>",
             None,
         ),
+        ("<input type=password autocomplete=current-password><button>Sign in</button>", "log_in"),
+        ("<input type=password name=oldPassword><button>Continue</button>", None),
+        (
+            "<input type=password autocomplete=current-password>"
+            "<input type=password autocomplete=new-password><button>Continue</button>",
+            None,
+        ),
         ("<p>Welcome</p>", None),
     ],
 )
@@ -482,3 +492,54 @@ def test_terms_are_only_accepted_where_the_login_may_be_used(
     page.goto(portal)
     assert not make()(page.context)
     assert not page.locator("#terms").is_checked()
+
+
+def test_a_login_that_appears_late_is_waited_for(
+    site: Callable[..., Page], make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "FORM_WAIT_SECONDS", 5)
+    address = "https://www.linkedin.com/login"
+    form = (
+        "<label>Email or phone <input type=email autocomplete='username webauthn'></label>"
+        "<label>Password <input type=password autocomplete=current-password>"
+        "</label><button type=button onclick='sent = true'>Sign in</button>"
+    )
+    page = site(
+        {address: f"<script>setTimeout(() => document.body.innerHTML = `{form}`, 900)</script>"}
+    )
+    make()(page.context)
+    assert page.evaluate("window.sent")
+
+
+def test_a_button_that_appears_after_typing_is_waited_for(
+    site: Callable[..., Page], make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "BUTTON_WAIT_SECONDS", 3)
+    show = "setTimeout(() => go.hidden = false, 300)"
+    address = "https://unstop.com/auth/login"
+    page = site(
+        {
+            address: f"<form onsubmit='sent = 1; return false'><label>Email <input type=email"
+            f' oninput="{show}"></label><button id=go hidden>Continue</button></form>'
+        }
+    )
+    make()(page.context)
+    assert page.evaluate("window.sent")
+    assert page.locator("input").input_value() == "asha@example.com"
+
+
+def test_the_buttons_of_an_email_page(site: Callable[..., Page]) -> None:
+    page = site({URL: "<form><label>Email <input id=e type=email></label><button></button></form>"})
+    for text in ("Continue", "Next", "Send code", "Continue with email"):
+        page.locator("button").evaluate("(el, text) => el.innerText = text", text)
+        assert account_button("email", page.locator("#e").element_handles())
+    # "Ok, Continue" closes a notice about cookies on Unstop.
+    for text in (
+        "Apply",
+        "Continue with Google",
+        "Ok, Continue",
+        "Subscribe",
+        "Submit application",
+    ):
+        page.locator("button").evaluate("(el, text) => el.innerText = text", text)
+        assert not account_button("email", page.locator("#e").element_handles())

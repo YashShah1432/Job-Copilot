@@ -31,6 +31,7 @@ QUESTIONS = FORM.replace("<form", "<main><form").replace(
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[MailServer]:
     monkeypatch.setattr(sign_in, "ANSWER_WAIT_SECONDS", 2)
+    monkeypatch.setattr(sign_in, "FORM_WAIT_SECONDS", 1)
     monkeypatch.setattr(sign_in, "MAIL_WAIT_SECONDS", 3)
     monkeypatch.setattr(sign_in, "MAIL_PAUSE_MS", 100)
     monkeypatch.setattr(sign_in, "LOOK_MS", 50)

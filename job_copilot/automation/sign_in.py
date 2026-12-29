@@ -40,6 +40,8 @@ from job_copilot.core.site_login import (
 MAX_PAGES = 12
 MAX_CODES = 2
 ANSWER_WAIT_SECONDS = 20
+FORM_WAIT_SECONDS = 10
+BUTTON_WAIT_SECONDS = 3
 MAIL_WAIT_SECONDS = 120
 MAIL_PAUSE_MS = 4000
 STEADY_LOOKS = 4
@@ -118,8 +120,9 @@ class SignIn:
         for _ in range(MAX_PAGES):
             self.check()
             page = current_page(context)
-            form = _steady_form(page) if went_on else read_account_form(page)
             needs_login = is_login(page)
+            wait = FORM_WAIT_SECONDS if needs_login else STEADY_LOOKS * LOOK_MS / 1000 * went_on
+            form = _form_within(page, wait)
             if find_problem(page) is RunState.PAUSED_BLOCKED:
                 return False
             # On a portal, only its login is meant and not a form that asks for an email.
@@ -214,8 +217,11 @@ class SignIn:
             self.say("Your saved login is filled in. Do the check for robots, then go on.")
             return False
         site.asked_at = datetime.now(UTC)
-        if send_account_form(form.kind, form.fields):
-            return True
+        deadline = time.monotonic() + BUTTON_WAIT_SECONDS
+        while time.monotonic() < deadline:  # some show it only once everything is filled in
+            if send_account_form(form.kind, form.fields):
+                return True
+            page.wait_for_timeout(LOOK_MS)
         self.say("Your saved login is filled in, but its button has to be pressed by you.")
         return False
 
@@ -342,16 +348,16 @@ def _type(element: ElementHandle, text: str, *, leave: bool = True) -> None:
         element.evaluate("el => el.blur()")
 
 
-def _steady_form(page: Page) -> AccountForm | None:
-    """The form, once the page has stopped changing."""
-    form = None
-    for _ in range(STEADY_LOOKS):
+def _form_within(page: Page, seconds: float) -> AccountForm | None:
+    """The form, once the page has drawn it."""
+    deadline = time.monotonic() + seconds
+    while True:
         with contextlib.suppress(Error):  # between two pages
-            form = read_account_form(page)
-            if form:
+            if form := read_account_form(page):
                 return form
+        if time.monotonic() >= deadline:
+            return None
         page.wait_for_timeout(LOOK_MS)
-    return form
 
 
 def _shows_captcha(page: Page) -> bool:

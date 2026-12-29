@@ -99,9 +99,13 @@ def _with_password(
     about: dict[int, dict[str, object]],
     passwords: list[ElementHandle],
 ) -> AccountForm | None:
-    names = [normalise(" ".join(map(str, p.evaluate(_ABOUT).values()))) for p in passwords]
-    if len(passwords) > 2 or any(_OLD_PASSWORD.search(name) for name in names):
-        return None  # somebody changes a password
+    details = [p.evaluate(_ABOUT) for p in passwords]
+    names = [normalise(f"{about['name']} {about['auto']}") for about in details]
+    # Browsers call the password of a login "current-password". Beside a second one it is the old
+    # one, and then somebody changes their password.
+    olds = names if len(passwords) > 1 else [normalise(about["name"]) for about in details]
+    if len(passwords) > 2 or any(_OLD_PASSWORD.search(name) for name in olds):
+        return None
     emails = [f for f in fields if f.kind == "text" and _is_email(f, about)]
     form = AccountForm(
         AccountPage.LOG_IN,
