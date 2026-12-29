@@ -2,6 +2,7 @@
 
 import sqlite3
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from job_copilot.core.job_url import main_domain
-from job_copilot.core.mail_code import find_code, find_link, is_from_site
+from job_copilot.core.mail_code import describe_other_code, find_code, find_link, is_from_site
 from job_copilot.core.mailbox import Mail, read_mail
 from job_copilot.core.site_login import (
     LOGIN_FILE,
@@ -144,6 +145,51 @@ def test_only_emails_from_the_same_site_count(
     assert is_from_site(sender, url, company) is is_theirs
     found = find_code([mail("Your code is 482913", sender)], url, company)
     assert found == ("482913" if is_theirs else None)
+
+
+B2C = "https://acmeprejoiner.b2clogin.com/acmeprejoiner.onmicrosoft.com/oauth2/v2.0/authorize"
+MICROSOFT = "msonlineservicesteam@microsoftonline.com"
+
+
+@pytest.mark.parametrize(
+    ("name", "sender", "url", "company", "is_theirs"),
+    [
+        ("Microsoft on behalf of Acme", MICROSOFT, B2C, "Acme Solutions Pvt Ltd", False),
+        ("Microsoft on behalf of Acme", MICROSOFT, B2C, "Acme", True),
+        ("Microsoft on behalf of Acme Careers", MICROSOFT, B2C, "Acme Pvt Ltd", True),
+        ("Microsoft on behalf of AcmePreJoiner", MICROSOFT, B2C, "", True),
+        ("Microsoft on behalf of Acme", MICROSOFT, "https://careers.acme.com/login", "Acme", True),
+        # The codes of other companies come from the same address.
+        ("Microsoft on behalf of Bolt", MICROSOFT, B2C, "Acme", False),
+        ("Microsoft on behalf of Acmeville", MICROSOFT, B2C, "Acme", False),
+        ("Microsoft on behalf of Bolt", MICROSOFT, B2C, "", False),
+        ("Microsoft on behalf of Acme", MICROSOFT, "https://evil.example/login", "Acme", False),
+        ("Microsoft on behalf of Acme", MICROSOFT, WORKDAY, "Acme", False),
+        # The user's own Microsoft account has other senders, and its codes open everything.
+        ("Microsoft account team", "account-security-noreply@accountprotection.microsoft.com")
+        + (B2C, "Acme", False),
+        ("Microsoft on behalf of Acme", "msonline@microsoftonline.com.evil.example", B2C)
+        + ("Acme", False),
+    ],
+)
+def test_a_login_services_email_must_name_the_company(
+    name: str, sender: str, url: str, company: str, is_theirs: bool
+) -> None:
+    found = replace(mail("Your code is: 482913", sender, "Email verification code"))
+    found = replace(found, sender_name=name)
+    assert find_code([found], url, company) == ("482913" if is_theirs else None)
+    other = describe_other_code([found], url, company)
+    assert bool(other) is not is_theirs
+
+
+def test_an_uncertain_email_is_named_without_its_code() -> None:
+    found = replace(
+        mail("Your code is 482913", MICROSOFT, "Bolt code: 482913 or AB12C"),
+        sender_name="Microsoft on behalf of Bolt",
+    )
+    other = describe_other_code([found, mail("News")], B2C, "Acme")
+    assert other == '"Bolt code: \u2026 or \u2026" from Microsoft on behalf of Bolt'
+    assert describe_other_code([mail("News")], B2C, "Acme") == ""
 
 
 def test_a_link_must_lead_back_to_the_same_employer() -> None:

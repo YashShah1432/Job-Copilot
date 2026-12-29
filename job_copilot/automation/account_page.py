@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from playwright.sync_api import ElementHandle, Page
 
-from job_copilot.automation.click_guard import account_button
+from job_copilot.automation.click_guard import account_button, lone_button
 from job_copilot.automation.form_reader import Field, read_form
 from job_copilot.core.text import normalise
 
@@ -15,6 +15,7 @@ class AccountPage(StrEnum):
     LOG_IN = "log_in"
     SIGN_UP = "sign_up"
     EMAIL = "email"  # the email address comes first, alone
+    SEND_CODE = "send_code"  # only a button that has a code sent
     CODE = "code"
     PHONE = "phone"  # only a phone number is accepted, so the user has to do it
 
@@ -90,6 +91,9 @@ def read_account_form(page: Page) -> AccountForm | None:
         first = passwords[0].evaluate(_ABOUT)
         near = [f for f in fields if about[id(f)]["form"] == first["form"]]
         return _with_password(page, near, about, passwords)
+
+    if not fields:
+        return AccountForm(AccountPage.SEND_CODE) if lone_button(page, "send_code") else None
 
     boxes = [f for f in typed if about[id(f)]["max"] == 1]
     code = boxes if len(boxes) >= MIN_CODE_BOXES else [f for f in typed if _is_code(f, about)]

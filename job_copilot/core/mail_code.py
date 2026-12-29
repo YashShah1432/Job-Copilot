@@ -8,6 +8,7 @@ from job_copilot.core.job_url import PORTAL_DOMAINS, belongs_to, employer_host, 
 from job_copilot.core.jobs import normalise_company
 from job_copilot.core.mailbox import Mail
 from job_copilot.core.site_login import ACCOUNT_SYSTEMS
+from job_copilot.core.text import contains_phrase, normalise
 
 _CODE = r"(?=[A-Z0-9]*\d)[A-Z0-9]{4,10}|\d{3}[ -]\d{3}|\d{4}[ -]\d{4}"
 _NAMED = r"(?:code|otp|passcode|password|pin)"
@@ -23,6 +24,12 @@ _ABOUT_CODE = re.compile(rf"\b{_NAMED}\b", re.IGNORECASE)
 _CONFIRMS = re.compile(
     r"\b(?:verify|verification|confirm\w*|activat\w+|validat\w+)\b", re.IGNORECASE
 )
+# Login services on which anybody can open a page, and the address that sends the codes of all their
+# customers. Such an email only counts if it names the company, or the very address of the login.
+_LOGIN_SERVICES = {
+    "b2clogin.com": ("microsoftonline.com",),
+    "ciamlogin.com": ("microsoftonline.com",),
+}
 _LEADS_ELSEWHERE = re.compile(r"unsubscribe|privacy|terms|preferences|help|support", re.I)
 
 
@@ -59,9 +66,43 @@ def find_link(mails: Iterable[Mail], url: str, company: str) -> str | None:
     return None
 
 
+def describe_other_code(mails: Iterable[Mail], url: str, company: str) -> str:
+    """The email that may have the code, but is not certain to be from this site. Without it."""
+    for mail in sorted(mails, key=lambda mail: mail.received_at, reverse=True):
+        is_code = _ABOUT_CODE.search(mail.subject) and not _is_from_site(mail, url, company)
+        if is_code:
+            return re.sub(r"\w*\d\w*", "…", f'"{mail.subject}" from {mail.sender}')[:150]
+    return ""
+
+
 def _from_site(mails: Iterable[Mail], url: str, company: str) -> list[Mail]:
-    found = [mail for mail in mails if is_from_site(mail.sender_address, url, company)]
+    found = [mail for mail in mails if _is_from_site(mail, url, company)]
     return sorted(found, key=lambda mail: mail.received_at, reverse=True)
+
+
+def _is_from_site(mail: Mail, url: str, company: str) -> bool:
+    return is_from_site(mail.sender_address, url, company) or _is_on_behalf(mail, url, company)
+
+
+def _is_on_behalf(mail: Mail, url: str, company: str) -> bool:
+    """Whether a login service sent it for this login: "Microsoft on behalf of Acme"."""
+    host, sender = employer_host(url), mail.sender_address.rpartition("@")[2].casefold()
+    own = main_domain(host).split(".")[0]
+    name = normalise_company(company)
+    services = [service for service in _LOGIN_SERVICES if belongs_to(host, service)]
+    # A company can also show the service's login at its own address.
+    is_own_address = len(own) >= 3 and own == name.replace(" ", "")
+    if not (services or is_own_address):
+        return False
+    senders = [d for s in services or _LOGIN_SERVICES for d in _LOGIN_SERVICES[s]]
+    if not any(belongs_to(sender, domain) for domain in senders):
+        return False
+    said = normalise(f"{mail.sender_name} {mail.subject} {mail.text}")
+    if len(name) >= 3 and contains_phrase(said, name):
+        return True
+    # The login's own address starts with the customer's name there: acmecareers.b2clogin.com.
+    customer = host.split(".")[0]
+    return bool(services) and len(customer) >= 5 and customer in said.replace(" ", "")
 
 
 def is_from_site(sender: str, url: str, company: str) -> bool:

@@ -21,14 +21,17 @@ from job_copilot.automation.browser import current_page
 from job_copilot.automation.click_guard import (
     accept_terms,
     accept_terms_in_window,
+    account_button,
     follow_account_link,
+    press_lone_button,
     send_account_form,
 )
 from job_copilot.automation.form_filler import fill_form
+from job_copilot.automation.form_reader import read_form
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import EmailError
 from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
-from job_copilot.core.mail_code import find_code, find_link
+from job_copilot.core.mail_code import describe_other_code, find_code, find_link
 from job_copilot.core.mailbox import Mail
 from job_copilot.core.site_login import (
     AccountState,
@@ -43,6 +46,7 @@ MAX_CODES = 2
 ANSWER_WAIT_SECONDS = 20
 FORM_WAIT_SECONDS = 10
 BUTTON_WAIT_SECONDS = 3
+CODE_CHECK_SECONDS = 8
 MAIL_WAIT_SECONDS = 120
 MAIL_PAUSE_MS = 4000
 STEADY_LOOKS = 4
@@ -160,6 +164,8 @@ class SignIn:
             moved = self._once(site, "with_password") and follow_account_link(page, "with_password")
             if form and not moved:
                 self.say(f"{host} only lets people in with a phone number and a code sent to it.")
+        elif form.kind is AccountPage.SEND_CODE:
+            moved = self._have_code_sent(page, site)
         elif form.kind is AccountPage.CODE:
             moved = self._enter_code(page, form, site)
         elif form.kind is AccountPage.EMAIL:
@@ -232,21 +238,36 @@ class SignIn:
         self.say("Your saved login is filled in, but its button has to be pressed by you.")
         return False
 
+    def _goes_to_phone(self, page: Page) -> bool:
+        text = _text(page)
+        if not _BY_PHONE.search(text) or _BY_EMAIL.search(text):
+            return False
+        self.say("The code goes to your phone, so you have to type it.")
+        return True
+
+    def _have_code_sent(self, page: Page, site: _Site) -> bool:
+        if self._goes_to_phone(page) or not self._once(site, AccountPage.SEND_CODE):
+            return False
+        site.asked_at = datetime.now(UTC)
+        return press_lone_button(page, "send_code")
+
     def _enter_code(self, page: Page, form: AccountForm, site: _Site) -> bool:
         if site.codes >= MAX_CODES:
             self.say("The site did not accept the code from your email.")
             return False
         site.codes += 1
-        text = _text(page)
-        if _BY_PHONE.search(text) and not _BY_EMAIL.search(text):
-            self.say("The code goes to your phone, so you have to type it.")
+        if self._goes_to_phone(page):
             return False
         self.say("Waiting for the code in your Gmail.")
+        address = page.url
         code = self._from_mail(
-            page, site, lambda mails: find_code(mails, page.url, self.company, form.length)
+            page,
+            site,
+            lambda mails: find_code(mails, address, self.company, form.length),
+            lambda: _is_empty(form.code),
         )
         if not code:
-            return False
+            return not _is_shown(form.code)  # the user may have typed it meanwhile
         if len(form.code) > 1:
             for box, character in zip(form.code, code, strict=True):
                 _type(box, character, leave=False)
@@ -254,9 +275,12 @@ class SignIn:
             _type(form.code[0], code, leave=False)
         before = _state(page)
         page.wait_for_timeout(LOOK_MS * 2)  # some pages go on as soon as the code is complete
-        if _state(page) == before:
-            send_account_form(form.kind, form.fields)
         self.say("Entered the code from your email.")
+        if _state(page) == before and "code" in account_button(form.kind, form.fields):
+            send_account_form(form.kind, form.fields)
+            _go_on_after(page, form.code)
+        elif _state(page) == before:
+            send_account_form(form.kind, form.fields)
         return True
 
     def _waits_for_link(self, page: Page, form: AccountForm | None) -> bool:
@@ -286,7 +310,11 @@ class SignIn:
         return True
 
     def _from_mail(
-        self, page: Page, site: _Site, find: Callable[[list[Mail]], str | None]
+        self,
+        page: Page,
+        site: _Site,
+        find: Callable[[list[Mail]], str | None],
+        is_needed: Callable[[], bool] = lambda: True,
     ) -> str | None:
         """What `find` finds in the emails that came since the site was asked."""
         if self.open_mail is None:
@@ -294,6 +322,7 @@ class SignIn:
             return None
         since = (site.asked_at or datetime.now(UTC) - RECENT) - CLOCK_DIFFERENCE
         deadline = time.monotonic() + MAIL_WAIT_SECONDS
+        address, other = page.url, ""
         try:
             with self.open_mail() as inbox:
                 while True:
@@ -301,6 +330,9 @@ class SignIn:
                     if found := find(mails):
                         self._used_mails |= {mail.message_id for mail in mails}
                         return found
+                    other = describe_other_code(mails, address, self.company)
+                    if not is_needed():
+                        return None
                     if time.monotonic() > deadline:
                         break
                     self.check()
@@ -309,6 +341,8 @@ class SignIn:
             self.say(str(error))
             return None
         self.say("No email with it arrived that is certain to be from this site.")
+        if other:
+            self.say(f"It may be this one, which you can check yourself: {other}")
         return None
 
     def _may_use(self, url: str, host: str, site: _Site) -> bool:
@@ -343,6 +377,28 @@ class SignIn:
             return False
         site.done.add(what)
         return True
+
+
+def _go_on_after(page: Page, code: list[ElementHandle]) -> None:
+    """Microsoft's pages check the code first, and then have another button to go on."""
+    address, deadline = page.url, time.monotonic() + CODE_CHECK_SECONDS
+    while time.monotonic() < deadline and page.url == address:
+        if not _is_shown(code) and (press_lone_button(page, "go_on") or read_form(page)):
+            return
+        page.wait_for_timeout(LOOK_MS)
+
+
+def _is_shown(boxes: list[ElementHandle]) -> bool:
+    with contextlib.suppress(Error):  # another page is open
+        return any(box.is_visible() for box in boxes)
+    return False
+
+
+def _is_empty(boxes: list[ElementHandle]) -> bool:
+    """Whether the page still waits, and nobody has begun to type there."""
+    with contextlib.suppress(Error):
+        return all(box.is_visible() and not box.input_value() for box in boxes)
+    return False
 
 
 def _type(element: ElementHandle, text: str, *, leave: bool = True) -> None:

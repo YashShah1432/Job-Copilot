@@ -17,6 +17,7 @@ from job_copilot.automation.click_guard import (
     open_form,
     open_list,
     press_choice,
+    press_lone_button,
     submissions_blocked,
     upload_with_button,
 )
@@ -317,3 +318,27 @@ def test_only_yes_and_no_of_a_question_can_be_pressed(site: Callable[..., Page])
     for other in others:
         with pytest.raises(UnsafeClickError):
             press_choice(other)
+
+
+@pytest.mark.parametrize(
+    ("html", "kind", "is_there"),
+    [
+        ("<button>Send verification code</button><button>Cancel</button>", "send_code", True),
+        ("<input disabled value='a@b.co'><button>Send code</button>", "send_code", True),
+        ("<button>Continue</button>", "go_on", True),
+        ("<button disabled>Continue</button>", "go_on", False),
+        ("<button>Send application</button>", "send_code", False),
+        ("<button>Send me an email</button>", "send_code", False),
+        # Something can be filled in, or an application can be sent.
+        ("<input><button>Continue</button>", "go_on", False),
+        ("<button>Continue</button><button>Submit application</button>", "go_on", False),
+        ("<button>Next</button><button>Continue</button>", "go_on", False),
+    ],
+)
+def test_a_lone_button_of_a_login(
+    site: Callable[..., Page], html: str, kind: str, is_there: bool
+) -> None:
+    page = site({"https://acme.b2clogin.com/a": html})
+    page.evaluate("addEventListener('click', () => { window.pressed = true })")
+    assert press_lone_button(page, kind) is is_there
+    assert page.evaluate("window.pressed === true") is is_there

@@ -106,8 +106,9 @@ type Make = Callable[..., SignIn]
 def make(db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> Make:
     monkeypatch.setattr(module, "ANSWER_WAIT_SECONDS", 2)
     monkeypatch.setattr(module, "FORM_WAIT_SECONDS", 0.5)
-    monkeypatch.setattr(module, "BUTTON_WAIT_SECONDS", 0.5)
+    monkeypatch.setattr(module, "BUTTON_WAIT_SECONDS", 1.5)
     monkeypatch.setattr(module, "MAIL_WAIT_SECONDS", 0.5)
+    monkeypatch.setattr(module, "CODE_CHECK_SECONDS", 1)
     monkeypatch.setattr(module, "MAIL_PAUSE_MS", 100)
     monkeypatch.setattr(module, "LOOK_MS", 50)
     monkeypatch.setattr(click_guard, "CLICK_WAIT_MS", 500)
@@ -363,6 +364,88 @@ def test_a_sign_up_can_check_the_email_address_first(site: Callable[..., Page], 
     assert page.evaluate("made") == ["asha@example.com", "Asha", "India"]
 
 
+B2C = "https://acmeprejoiner.b2clogin.com/acme.onmicrosoft.com/oauth2/v2.0/authorize"
+# Microsoft's login for customers: the password first, then a code by email, on pages of one form.
+B2C_LOGIN = f"""
+<div id=one><form onsubmit="event.preventDefault(); one.hidden = true; two.hidden = false">
+<h2>Sign in with your email address</h2>
+<label for=signInName>Email Address</label><input type=email id=signInName>
+<label for=password>Password</label><input type=password id=password>
+<a href="#forgot">Forgot your password?</a><button id=next type=submit>Sign in</button>
+<p>Don't have an account? <a href="#up">Sign up now</a></p></form></div>
+<div id=two hidden><form id=attributeVerification onsubmit="event.preventDefault()"><ul><li>
+<label for=email>Email Address</label>
+<input id=email type=text value="asha@example.com" %s>
+<div id=intro>Verification is necessary. Please click Send button.</div>
+<div id=info hidden>Verification code has been sent to your inbox. Please copy it to the input box
+below.</div>
+<div id=wrap hidden><label for=ver>Verification code</label>
+<input id=ver type=text placeholder="Verification code"></div>
+<button type=button id=send onclick="window.steps = ['send']; send.hidden = intro.hidden = true;
+  info.hidden = wrap.hidden = verify.hidden = again.hidden = false">Send verification code</button>
+<button type=button id=verify hidden onclick="if (ver.value !== '482913') return;
+  steps.push('verify'); email.disabled = true; wrap.hidden = verify.hidden = again.hidden = true;
+  document.getElementById('continue').disabled = false">Verify code</button>
+<button type=button id=again hidden onclick="steps.push('again')">Send new code</button></li></ul>
+<button id=continue type=submit disabled onclick="steps.push('continue'); two.hidden = true;
+  after.hidden = false">Continue</button><button type=button>Cancel</button></form></div>
+<div id=after hidden>{FORM}</div>"""
+
+
+def microsoft(text: str, name: str = "Microsoft on behalf of Acme") -> Mail:
+    sender = "msonlineservicesteam@microsoftonline.com"
+    subject = "Acme account email verification code"
+    return Mail(text, name, sender, subject, text, datetime.now(UTC))
+
+
+@pytest.mark.parametrize("state", ["disabled", "readonly", ""])
+def test_a_login_can_ask_for_an_emailed_code_after_the_password(
+    site: Callable[..., Page], make: Make, state: str
+) -> None:
+    page = site({B2C: B2C_LOGIN % state})
+    inbox, said = Inbox(microsoft("Your code is: 482913")), list[str]()
+    assert make(inbox, said=said, allowed=lambda _: True)(page.context), said
+    assert page.evaluate("steps") == ["send", "verify", "continue"]
+    assert page.locator("#after").is_visible()
+
+
+def test_the_email_address_can_be_locked_beside_the_password(
+    site: Callable[..., Page], make: Make
+) -> None:
+    locked = LOGIN_FORM.replace("<input name=email>", "<input value='asha@example.com' readonly>")
+    page = site({OWN: locked})
+    assert make(allowed=lambda _: True)(page.context)
+    assert page.evaluate("sent")
+
+
+def test_a_code_to_the_phone_is_not_even_asked_for(site: Callable[..., Page], make: Make) -> None:
+    by_phone = "<p>We will send an SMS to +91 ***10</p><button>Send code</button>"
+    page, said = site({ORACLE: by_phone}), list[str]()
+    page.evaluate("addEventListener('click', () => { window.pressed = true })")
+    assert find_problem(page) is RunState.PAUSED_LOGIN
+    assert not make(Inbox(), said=said)(page.context)
+    assert page.evaluate("window.pressed") is None
+    assert "phone" in said[-1]
+
+
+def test_a_code_the_user_typed_first_is_not_waited_for(
+    site: Callable[..., Page], make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "MAIL_WAIT_SECONDS", 30)
+    page = site({ORACLE: CODE % (BOXES, "Verify", FORM)})
+    said: list[str] = []
+
+    class TypedMeanwhile(Inbox):
+        def since(self, moment: datetime) -> list[Mail]:
+            page.evaluate("document.body.innerHTML = window.form")
+            return super().since(moment)
+
+    inbox = TypedMeanwhile()
+    assert make(inbox, said=said)(page.context)
+    assert len(inbox.asked) == 1
+    assert "certain" not in " ".join(said)
+
+
 def test_without_the_code_that_sign_up_waits_for_the_user(
     site: Callable[..., Page], make: Make
 ) -> None:
@@ -372,6 +455,16 @@ def test_without_the_code_that_sign_up_waits_for_the_user(
     assert page.evaluate("steps") == ["send"]
     assert find_problem(page) is RunState.PAUSED_LOGIN
     assert "certain" in said[-1]
+
+
+def test_an_email_that_is_not_certain_is_shown_to_the_user(
+    site: Callable[..., Page], make: Make
+) -> None:
+    page, said = site({URL: STAGES}), list[str]()
+    code = microsoft("Your code is: 482913")
+    assert not make(Inbox(code), said=said)(page.context)
+    assert "Acme account email verification code" in said[-1]
+    assert "482913" not in " ".join(said)
 
 
 def test_a_wrong_code_or_none_is_left_to_the_user(site: Callable[..., Page], make: Make) -> None:

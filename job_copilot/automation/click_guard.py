@@ -85,6 +85,15 @@ _ACCOUNT_BUTTONS = {
     rf"(?: {_ACCOUNT}(?:{_CODE_WORD}|account|e ?mail(?: address)?))?"
     r"|continue|next|sign ?in|log ?in|create account",
 }
+# On a page of a login that asks nothing itself, such as one that shows where the code will go.
+_LONE_BUTTONS = {
+    "send_code": rf"(?:send|get|request|email)(?: me)? {_ACCOUNT}"
+    rf"(?:(?:verification|security|one time|login) )?{_CODE_WORD}",
+    "go_on": r"continue|next",
+}
+_ASKS = """() => [...document.querySelectorAll('input, textarea, select')].some(el =>
+  !['hidden', 'submit', 'button'].includes(el.type) && !el.disabled && !el.readOnly
+  && el.checkVisibility({visibilityProperty: true, opacityProperty: true}))"""
 # What leads from one of these pages to another one.
 _ACCOUNT_LINKS = {
     "log_in": r"(?:already (?:have an account|registered|a member) )?(?:sign ?in|log ?in)"
@@ -118,6 +127,8 @@ _ONLY_ACCOUNT = r"""(box, [anchors, mayAskMore]) => {
   };
   if (box.querySelector('input[type=file]')) return false;
   const others = [...box.querySelectorAll('input, textarea, select')]
+    // An email address that is only shown is the one that the password or the code is for.
+    .filter(el => !((el.disabled || el.readOnly) && el.value.includes('@')))
     .filter(el => !anchors.includes(el) && shown(el)
       && !['hidden', 'checkbox', 'radio', 'submit', 'button', 'search'].includes(el.type));
   return mayAskMore ? !others.some(el => el.matches('textarea')) : !others.length;
@@ -291,6 +302,27 @@ def _account_buttons(kind: str, fields: list[ElementHandle]) -> list[tuple[Eleme
         if found:
             return found if len({text for _, text in found}) == 1 else []
     return []
+
+
+def lone_button(page: Page, kind: str) -> ElementHandle | None:
+    """The one button of this kind on a page that has nothing to fill in, nor anything to send."""
+    if page.evaluate(_ASKS):
+        return None
+    texts = [(b, _wording(b)) for b in page.locator(_BUTTONS).element_handles() if b.is_visible()]
+    if any(_SENDS_APPLICATION.search(text) for _, text in texts):
+        return None
+    wording = re.compile(_LONE_BUTTONS[kind])
+    found = [b for b, text in texts if wording.fullmatch(text) and b.is_enabled()]
+    return found[0] if len(found) == 1 else None
+
+
+def press_lone_button(page: Page, kind: str) -> bool:
+    """Only for a login that is under way. Returns whether there was such a button."""
+    with contextlib.suppress(Error):  # the page can redraw meanwhile
+        if button := lone_button(page, kind):
+            button.click(timeout=CLICK_WAIT_MS, no_wait_after=True)
+            return True
+    return False
 
 
 def follow_account_link(page: Page, to: str, field: ElementHandle | None = None) -> bool:

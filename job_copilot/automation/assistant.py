@@ -54,7 +54,7 @@ EMPTY_WAIT_MS = 20_000
 UPLOAD_WAIT_MS = 10_000
 _UPLOAD_NOT_SEEN = "The site did not show the new resume. Check that the right one is selected."
 CHECK_WAIT_SECONDS = 20
-_NO_PASSWORD = (AccountPage.PHONE, AccountPage.CODE)
+_NO_PASSWORD = (AccountPage.PHONE, AccountPage.SEND_CODE, AccountPage.CODE)
 RETRY_MS = 3000
 _NOT_REACHED = re.compile(r"net::ERR_(?!ABORTED)|Timeout \d+ms exceeded")
 

@@ -79,6 +79,8 @@ _ADVICE = {
 _LOGIN_ADVICE = {
     AccountPage.PHONE: "This site only lets people in with a phone number. Enter your number and "
     "the code it sends you in the browser window. JobCopilot waits for you.",
+    AccountPage.SEND_CODE: "This site wants to send you a code. Press its button in the browser "
+    "window and enter the code. JobCopilot waits for you.",
     AccountPage.CODE: "This site wants a code that JobCopilot could not read, for example one sent "
     "to your phone. Enter it in the browser window. JobCopilot waits for you.",
 }

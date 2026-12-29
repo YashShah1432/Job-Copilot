@@ -254,7 +254,7 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   code. A form with an upload or a long text is part of an application and none of these. A page that only takes a phone
   number is left to the user, who is called with a Windows message; a way by email on it is tried first.
 - A sign-up can come in stages: Microsoft's pages (Accenture) check the email address with a code before they ask for a
-  password. SuccessFactors shows its privacy statement in a window, which is accepted like a box to tick.
+  password. Their login can ask for one after the password: JobCopilot has the code sent, enters it and goes on. SuccessFactors shows its privacy statement in a window, which is accepted like a box to tick.
 - **Order:** the page that is open is used first. If the login is not known, JobCopilot goes to the sign-up; if the site
   says that there is an account, to the login. Each is tried once. A site that refuses the login is not tried again, on
   any day, until the user saves the login again, so that no account gets locked.
@@ -267,7 +267,10 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **Codes and confirmation links** (`core/mail_code.py`): read from the user's Gmail, read-only, if it is the same address.
   Only emails count that came after the site was asked, and whose sender belongs to the very site that asks: the same
   registered address, the mail address of its system, or the employer on such a system. Otherwise a page could ask for
-  a code that opens another account of the user. A link must lead back to the same host. Codes sent to a phone, and
+  a code that opens another account of the user. Microsoft sends the codes of all companies that use its login from one
+  address, so such an email must also name the company or the login's own address. A code that is not certain is not
+  used; the user is told which email it may be. If they type the code first, JobCopilot stops waiting for the email.
+  A link must lead back to the same host. Codes sent to a phone, and
   codes that confirm the sending of an application, are for the user.
 - A visible check for robots on such a page is for the user. Everything else is filled in by then.
 - `site_accounts` keeps where the login was used and which accounts were created. The Accounts page shows it.

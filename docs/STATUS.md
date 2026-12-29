@@ -192,6 +192,8 @@ weekday there may be more, so count again before deciding:
   question. It also looks for the company's confirmation in Gmail. Tried read-only on ten real pages (Greenhouse, Lever,
   Ashby, Workable, Workday, SmartRecruiters, Accenture): nine ended ones were recognised, the open one was left alone.
   None of 1,689 texts of open jobs was taken for a closed one.
+- 2026-12-30: **Codes from Microsoft's logins**, as at Accenture. JobCopilot now presses "Send verification code", finds
+  the email from Microsoft's shared address if it names the company, enters the code and continues.
 - 2026-12-29: **First real account made by JobCopilot**, on a company's Workday, started by the user, and the application
   sent by them. From what they had to type there: state and field of study now come from the resume and profile, names
   match with and without accents, a short fact in a large box counts for every company, and a box that adds one skill
