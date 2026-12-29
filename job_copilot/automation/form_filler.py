@@ -13,16 +13,23 @@ from job_copilot.automation.click_guard import (
     choose_option,
     close_list,
     open_list,
+    press_choice,
     submissions_blocked,
 )
 from job_copilot.automation.form_reader import Field, read_form
-from job_copilot.core.answers import AnswerBook, Unknown, is_personal
+from job_copilot.core.answers import AnswerBook, Unknown, is_closed, is_personal
+from job_copilot.core.ranges import NUMBER, fits
 from job_copilot.core.text import contains_phrase, normalise
 
 ACTION_TIMEOUT_MS = 3000
 LIST_WAIT_SECONDS = 3
+PLACES_WAIT_SECONDS = 8  # looked up on a server while the user types
 # Some sites read the uploaded resume and fill in fields themselves.
 UPLOAD_WAIT_MS = 2000
+READING_WAIT_SECONDS = 20
+_READING = re.compile(
+    r"\b(?:analy[sz]ing|parsing|reading|scanning|processing) (?:your |the )?(?:resume|cv)\b", re.I
+)
 SETTLE_MS = 300
 
 
@@ -54,14 +61,16 @@ def fill_form(
             filled = [f for f in uploads if _upload(f, resume, book.full_name)]
             if filled:
                 page.wait_for_timeout(UPLOAD_WAIT_MS)
+                _wait_until_read(page)
 
         left: list[Field] = []
         done = {field.question for field in filled}
         fields = read_form(page)
         typed = [f for f in fields if not f.value and f.kind not in ("file", "checkbox")]
         book.prepare([f.question for f in typed], company)
-        # Longer texts are in the user's own words, so there is nothing to work out.
-        short = [f for f in typed if f.kind != "long_text"]
+        # Longer texts are in the user's own words, so there is nothing to work out. But some
+        # forms give every question a large box.
+        short = [f for f in typed if f.kind != "long_text" or is_closed(f.question)]
         book.work_out([Unknown(f.question, tuple(f.options)) for f in short], company)
         for field in fields:
             if field.value or (field.kind == "file" and field.question in done):
@@ -89,6 +98,14 @@ def fill_form(
         blank = {f.question for f in read_form(page) if not f.value and f.kind != "file"}
     left += [f for f in filled if f.question in blank]
     return FillResult([f for f in filled if f.question not in blank], left)
+
+
+def _wait_until_read(page: Page) -> None:
+    """What is typed while the site still reads the resume could be replaced."""
+    deadline = time.monotonic() + READING_WAIT_SECONDS
+    with contextlib.suppress(Error):
+        while _READING.search(page.locator("body").inner_text()) and time.monotonic() < deadline:
+            page.wait_for_timeout(SETTLE_MS)
 
 
 def is_resume_upload(field: Field) -> bool:
@@ -139,16 +156,19 @@ def _enter(field: Field, answers: list[str]) -> bool:
             return False
         return bool(value)
     if field.kind == "select":
-        choice = _match(answers, field.options)
+        choice = _match(answers, field.options, field.question)
         if choice is None:
             return False
         element.select_option(label=field.options[choice], timeout=ACTION_TIMEOUT_MS)
         return True
-    if field.kind == "radio":
-        choice = _match(answers, field.options)
+    if field.kind in ("radio", "buttons"):
+        choice = _match(answers, field.options, field.question)
         if choice is None:
             return False
-        _radio(element, choice).check(timeout=ACTION_TIMEOUT_MS)
+        if field.kind == "radio":
+            _radio(element, choice).check(timeout=ACTION_TIMEOUT_MS)
+        else:
+            press_choice(_neighbour(element, choice))
         return True
     if field.kind in ("combobox", "list"):
         return any(_pick_from_list(field, answer) for answer in answers)
@@ -168,7 +188,7 @@ _SAME_CHOICE = (
 )
 
 
-def _match(answers: list[str], options: list[str]) -> int | None:
+def _match(answers: list[str], options: list[str], question: str = "") -> int | None:
     names = [normalise(option) for option in options]
     wanted = [normalise(answer) for answer in answers]
     for answer in wanted:
@@ -178,6 +198,13 @@ def _match(answers: list[str], options: list[str]) -> int | None:
         alike = [n for n, name in enumerate(names) if _is_same_choice(answer, name)]
         if len(alike) == 1:
             return alike[0]
+    if len(options) > 1 and all(NUMBER.search(option) for option in options):
+        ranges = tuple(options)
+        for answer in answers:
+            # "1" is in "1-3 years", if the other choices are clearly different.
+            if NUMBER.search(answer):
+                inside = [n for n, o in enumerate(options) if fits(o, question, answer, ranges)]
+                return inside[0] if len(inside) == 1 else None
     return None
 
 
@@ -204,13 +231,26 @@ def _radio(first: ElementHandle, index: int) -> ElementHandle:
     return handle
 
 
+def _neighbour(first: ElementHandle, index: int) -> ElementHandle:
+    button = first.evaluate_handle(
+        """(el, index) => [...el.parentElement.children]
+          .filter(e => e.matches('button[aria-pressed]'))[index]""",
+        index,
+    ).as_element()
+    if button is None:
+        raise Error("The choice disappeared")
+    return button
+
+
 def _pick_from_list(field: Field, answer: str) -> bool:
     """Open a list, type into it if it can be searched, and choose the one entry that fits."""
     element, wanted = field.element, normalise(answer)
     open_list(element)
     if field.kind == "combobox":
         element.fill(answer, timeout=ACTION_TIMEOUT_MS)
-    deadline = time.monotonic() + LIST_WAIT_SECONDS
+    finds_places = element.evaluate("el => el.matches('.location-input')")
+    wait = PLACES_WAIT_SECONDS if finds_places else LIST_WAIT_SECONDS
+    deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
         shown = [option for option in _open_options(field) if option.is_visible()]
         texts = [option.inner_text() for option in shown]
@@ -221,7 +261,7 @@ def _pick_from_list(field: Field, answer: str) -> bool:
             close = [name for name in close if name in exact] or close
         if wanted.startswith("+"):  # a country remembered by its phone code
             close = [name for name in options if name.endswith(f" {wanted}")]
-        if not close and (index := _match([answer], texts)) is not None:
+        if not close and (index := _match([answer], texts, field.question)) is not None:
             close = [normalise(texts[index])]
         if name := wanted if wanted in options else close[0] if len(close) == 1 else None:
             choose_option(options[name])
@@ -242,4 +282,5 @@ def _open_options(field: Field) -> list[ElementHandle]:
         "el => el.getAttribute('aria-controls') || el.getAttribute('aria-owns')"
     )
     scope = f'[id="{list_id}"] ' if list_id and '"' not in list_id else ""
-    return field.frame.locator(f"{scope}[role=option]").element_handles()
+    wanted = f"{scope}[role=option]" if scope else "[role=option], .dropdown-location"
+    return field.frame.locator(wanted).element_handles()

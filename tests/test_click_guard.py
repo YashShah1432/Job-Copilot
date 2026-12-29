@@ -16,6 +16,7 @@ from job_copilot.automation.click_guard import (
     decline_cookies,
     open_form,
     open_list,
+    press_choice,
     submissions_blocked,
     upload_with_button,
 )
@@ -297,3 +298,22 @@ def test_a_button_can_take_the_resume(
     assert upload_with_button(page, file) is is_pressed
     assert clicks(page) == int(is_pressed)
     assert page.evaluate("window.file || ''") == ("Asha_Resume.pdf" if is_pressed else "")
+
+
+def test_only_yes_and_no_of_a_question_can_be_pressed(site: Callable[..., Page]) -> None:
+    button = "<button type={} aria-pressed=false>{}</button>"
+    page = site(
+        {
+            URL: "<div role=group>"
+            + button.format("button", "Yes")
+            + button.format("button", "Submit")
+            + button.format("submit", "Yes")
+            + "</div>"
+            + button.format("button", "Yes")
+        }
+    )
+    allowed, *others = page.locator("button").element_handles()
+    press_choice(allowed)
+    for other in others:
+        with pytest.raises(UnsafeClickError):
+            press_choice(other)

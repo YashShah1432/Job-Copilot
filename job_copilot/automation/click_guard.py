@@ -37,9 +37,11 @@ _DESCRIBE_BUTTON = """el => ({
   hints: [el.getAttribute('aria-label') || '', el.title || '', el.id || '', el.name || ''],
   submits: Boolean(el.form) && el.type === 'submit',
 })"""
-_IS_PLAIN_OPTION = """el => el.getAttribute('role') === 'option'
+_IS_PLAIN_OPTION = """el => el.matches('[role=option], .dropdown-results > .dropdown-location')
   && !el.closest('button, a, input, [role=button], [role=link]')"""
-_IS_SEARCH_BOX = """el => el.matches('input[role=combobox]')
+_IS_CHOICE = """el => el.matches('[role=group] > button[type=button][aria-pressed]')
+  && /^(yes|no)$/i.test(el.innerText.trim())"""
+_IS_SEARCH_BOX = """el => el.matches('input[role=combobox], input.location-input')
   && ['text', 'search'].includes(el.type) && !el.closest('button, a, [role=button], [role=link]')"""
 _IS_LIST_BUTTON = "el => el.matches('button[type=button][aria-haspopup=listbox]')"
 _DESCRIBE_WAY_IN = """el => ({
@@ -85,7 +87,8 @@ _ACCOUNT_LINKS = {
     "sign_up": r"(?:new user |not registered(?: yet)? |don t have an account(?: yet)? )?"
     rf"(?:create {_ACCOUNT}(?:account|profile)|sign ?up|register)(?: now| here| for free)?",
     "with_password": r"(?:sign ?in|log ?in|continue) with (?:e ?mail(?: address)?|(?:a )?password)"
-    r"|use (?:a )?password(?: instead)?",
+    r"|use (?:a )?password(?: instead)?"
+    r"|(?:use|try|with) (?:your |an )?e ?mail(?: address| id)?(?: instead)?",
 }
 _SENDS_APPLICATION = re.compile(r"\b(?:submit|send|complete|finish)\b.*\bapplication\b|^apply\b")
 # Looks at what is around the fields of a login. Nothing there may belong to an application.
@@ -332,6 +335,14 @@ def choose_option(option: ElementHandle) -> None:
     if not option.evaluate(_IS_PLAIN_OPTION):
         raise UnsafeClickError("Not a list option")
     option.click()
+
+
+def press_choice(button: ElementHandle) -> None:
+    """Press the Yes or No that answers a question, unless it already is."""
+    if not button.evaluate(_IS_CHOICE):
+        raise UnsafeClickError("Not a choice")
+    if button.get_attribute("aria-pressed") != "true":
+        button.click()
 
 
 @contextlib.contextmanager

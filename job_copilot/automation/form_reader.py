@@ -10,12 +10,16 @@ from playwright.sync_api import ElementHandle, Error, Frame, Page
 from job_copilot.core.job_url import ATS_DOMAINS, employer_host, identify_site
 from job_copilot.core.text import plain
 
-type Kind = Literal["text", "long_text", "select", "radio", "checkbox", "combobox", "list", "file"]
+type Kind = Literal[
+    "text", "long_text", "select", "radio", "buttons", "checkbox", "combobox", "list", "file"
+]
 
 _FIELDS = "input, textarea, select"
 # Workday asks many questions with a button that opens a list. Elsewhere such a button is often a
 # menu, so it only counts there.
 _LIST_BUTTONS = ("workday",)
+# Ashby asks yes or no with two buttons that stay pressed.
+_YES_NO_BUTTONS = "[role=group] > button[type=button][aria-pressed]"
 # On these sites everything outside a pop-up is a search box.
 _POPUP_ONLY = ("linkedin", "naukri")
 
@@ -71,14 +75,21 @@ _DESCRIBE = r"""el => {
         || !seen.checkVisibility({visibilityProperty: true, opacityProperty: !choice})) return null;
   }
 
-  const kind = tag === 'button' ? 'list' : tag === 'select' ? 'select'
+  const pressable = tag === 'button' && el.hasAttribute('aria-pressed')
+    ? [...el.parentElement.children].filter(e => e.matches('button[aria-pressed]')) : [];
+  const isYesNo = pressable.map(e => e.innerText.trim().toLowerCase()).join() === 'yes,no';
+  if (pressable.length && !isYesNo) return null;  // a toolbar, for example
+  // On Lever, a list of places appears below while the user types.
+  const findsPlaces = el.matches('.location-input')
+    && el.parentElement.querySelector('.dropdown-results');
+  const kind = isYesNo ? 'buttons' : tag === 'button' ? 'list' : tag === 'select' ? 'select'
     : tag === 'textarea' ? 'long_text'
-    : el.getAttribute('role') === 'combobox' ? 'combobox'
+    : el.getAttribute('role') === 'combobox' || findsPlaces ? 'combobox'
     : ['radio', 'checkbox', 'file'].includes(type) ? type : 'text';
   const group = kind === 'radio' && el.name
     ? [...root.querySelectorAll('input[type=radio]')]
         .filter(other => other.name === el.name && other.form === el.form)
-    : [el];
+    : isYesNo ? pressable : [el];
   const labelledBy = e => byId(e?.getAttribute('aria-labelledby'));
   const ownLabel = e => lines(e.labels?.[0]?.innerText)[0] || lines(labelledBy(e))[0]
     || lines(e.getAttribute('aria-label'))[0] || '';
@@ -93,20 +104,25 @@ _DESCRIBE = r"""el => {
   const isSame = kind === 'radio' && group.length > 1 && new Set(names).size === 1;
   const options = isSame ? group.map(e => beside(e) || e.value)
     : kind === 'radio' ? group.map((e, i) => names[i] || e.value)
+    : isYesNo ? group.map(e => e.innerText.trim())
     : kind === 'select' ? [...el.options].filter(o => o.value).map(o => o.text.trim()) : [];
 
-  let question = kind === 'radio' ? '' : ownLabel(el);
+  let question = isYesNo ? lines(labelledBy(el.parentElement))[0] || ''
+    : kind === 'radio' ? '' : ownLabel(el);
+  let around = null;  // where the question was found, if the field has no label of its own
   const isComponent = root !== document;
-  for (let box = above(el); !question && box; box = above(box)) {
+  for (let box = above(isYesNo ? el.parentElement : el); !question && box; box = above(box)) {
     if (box === document.body) break;
     // Text beside another field belongs to that field.
     if ((isComponent ? fieldsIn(box) : [...box.querySelectorAll(inputs)])
-        .some(e => !group.includes(e) && !e.closest('[aria-hidden=true]'))) break;
+        .some(e => !group.includes(e) && !e.closest('[aria-hidden=true]')
+          && !(isYesNo && el.parentElement.contains(e)))) break;
     if (!isComponent && !group.every(e => box.contains(e))) continue;
     const choices = [...options, ...[...box.querySelectorAll('option')].map(o => o.text.trim())];
     question = lines(labelledBy(box))[0]
       || lines(box.innerText).find(line => !choices.includes(line))
       || (box.shadowRoot && lines(box.getAttribute('label'))[0]) || '';
+    if (question) around = box;
   }
   question ||= el.placeholder || (isSame && names[0]) || '';
   if (!question && kind === 'select' && options.length && options.every(o => /^\+\d/.test(o)))
@@ -118,14 +134,21 @@ _DESCRIBE = r"""el => {
       && !/resume|cv|photo|picture|image|letter|certificate|mark ?sheet|transcript/i.test(question))
     question = `Resume: ${question}`;
 
+  // The star can also be drawn by the style of the label.
+  const drawn = e => e ? getComputedStyle(e, '::before').content
+    + getComputedStyle(e, '::after').content : '';
+  const choiceLabels = group.flatMap(e => [...(e.labels || [])]);
+  const titles = around ? [...around.querySelectorAll('label, legend')]
+    .filter(e => !choiceLabels.includes(e)) : kind === 'radio' ? [] : [el.labels?.[0]];
   const starred = /[*✱]/.test(question + (el.labels?.[0]?.innerText || '')
-    + labelledBy(el) + labelledBy(el.closest('[role=group]')));
+    + labelledBy(el) + labelledBy(el.closest('[role=group]')) + titles.map(drawn).join(''));
   const picked = el.closest('[class*=control]')
     ?.querySelector('[class*=single-value], [class*=singleValue]');
   const shown = el.innerText?.trim() || '';
   const value = kind === 'list' ? (/^select one$/i.test(shown) ? '' : shown)
     : kind === 'select' ? (el.value && el.selectedOptions[0]?.text.trim() || '')
     : kind === 'radio' ? options[group.findIndex(e => e.checked)] || ''
+    : isYesNo ? options[group.findIndex(e => e.getAttribute('aria-pressed') === 'true')] || ''
     : kind === 'checkbox' ? (el.checked ? 'yes' : '')
     : kind === 'file' ? el.files[0]?.name || ''
     : kind === 'combobox' ? picked?.innerText.trim() || el.value : el.value;
@@ -154,7 +177,7 @@ class Field:
 
 
 def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
-    """Every question the user can see, in page order. A group of radio buttons is one question.
+    """Every question the user can see, in page order. A group of choices is one question.
 
     If a pop-up asks questions, only those count, not the page behind it, unless `everywhere`.
     """
@@ -166,7 +189,7 @@ def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
         with contextlib.suppress(Error):
             buttons = ", button[type=button][aria-haspopup=listbox]"
             has_list_buttons = identify_site(frame.url) in _LIST_BUTTONS
-            wanted = _FIELDS + buttons * has_list_buttons
+            wanted = f"{_FIELDS}, {_YES_NO_BUTTONS}" + buttons * has_list_buttons
             for element in frame.locator(wanted).element_handles():
                 about = element.evaluate(_DESCRIBE)
                 if about is None or not about["first"]:

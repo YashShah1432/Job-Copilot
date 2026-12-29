@@ -19,6 +19,7 @@ from job_copilot.automation.form_filler import fill_form, is_resume_upload
 from job_copilot.automation.form_reader import read_form
 from job_copilot.browser_commands import PRACTICE_FORM
 from job_copilot.core.answers import AnswerBook, Known, Unknown
+from tests.resume_data import RESUME
 from tests.test_answers import CONTACT, PROFILE
 
 URL = "https://jobs.example.com/apply"
@@ -721,3 +722,129 @@ def test_corrections_are_learned(site: Callable[..., Page], book: AnswerBook) ->
 
 def db_rows(book: AnswerBook) -> dict[str, str]:
     return dict(book._conn.execute("SELECT question, answer FROM qa_memory").fetchall())
+
+
+def _yes_no(question: str, name: str) -> str:
+    """As on Ashby: two buttons, a box nobody sees, and a star that only the style draws."""
+    button = (
+        '<button type=button aria-pressed=false onclick="[...this.parentElement.children]'
+        ".forEach(b => b.setAttribute('aria-pressed', b === this))\">"
+    )
+    return (
+        "<style>.required::after { content: '*' } .none { width: 0; height: 0; opacity: 0 }</style>"
+        f"<div><label class=required for={name}>{question}</label><div role=group>{button}Yes"
+        f"</button>{button}No</button><input type=checkbox class=none name={name}></div></div>"
+    )
+
+
+def test_yes_and_no_buttons_are_read_pressed_and_learned(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    book.remember("Are you willing to relocate?", "No")
+    form = _yes_no("Are you willing to relocate?", "one") + _yes_no("Can you work nights?", "two")
+    toolbar = (
+        "<p>Text</p><div role=group><button type=button aria-pressed=false>Bold</button></div>"
+    )
+    page = site({URL: f"{form}{toolbar}<button type=submit>Submit Application</button>"})
+    first, second = read_form(page)
+    assert (first.question, first.kind, first.options) == (
+        "Are you willing to relocate?",
+        "buttons",
+        ["Yes", "No"],
+    )
+    assert first.required
+    typed = Typed(page, [first, second])
+    result = fill_form(page, book, "Acme", None)
+    assert [f.question for f in result.filled] == ["Are you willing to relocate?"]
+    pressed = "all => all.map(b => b.getAttribute('aria-pressed'))"
+    buttons = page.locator("[role=group] > button")
+    assert buttons.evaluate_all(pressed) == ["false", "true", "false", "false", "false"]
+    fill_form(page, book, "Acme", None)  # pressing it again could take the answer back
+    assert buttons.evaluate_all(pressed)[1] == "true"
+    page.get_by_role("button", name="Yes").nth(1).click()
+    typed.look()
+    typed.remember(book, "Acme")
+    assert book.find("Can you work nights?") == ["Yes"]
+
+
+def test_a_place_is_picked_from_the_list_below(
+    site: Callable[..., Page], db: sqlite3.Connection
+) -> None:
+    form = """<label>Current location <div><input class=location-input id=location-input>
+      <input type=hidden id=picked><div><div class=dropdown-results></div></div></div></label>
+      <script>
+        const [box, picked] = document.querySelectorAll('input');
+        const list = document.querySelector('.dropdown-results');
+        box.addEventListener('input', () => setTimeout(() => {
+          list.innerHTML = box.value ? ['Pune, Maharashtra, IND', 'Pune, Phungyar, Manipur, IND',
+            'Puna, Una, IND'].map(t => `<div class=dropdown-location>${t}</div>`).join('') : '';
+          for (const e of list.children) e.onclick = () => {
+            box.value = picked.value = e.innerText; list.innerHTML = ''; };
+        }, 300));
+        box.addEventListener('blur', () => { if (!picked.value) box.value = ''; });
+      </script>"""
+    page = site({URL: form})
+    [field] = read_form(page)
+    assert field.kind == "combobox"
+    resume = RESUME.model_copy(deep=True)
+    resume.experience[0].location = "Pune, Maharashtra"
+    result = fill_form(page, AnswerBook(db, CONTACT, PROFILE, resume=resume), "Acme", None)
+    assert [f.question for f in result.filled] == ["Current location"]
+    assert page.locator("#picked").input_value() == "Pune, Maharashtra, IND"
+
+
+@pytest.mark.parametrize(
+    ("options", "picked"),
+    [
+        (["1-3", "3-5", "5+"], "1-3"),
+        (["Less than 1 year", "1 to 2 years", "3 or more years"], "1 to 2 years"),
+        (["0-1", "1-2", "2+"], None),  # it could be either
+        (["1 year or less", "2 to 4 years"], "1 year or less"),
+        (["1 year or less", "2 years or less"], None),
+        (["Fresher", "Experienced"], None),
+    ],
+)
+def test_a_number_is_found_in_a_range(
+    site: Callable[..., Page], book: AnswerBook, options: list[str], picked: str | None
+) -> None:
+    choices = "".join(f"<option>{o}</option>" for o in ["", *options])
+    label = "Total years of experience"
+    page = site(
+        {URL: f"<label>{label} <select><option value=''></option>{choices}</select></label>"}
+    )
+    result = fill_form(page, book, "Acme", None)
+    assert bool(result.filled) is bool(picked)
+    assert page.locator("select").input_value() == (picked or "")
+
+
+def test_it_waits_until_the_site_has_read_the_resume(
+    site: Callable[..., Page], book: AnswerBook, resume: Path
+) -> None:
+    page = site(
+        {
+            URL: """<label>Resume/CV <input type=file onchange="go()"></label><p id=note></p>
+      <label>Full name <input id=name></label><script>function go() {
+        note.innerText = 'Analyzing resume...';
+        const box = document.getElementById('name');
+        setTimeout(() => { note.innerText = 'Success'; box.value = ''; }, 3500); }</script>"""
+        }
+    )
+    fill_form(page, book, "Acme", resume)
+    assert page.locator("#name").input_value() == "Asha Rao"
+
+
+def test_a_short_question_with_a_large_box_is_worked_out(
+    site: Callable[..., Page], db: sqlite3.Connection
+) -> None:
+    asked: list[str] = []
+
+    def work_out(questions: list[Unknown], known: list[Known]) -> dict[str, str]:
+        asked.extend(q.question for q in questions)
+        return {"Are you open to relocating to Pune?": "Yes"}
+
+    book = AnswerBook(db, CONTACT, PROFILE, work_out=work_out)
+    form = "<label>{} <textarea></textarea></label>"
+    page = site({URL: form.format("Are you open to relocating to Pune?") + form.format("Why us?")})
+    result = fill_form(page, book, "Acme", None)
+    assert asked == ["Are you open to relocating to Pune?"]
+    assert [f.to_check for f in result.filled] == ["Are you open to relocating to Pune?: Yes"]
