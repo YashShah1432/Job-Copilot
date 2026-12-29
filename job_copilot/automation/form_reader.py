@@ -151,10 +151,10 @@ class Field:
     element: ElementHandle
 
 
-def read_form(page: Page) -> list[Field]:
+def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
     """Every question the user can see, in page order. A group of radio buttons is one question.
 
-    If a pop-up asks questions, only those count, not the page behind it.
+    If a pop-up asks questions, only those count, not the page behind it, unless `everywhere`.
     """
     fields = []
     for frame in page.frames:
@@ -182,6 +182,8 @@ def read_form(page: Page) -> list[Field]:
                         element=element,
                     )
                 )
+    if everywhere:
+        return fields
     if identify_site(page.url) in _POPUP_ONLY:
         return [f for f in fields if f.in_popup]
     # Checkboxes alone are most likely a cookie notice.

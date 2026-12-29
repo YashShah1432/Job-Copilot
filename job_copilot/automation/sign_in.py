@@ -1,0 +1,395 @@
+"""Get past a login page with the login the user saved, creating an account where there is none.
+
+The password and the emailed codes are typed here and nowhere else. They are never logged.
+"""
+
+import contextlib
+import re
+import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Protocol
+from urllib.parse import urlsplit
+
+from playwright.sync_api import BrowserContext, ElementHandle, Error, Page
+
+from job_copilot.automation.account_page import AccountForm, AccountPage, read_account_form
+from job_copilot.automation.assistant import RunState, find_problem
+from job_copilot.automation.browser import current_page
+from job_copilot.automation.click_guard import (
+    accept_terms,
+    follow_account_link,
+    send_account_form,
+)
+from job_copilot.automation.form_filler import fill_form
+from job_copilot.core.answers import AnswerBook
+from job_copilot.core.application_email import EmailError
+from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
+from job_copilot.core.mail_code import find_code, find_link
+from job_copilot.core.mailbox import Mail
+from job_copilot.core.site_login import (
+    AccountState,
+    SiteAccounts,
+    SiteLogin,
+    is_for_other_account,
+    is_known_system,
+)
+
+MAX_PAGES = 12
+MAX_CODES = 2
+ANSWER_WAIT_SECONDS = 20
+MAIL_WAIT_SECONDS = 120
+MAIL_PAUSE_MS = 4000
+STEADY_LOOKS = 4
+LOOK_MS = 400
+TYPING_TIMEOUT_MS = 3000
+# The clocks of this computer and of Gmail can differ a little.
+CLOCK_DIFFERENCE = timedelta(seconds=30)
+# A code that was asked for before JobCopilot looked at the page.
+RECENT = timedelta(minutes=3)
+
+_WANTS_LINK = re.compile(
+    r"\b(?:verify|confirm|activate|validate) (?:your |the )?(?:candidate )?(?:e-?mail|account)"
+    r"|\b(?:verification|activation|confirmation) (?:link|e-?mail)"
+    r"|\bcheck your (?:e-?mail|inbox)",
+    re.IGNORECASE,
+)
+_ACCOUNT_EXISTS = re.compile(
+    r"already (?:exists?|registered|in use|have an account|been (?:used|registered|taken))"
+    r"|e-?mail (?:address )?is (?:already )?(?:taken|registered|in use)|account exists",
+    re.IGNORECASE,
+)
+_BY_PHONE = re.compile(
+    r"\b(?:sms|text message|whats ?app|authenticator|(?:mobile|phone)(?: number)?)\b", re.I
+)
+_CAPTCHA = re.compile(
+    r"recaptcha/(?:api2|enterprise)/(?:anchor|bframe)|hcaptcha\.com|challenges\.cloudflare\.com"
+    r"|arkoselabs\.com|funcaptcha",
+    re.IGNORECASE,
+)
+_BY_EMAIL = re.compile(r"\be-?mail\b|@", re.IGNORECASE)
+
+
+class NewMail(Protocol):
+    def since(self, moment: datetime) -> list[Mail]: ...
+
+
+@dataclass
+class _Site:
+    """What was already tried at one address. Nothing is tried again and again."""
+
+    done: set[str] = field(default_factory=set)
+    codes: int = 0
+    asked_at: datetime | None = None
+    is_refused: bool = False
+    # Whether the site said that there is an account, or confirmed the new one.
+    has_account: bool = False
+    is_created: bool = False
+
+
+def _is_login(page: Page) -> bool:
+    return find_problem(page) is RunState.PAUSED_LOGIN
+
+
+@dataclass
+class SignIn:
+    login: SiteLogin
+    accounts: SiteAccounts
+    # Knows what a sign-up asks for besides the email address and the password.
+    book: AnswerBook | None
+    # Whether to type the login at an address that is not known, as the user says.
+    may_use_at: Callable[[str], bool]
+    # Opens the user's mail, or None if it is not connected.
+    open_mail: Callable[[], AbstractContextManager[NewMail]] | None
+    say: Callable[[str], None]
+    # Raises if the user pressed Stop.
+    check: Callable[[], None] = lambda: None
+    company: str = ""
+    _sites: dict[str, _Site] = field(default_factory=dict)
+    _used_mails: set[str] = field(default_factory=set)
+
+    def __call__(
+        self, context: BrowserContext, is_login: Callable[[Page], bool] = _is_login
+    ) -> bool:
+        """Work through the login that is open. Returns whether the way is free now."""
+        went_on = False
+        for _ in range(MAX_PAGES):
+            self.check()
+            page = current_page(context)
+            form = _steady_form(page) if went_on else read_account_form(page)
+            needs_login = is_login(page)
+            if find_problem(page) is RunState.PAUSED_BLOCKED:
+                return False
+            # On a portal, only its login is meant and not a form that asks for an email.
+            is_other = form is None or identify_site(page.url) in PORTAL_DOMAINS
+            if not needs_login and is_other and not self._waits_for_link(page, form):
+                break
+            try:
+                if not self._go_on(context, page, form):
+                    return False
+            except Error as error:
+                if "closed" in error.message:
+                    raise
+                self.say("The login page did not react as expected.")
+                return False
+            went_on = True
+        else:
+            return False
+        if went_on:
+            self._record()
+        return went_on
+
+    def _go_on(self, context: BrowserContext, page: Page, form: AccountForm | None) -> bool:
+        """Take one step. Returns whether to look again."""
+        parts = urlsplit(page.url)
+        is_safe = parts.scheme == "https" or parts.hostname in ("localhost", "127.0.0.1")
+        if not is_safe or is_for_other_account(page.url):
+            return False
+        host = employer_host(page.url)
+        site = self._sites.setdefault(host, _Site())
+        if self._waits_for_link(page, form):
+            return self._confirm_by_link(context, page, site)
+        before = _state(page)
+        if form is None:
+            moved = self._once(site, "with_password") and follow_account_link(page, "with_password")
+        elif form.kind is AccountPage.CODE:
+            moved = self._enter_code(page, form, site)
+        elif form.kind is AccountPage.EMAIL:
+            # Going on from such a page can already create an account, if it has terms to accept.
+            may_use = not form.terms or self._may_use(page.url, host, site)
+            moved = may_use and self._once(site, form.kind) and self._send(page, form, site)
+        else:
+            may_use = self._may_use(page.url, host, site)
+            moved = may_use and self._log_in_or_sign_up(page, form, site, host)
+        if moved:
+            _wait_for_answer(context, page, before)
+        return moved
+
+    def _log_in_or_sign_up(self, page: Page, form: AccountForm, site: _Site, host: str) -> bool:
+        may_create = self._may_create_at(page.url)
+        if form.kind is AccountPage.LOG_IN:
+            if self._once(site, form.kind):
+                return self._send(page, form, site)
+            may_create = may_create and not site.has_account
+            if may_create and AccountPage.SIGN_UP not in site.done:
+                return follow_account_link(page, "sign_up", form.passwords[0])
+            return self._was_refused(host)
+
+        if AccountPage.SIGN_UP in site.done and _ACCOUNT_EXISTS.search(_text(page)):
+            site.has_account, site.is_created = True, False
+        is_known = self.accounts.state(host) in (AccountState.USED, AccountState.CREATED)
+        if site.has_account or is_known or not may_create:
+            if AccountPage.LOG_IN not in site.done:
+                return follow_account_link(page, "log_in", form.passwords[0])
+            return self._was_refused(host)
+        if self._once(site, form.kind):
+            site.is_created = True
+            return self._send(page, form, site)
+        self.say(f"{host} did not create the account. Its page says why.")
+        return False
+
+    def _was_refused(self, host: str) -> bool:
+        """Trying a wrong password again and again would lock the account."""
+        self.accounts.record(host, self.login.email, AccountState.REFUSED)
+        self.say(f"{host} did not accept your saved login. Log in there yourself this time.")
+        return False
+
+    def _may_create_at(self, url: str) -> bool:
+        return self.login.creates_accounts and identify_site(url) not in PORTAL_DOMAINS
+
+    def _send(self, page: Page, form: AccountForm, site: _Site) -> bool:
+        """Fill in the form and press its button."""
+        if form.kind is AccountPage.SIGN_UP and self.book:
+            fill_form(page, self.book, self.company, None)  # the name, for example
+        if form.kind is not AccountPage.LOG_IN and self._may_create_at(page.url):
+            for box in form.terms:
+                accept_terms(box)
+        if form.email:
+            _type(form.email, self.login.email)
+        for password in form.passwords:
+            _type(password, self.login.password)
+        if _shows_captcha(page):
+            self.say("Your saved login is filled in. Do the check for robots, then go on.")
+            return False
+        site.asked_at = datetime.now(UTC)
+        if send_account_form(form.kind, form.fields):
+            return True
+        self.say("Your saved login is filled in, but its button has to be pressed by you.")
+        return False
+
+    def _enter_code(self, page: Page, form: AccountForm, site: _Site) -> bool:
+        if site.codes >= MAX_CODES:
+            self.say("The site did not accept the code from your email.")
+            return False
+        site.codes += 1
+        text = _text(page)
+        if _BY_PHONE.search(text) and not _BY_EMAIL.search(text):
+            self.say("The code goes to your phone, so you have to type it.")
+            return False
+        self.say("Waiting for the code in your Gmail.")
+        code = self._from_mail(
+            page, site, lambda mails: find_code(mails, page.url, self.company, form.length)
+        )
+        if not code:
+            return False
+        if len(form.code) > 1:
+            for box, character in zip(form.code, code, strict=True):
+                _type(box, character, leave=False)
+        else:
+            _type(form.code[0], code, leave=False)
+        before = _state(page)
+        page.wait_for_timeout(LOOK_MS * 2)  # some pages go on as soon as the code is complete
+        if _state(page) == before:
+            send_account_form(form.kind, form.fields)
+        self.say("Entered the code from your email.")
+        return True
+
+    def _waits_for_link(self, page: Page, form: AccountForm | None) -> bool:
+        """Some sites only let a new account in after a link in an email was opened."""
+        site = self._sites.get(employer_host(page.url))
+        if site is None or not site.is_created or "link" in site.done:
+            return False
+        text = "" if form and form.kind is AccountPage.CODE else _text(page)
+        return bool(_WANTS_LINK.search(text)) and not _ACCOUNT_EXISTS.search(text)
+
+    def _confirm_by_link(self, context: BrowserContext, page: Page, site: _Site) -> bool:
+        site.done.add("link")
+        self.say("Waiting for the email that confirms your new account.")
+        link = self._from_mail(page, site, lambda mails: find_link(mails, page.url, self.company))
+        if not link:
+            return False
+        tab = context.new_page()
+        try:
+            tab.goto(link, wait_until="domcontentloaded")
+            tab.wait_for_timeout(LOOK_MS * STEADY_LOOKS)
+        finally:
+            tab.close()
+        self.say("Confirmed your email address with the link in the email.")
+        site.has_account = True
+        site.done.discard(AccountPage.LOG_IN)  # it can only work now
+        page.reload(wait_until="domcontentloaded")
+        return True
+
+    def _from_mail(
+        self, page: Page, site: _Site, find: Callable[[list[Mail]], str | None]
+    ) -> str | None:
+        """What `find` finds in the emails that came since the site was asked."""
+        if self.open_mail is None:
+            self.say(f"The Gmail of {self.login.email} is not connected, so its codes stay unread.")
+            return None
+        since = (site.asked_at or datetime.now(UTC) - RECENT) - CLOCK_DIFFERENCE
+        deadline = time.monotonic() + MAIL_WAIT_SECONDS
+        try:
+            with self.open_mail() as inbox:
+                while True:
+                    mails = [m for m in inbox.since(since) if m.message_id not in self._used_mails]
+                    if found := find(mails):
+                        self._used_mails |= {mail.message_id for mail in mails}
+                        return found
+                    if time.monotonic() > deadline:
+                        break
+                    self.check()
+                    page.wait_for_timeout(MAIL_PAUSE_MS)
+        except EmailError as error:
+            self.say(str(error))
+            return None
+        self.say("No email with it arrived that is certain to be from this site.")
+        return None
+
+    def _may_use(self, url: str, host: str, site: _Site) -> bool:
+        if site.is_refused:
+            return False
+        state = self.accounts.state(host)
+        if state is AccountState.REFUSED:
+            site.is_refused = True
+            self.say(
+                f"{host} did not accept your saved login before, so it is not tried again. "
+                "Save it again on the Accounts page to try it once more."
+            )
+            return False
+        if is_known_system(url) or not self.login.asks_first or state:
+            return True
+        if not self.may_use_at(host):
+            site.is_refused = True
+            return False
+        self.accounts.record(host, self.login.email, AccountState.ALLOWED)
+        return True
+
+    def _record(self) -> None:
+        for host, site in self._sites.items():
+            if site.codes or site.done & {AccountPage.LOG_IN, AccountPage.SIGN_UP}:
+                state = AccountState.CREATED if site.is_created else AccountState.USED
+                self.accounts.record(host, self.login.email, state)
+                self.say(f"{'Created an account' if site.is_created else 'Logged in'} at {host}.")
+
+    @staticmethod
+    def _once(site: _Site, what: str) -> bool:
+        if what in site.done:
+            return False
+        site.done.add(what)
+        return True
+
+
+def _type(element: ElementHandle, text: str, *, leave: bool = True) -> None:
+    try:
+        element.fill(text, timeout=TYPING_TIMEOUT_MS)
+    except Error as error:  # its message repeats the text, which must not get into a log
+        what = "closed" if "closed" in error.message else "changed"
+        raise Error(f"The page was {what} while the login was typed") from None
+    if leave:  # that is when a site checks it
+        element.evaluate("el => el.blur()")
+
+
+def _steady_form(page: Page) -> AccountForm | None:
+    """The form, once the page has stopped changing."""
+    form = None
+    for _ in range(STEADY_LOOKS):
+        with contextlib.suppress(Error):  # between two pages
+            form = read_account_form(page)
+            if form:
+                return form
+        page.wait_for_timeout(LOOK_MS)
+    return form
+
+
+def _shows_captcha(page: Page) -> bool:
+    """Whether a check for robots is part of the form. Those that work unseen show nothing."""
+    for frame in page.frames[1:]:
+        with contextlib.suppress(Error):
+            if _CAPTCHA.search(frame.url) and "size=invisible" not in frame.url:
+                element = frame.frame_element()
+                box = element.bounding_box()
+                if element.is_visible() and box and box["width"] > 1 and box["y"] > -box["height"]:
+                    return True
+    return False
+
+
+def _text(page: Page) -> str:
+    with contextlib.suppress(Error):
+        return page.locator("body").inner_text()
+    return ""
+
+
+def _state(page: Page) -> tuple[str, int, str]:
+    passwords = 0
+    with contextlib.suppress(Error):
+        passwords = page.locator("input[type=password]").count()
+    return page.url, passwords, _text(page)
+
+
+def _wait_for_answer(context: BrowserContext, page: Page, before: tuple[str, int, str]) -> None:
+    """Wait for another page, or for a message on this one."""
+    deadline = time.monotonic() + ANSWER_WAIT_SECONDS
+    last, looks = before, 0
+    while time.monotonic() < deadline:
+        if current_page(context) != page:
+            return
+        page.wait_for_timeout(LOOK_MS)
+        now = _state(page)
+        looks = looks + 1 if now == last else 0
+        last = now
+        # "Please wait" also changes the page, so only what stays counts.
+        if now != before and looks >= STEADY_LOOKS:
+            return

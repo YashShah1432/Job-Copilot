@@ -1,0 +1,153 @@
+"""Recognise pages that ask for a login, a new account or an emailed code. Reads only."""
+
+import re
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from playwright.sync_api import ElementHandle, Page
+
+from job_copilot.automation.click_guard import account_button
+from job_copilot.automation.form_reader import Field, read_form
+from job_copilot.core.text import normalise
+
+
+class AccountPage(StrEnum):
+    LOG_IN = "log_in"
+    SIGN_UP = "sign_up"
+    EMAIL = "email"  # the email address comes first, alone
+    CODE = "code"
+
+
+_EMAIL = re.compile(r"\b(?:e ?mail|user ?name|user id|login id)\b")
+_CODE = re.compile(
+    r"\b(?:(?:verification|security|one time|confirmation|access|login|authentication)"
+    r" (?:code|pin|passcode|password)|otp|passcode|enter (?:the )?(?:\w+ )?code|\d digit code)\b"
+)
+_NEW_ACCOUNT = re.compile(r"\b(?:create (?:an |your |a )?(?:account|profile)|sign ?up|register)\b")
+_LOGS_IN = re.compile(r"\b(?:sign|log) ?in\b")
+_TERMS = re.compile(r"\b(?:terms|privacy|polic(?:y|ies)|conditions|data protection|consent)\b")
+_ADVERTS = re.compile(
+    r"\b(?:newsletters?|marketing|offers|promotion\w*|alerts?|sms|whats ?app|text messages"
+    r"|similar|future|recommend\w*|updates|talent (?:community|network|pool)|partners)\b"
+)
+_ABOUT = """el => ({
+  type: el.type, auto: el.autocomplete || '', max: el.maxLength,
+  name: `${el.name} ${el.id}`.replace(/([a-z])([A-Z])/g, '$1 $2'),
+  form: [...document.forms].indexOf(el.form),
+})"""
+_IS_SHOWN = """el => {
+  const box = el.getBoundingClientRect();
+  return box.width > 1 && box.height > 1 && box.right + scrollX > 0 && box.bottom + scrollY > 0
+    && !el.disabled && !el.readOnly && !el.closest('[aria-hidden=true], [inert]')
+    && el.checkVisibility({visibilityProperty: true, opacityProperty: true});
+}"""
+_OLD_PASSWORD = re.compile(r"\b(?:current|old|existing) password\b")
+MIN_CODE_BOXES = 4
+
+
+@dataclass
+class AccountForm:
+    kind: AccountPage
+    email: ElementHandle | None = None
+    passwords: list[ElementHandle] = field(default_factory=list)
+    code: list[ElementHandle] = field(default_factory=list)
+    terms: list[ElementHandle] = field(default_factory=list)
+    others: list[Field] = field(default_factory=list)
+
+    @property
+    def fields(self) -> list[ElementHandle]:
+        """What the button beside them sends."""
+        return self.code or [*([self.email] if self.email else []), *self.passwords]
+
+    @property
+    def length(self) -> int:
+        """How many characters the code has, if the page tells it by its boxes."""
+        return len(self.code) if len(self.code) > 1 else 0
+
+
+def read_account_form(page: Page) -> AccountForm | None:
+    """The login, sign-up, email or code form that is open, if the page is one."""
+    fields = read_form(page, everywhere=True)
+    if any(f.kind in ("file", "long_text") for f in fields):
+        return None  # part of an application
+    passwords = [
+        p for p in page.locator("input[type=password]").element_handles() if p.evaluate(_IS_SHOWN)
+    ]
+    about = {id(f): f.element.evaluate(_ABOUT) for f in fields}
+    typed = [f for f in fields if f.kind == "text"]
+    if passwords:
+        first = passwords[0].evaluate(_ABOUT)
+        near = [f for f in fields if about[id(f)]["form"] == first["form"]]
+        return _with_password(page, near, about, passwords)
+
+    boxes = [f for f in typed if about[id(f)]["max"] == 1]
+    code = boxes if len(boxes) >= MIN_CODE_BOXES else [f for f in typed if _is_code(f, about)]
+    others = [f for f in typed if f not in code]
+    if code and not others and (len(code) == 1 or code is boxes):
+        return AccountForm(AccountPage.CODE, code=[f.element for f in code])
+    questions = [f for f in fields if f.kind != "checkbox"]
+    if len(questions) == 1 and typed and _is_email(typed[0], about):
+        return AccountForm(
+            AccountPage.EMAIL, typed[0].element, terms=_terms(fields), others=_unticked(fields)
+        )
+    return None
+
+
+def _with_password(
+    page: Page,
+    fields: list[Field],
+    about: dict[int, dict[str, object]],
+    passwords: list[ElementHandle],
+) -> AccountForm | None:
+    names = [normalise(" ".join(map(str, p.evaluate(_ABOUT).values()))) for p in passwords]
+    if len(passwords) > 2 or any(_OLD_PASSWORD.search(name) for name in names):
+        return None  # somebody changes a password
+    emails = [f for f in fields if f.kind == "text" and _is_email(f, about)]
+    form = AccountForm(
+        AccountPage.LOG_IN,
+        emails[0].element if emails else None,
+        passwords,
+        terms=_terms(fields),
+        others=[f for f in fields if f not in emails],
+    )
+    if len(passwords) == 2 or _is_sign_up(page, form, names[0]):
+        form.kind = AccountPage.SIGN_UP
+    return form
+
+
+def _is_sign_up(page: Page, form: AccountForm, password_name: str) -> bool:
+    """With a single password, the button tells whether an account is made or used."""
+    if _LOGS_IN.search(account_button("log_in", form.fields)):
+        return False
+    if _NEW_ACCOUNT.search(account_button("sign_up", form.fields)):
+        return True
+    heading = normalise(" ".join(page.locator("h1, h2").all_inner_texts()[:3]))
+    return "new password" in password_name or bool(_NEW_ACCOUNT.search(heading))
+
+
+def _is_email(field: Field, about: dict[int, dict[str, object]]) -> bool:
+    details = about[id(field)]
+    if details["type"] == "email" or str(details["auto"]).startswith(("email", "username")):
+        return True
+    return bool(_EMAIL.search(normalise(field.question)))
+
+
+def _is_code(field: Field, about: dict[int, dict[str, object]]) -> bool:
+    details = about[id(field)]
+    if details["auto"] == "one-time-code":
+        return True
+    return bool(_CODE.search(normalise(f"{field.question} {details['name']}")))
+
+
+def _unticked(fields: list[Field]) -> list[Field]:
+    return [f for f in fields if f.kind == "checkbox" and not f.value]
+
+
+def _terms(fields: list[Field]) -> list[ElementHandle]:
+    """The boxes for the site's own terms, never those for adverts or messages."""
+    found = []
+    for box in _unticked(fields):
+        text = normalise(box.question)
+        if _TERMS.search(text) and not _ADVERTS.search(text):
+            found.append(box.element)
+    return found

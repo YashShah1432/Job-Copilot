@@ -1,0 +1,484 @@
+"""Logging in and signing up with the saved login, on pages built like the real ones."""
+
+import contextlib
+import sqlite3
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
+
+import pytest
+from playwright.sync_api import Page
+
+from job_copilot.automation import click_guard
+from job_copilot.automation import sign_in as module
+from job_copilot.automation.account_page import AccountPage, read_account_form
+from job_copilot.automation.click_guard import (
+    UnsafeClickError,
+    accept_terms,
+    follow_account_link,
+    send_account_form,
+)
+from job_copilot.automation.sign_in import SignIn
+from job_copilot.core.answers import AnswerBook
+from job_copilot.core.mailbox import Mail
+from job_copilot.core.site_login import AccountState, SiteAccounts, SiteLogin
+from tests.test_answers import CONTACT, PROFILE
+
+HOST = "acme.wd1.myworkdayjobs.com"
+URL = f"https://{HOST}/Careers/job/1/apply"
+FORM = "<form onsubmit='return false'><label>First name <input id=first></label></form>"
+PASSWORD = "made-up-Passw0rd!"  # noqa: S105
+
+# Like Workday: a trap for bots, a second button over the real one, and pages without an address.
+WORKDAY = """
+<label hidden>Enter website. This input is for robots only <input name=website></label>
+<div id=main></div>
+<script>
+  const accounts = %s, form = `%s`;
+  window.sent = [];
+  const over = (text, name) => `<div style="position:relative;display:inline-block">
+    <button type=submit name=${name}>${text}</button>
+    <div role=button aria-label="${text}" onclick="send('${name}')"
+      style="position:absolute;inset:0">${text}</div></div>`;
+  const main = document.getElementById('main');
+  function show(page, message = '') {
+    main.innerHTML = `<p role=alert>${message}</p>` + {
+      up: `<h2>Create Account</h2><form onsubmit="return false">
+        <label>Email Address* <input type=text autocomplete=email id=email></label>
+        <label>Password* <input type=password autocomplete=new-password id=one></label>
+        <label>Verify New Password* <input type=password autocomplete=new-password id=two></label>
+        <label><input type=checkbox id=terms> Yes, I have read and consent to the Privacy
+          Policy.</label>
+        <label><input type=checkbox id=ads> Send me job alerts and privacy news</label>
+        ${over('Create Account', 'up')}</form>
+        <p>Already have an account? <button onclick="show('in')">Sign In</button></p>`,
+      in: `<h2>Sign In</h2><form onsubmit="return false">
+        <label>Email Address* <input type=text autocomplete=email id=email></label>
+        <label>Password* <input type=password id=one></label>
+        ${over('Sign In', 'in')}</form>
+        <button onclick="show('up')">Create Account</button>`,
+      form,
+    }[page];
+  }
+  function send(page) {
+    const value = id => document.getElementById(id)?.value;
+    window.sent.push(page);
+    const [email, password] = [value('email'), value('one')];
+    if (page === 'in')
+      return accounts[email] === password ? show('form') : show('in', 'Wrong email or password');
+    window.ticked = [document.getElementById('terms').checked,
+      document.getElementById('ads').checked];
+    if (!window.ticked[0]) return show('up', 'Accept the policy first');
+    if (accounts[email]) return show('up', 'This email address is already in use');
+    if (password !== value('two')) return show('up', 'The passwords differ');
+    accounts[email] = password;
+    show('%s', '%s');
+  }
+  show('%s');
+</script>
+"""
+
+
+def workday(first: str = "up", account: str = "", then: str = "form", message: str = "") -> str:
+    accounts = f'{{"asha@example.com": "{account}"}}' if account else "{}"
+    return WORKDAY % (accounts, FORM, then, message, first)
+
+
+class Inbox:
+    def __init__(self, *mails: Mail) -> None:
+        self.mails = list(mails)
+        self.asked: list[datetime] = []
+
+    def since(self, moment: datetime) -> list[Mail]:
+        self.asked.append(moment)
+        return self.mails
+
+
+def mail(text: str, sender: str = "acme@myworkday.com", *links: str) -> Mail:
+    return Mail(text, "", sender, "Your account", text, datetime.now(UTC), links=links)
+
+
+type Make = Callable[..., SignIn]
+
+
+@pytest.fixture
+def make(db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> Make:
+    monkeypatch.setattr(module, "ANSWER_WAIT_SECONDS", 2)
+    monkeypatch.setattr(module, "MAIL_WAIT_SECONDS", 0.5)
+    monkeypatch.setattr(module, "MAIL_PAUSE_MS", 100)
+    monkeypatch.setattr(module, "LOOK_MS", 50)
+    monkeypatch.setattr(click_guard, "CLICK_WAIT_MS", 500)
+
+    def build(
+        inbox: Inbox | None = None,
+        *,
+        creates: bool = True,
+        asks: bool = True,
+        allowed: Callable[[str], bool] = lambda _: False,
+        said: list[str] | None = None,
+        email: str = "asha@example.com",
+    ) -> SignIn:
+        @contextlib.contextmanager
+        def open_mail() -> Iterator[Inbox]:
+            assert inbox
+            yield inbox
+
+        return SignIn(
+            SiteLogin(email, PASSWORD, creates_accounts=creates, asks_first=asks),
+            SiteAccounts(db),
+            AnswerBook(db, CONTACT, PROFILE),
+            allowed,
+            open_mail if inbox else None,
+            (said if said is not None else []).append,
+            company="Acme",
+        )
+
+    return build
+
+
+@pytest.fixture
+def accounts(db: sqlite3.Connection) -> SiteAccounts:
+    return SiteAccounts(db)
+
+
+def test_an_account_is_created_where_there_is_none(
+    site: Callable[..., Page], make: Make, accounts: SiteAccounts
+) -> None:
+    page, said = site({URL: workday()}), list[str]()
+    assert make(said=said)(page.context)
+    assert page.locator("#first").is_visible()
+    assert page.evaluate("[sent, ticked]") == [["up"], [True, False]]  # no adverts
+    assert page.locator("[name=website]").input_value() == ""
+    assert accounts.state(HOST) is AccountState.CREATED
+    assert said == [f"Created an account at {HOST}."]
+
+
+def test_a_known_account_is_logged_in_even_if_the_sign_up_comes_first(
+    site: Callable[..., Page], make: Make, accounts: SiteAccounts
+) -> None:
+    accounts.record(HOST, "asha@example.com", AccountState.CREATED)
+    page = site({URL: workday(account=PASSWORD)})
+    assert make()(page.context)
+    assert page.evaluate("sent") == ["in"]
+
+
+def test_it_logs_in_when_the_site_says_that_there_is_an_account(
+    site: Callable[..., Page], make: Make, accounts: SiteAccounts
+) -> None:
+    page = site({URL: workday(account=PASSWORD)})
+    assert make()(page.context)
+    assert page.evaluate("sent") == ["up", "in"]
+    assert accounts.state(HOST) is AccountState.USED
+
+
+def test_it_signs_up_when_the_login_is_not_known(
+    site: Callable[..., Page], make: Make, accounts: SiteAccounts
+) -> None:
+    page = site({URL: workday("in")})
+    assert make()(page.context)
+    assert page.evaluate("sent") == ["in", "up"]
+    assert accounts.state(HOST) is AccountState.CREATED
+
+
+def test_another_password_is_tried_once_and_then_left_to_the_user(
+    site: Callable[..., Page], make: Make, accounts: SiteAccounts
+) -> None:
+    page, said = site({URL: workday("in", account="another")}), list[str]()
+    sign_in = make(said=said)
+    assert not sign_in(page.context)
+    assert page.evaluate("sent") == ["in", "up"]
+    assert "did not accept your saved login" in said[-1]
+    assert not sign_in(page.context)
+    assert page.evaluate("sent") == ["in", "up"]  # never again and again, which locks accounts
+    assert accounts.state(HOST) is AccountState.REFUSED
+    # Not with the next job or on the next day either, until the user saves the login again.
+    page.goto(URL)
+    assert not make(said=said)(page.context)
+    assert page.evaluate("sent") == []
+    assert "before" in said[-1]
+    accounts.try_again()
+    assert not make(said=said)(page.context)
+    assert page.evaluate("sent") == ["in", "up"]
+
+
+def test_no_account_is_created_unless_the_user_allowed_it(
+    site: Callable[..., Page], make: Make
+) -> None:
+    page = site({URL: workday()})
+    assert not make(creates=False)(page.context)
+    # It looked for an account first, and stops there.
+    assert page.evaluate("sent") == ["in"]
+    assert page.evaluate("window.ticked") is None
+
+
+def test_a_new_account_is_confirmed_with_the_link_in_the_email(
+    site: Callable[..., Page], make: Make
+) -> None:
+    link = f"https://{HOST}/Careers/activate/abc"
+    waiting = "Please verify your email address. We sent you a link."
+    page = site(
+        {
+            URL: workday(then="in", message=waiting),
+            link: "<script>localStorage.setItem('confirmed', 1)</script>Thank you",
+        }
+    )
+    # The page forgets its accounts when it is loaded again, so a real one is imitated here.
+    page.context.add_init_script(
+        "window.addEventListener('DOMContentLoaded', () => {"
+        " if (localStorage.getItem('confirmed')) {"
+        f" accounts['asha@example.com'] = '{PASSWORD}'; show('in'); }} }})"
+    )
+    inbox = Inbox(mail("Verify your account", "x@evil.example", link))
+    said: list[str] = []
+    assert not make(inbox, said=said)(page.context)
+    assert any("certain" in line for line in said)
+
+    page.goto(URL)
+    inbox.mails.append(mail("Please verify your account", "acme@myworkday.com", link))
+    assert make(inbox)(page.context)
+    assert page.locator("#first").is_visible()
+    assert page.context.pages[-1] == page
+
+
+CODE = """
+<h1>Confirm</h1><p>We sent a 6-digit code to a***@example.com</p>
+<form onsubmit="event.preventDefault(); window.typed =
+  [...document.querySelectorAll('input')].map(i => i.value).join('');
+  if (window.typed === '482913') document.body.innerHTML = window.form; else
+  document.querySelector('h1').innerText = 'Wrong code';">%s<button>%s</button></form>
+<script>window.form = `%s`</script>
+"""
+BOXES = "".join(f"<input maxlength=1 aria-label='Digit {n}'>" for n in range(1, 7))
+ORACLE = "https://acme.fa.us2.oraclecloud.com/hcmUI/apply/email"
+START = """
+<h1>Apply</h1><form onsubmit="event.preventDefault(); if (!terms.checked) return;
+  document.body.innerHTML = window.next">
+<label>Email Address <input type=email autocomplete=email></label>
+<input name=honey-pot aria-label=honeypot style="position:absolute;left:-9999px">
+<label><input type=checkbox id=terms required> I agree with the terms and conditions</label>
+<button>Next</button></form><script>window.next = `%s`; window.form = `%s`</script>
+"""
+
+
+@pytest.mark.parametrize(
+    ("fields", "label"),
+    [
+        (BOXES, "Verify"),
+        ("<label>Verification code <input></label>", "Continue"),
+        ("<input autocomplete=one-time-code>", "Submit"),
+    ],
+)
+def test_the_code_comes_from_the_email(
+    site: Callable[..., Page], make: Make, fields: str, label: str
+) -> None:
+    page = site({ORACLE: START % (CODE.split("<script>")[0] % (fields, label), FORM)})
+    said: list[str] = []
+    codes = [mail("Your code is 771204", "security-noreply@linkedin.com")]
+    codes.append(mail("Your confirmation code is 482913", "no-reply@mail.cloud.oracle.com"))
+    inbox = Inbox(*codes)
+    assert make(inbox, said=said)(page.context)
+    assert page.locator("#first").is_visible()
+    assert page.evaluate("typed") == "482913"
+    # Only emails that came after the page was asked for one.
+    assert 0 < (datetime.now(UTC) - inbox.asked[0]).total_seconds() < 90
+    assert "482913" not in " ".join(said)
+
+
+def test_a_wrong_code_or_none_is_left_to_the_user(site: Callable[..., Page], make: Make) -> None:
+    code = CODE % (BOXES, "Verify", FORM)
+    page = site({ORACLE: code})
+    oracle = "no-reply@mail.cloud.oracle.com"
+    said: list[str] = []
+    assert not make(Inbox(mail("Your code is 111111", oracle)), said=said)(page.context)
+    assert page.evaluate("typed") == "111111"
+    assert page.locator("h1").inner_text() == "Wrong code"
+    page.goto(ORACLE)
+    assert not make(None, said=said)(page.context)
+    assert "not connected" in said[-1]
+    by_phone = code.replace("a***@example.com", "your mobile number")
+    page.context.route(ORACLE, lambda route: route.fulfill(body=by_phone, content_type="text/html"))
+    page.goto(ORACLE)
+    assert not make(Inbox(), said=said)(page.context)
+    assert "phone" in said[-1]
+
+
+OWN = "https://careers.acme.example/login"
+LOGIN_FORM = (
+    "<form onsubmit='event.preventDefault(); sent = true; history.pushState(0, 0, `/job`);"
+    " document.body.innerHTML = window.form'>"
+    "<label>Email <input name=email></label><label>Password <input type=password></label>"
+    f"<button>Log in</button></form><script>window.form = `{FORM}`</script>"
+)
+
+
+def test_an_unknown_site_needs_a_yes_once(
+    site: Callable[..., Page], make: Make, accounts: SiteAccounts
+) -> None:
+    page = site({OWN: LOGIN_FORM})
+    asked: list[str] = []
+
+    def refuse(host: str) -> bool:
+        asked.append(host)
+        return False
+
+    sign_in = make(allowed=refuse)
+    assert not sign_in(page.context)
+    assert not sign_in(page.context)
+    assert asked == ["careers.acme.example"]
+    assert page.locator("[type=password]").input_value() == ""
+
+    assert make(allowed=lambda _: True)(page.context)
+    page.goto(OWN)
+    assert make(allowed=refuse)(page.context)  # it was allowed before
+    assert len(asked) == 1
+    assert accounts.state("careers.acme.example") is AccountState.USED
+
+
+def test_the_user_can_turn_the_question_off(site: Callable[..., Page], make: Make) -> None:
+    page = site({OWN: LOGIN_FORM})
+    assert make(asks=False)(page.context)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://careers.acme.example/login",  # anybody on the way could read it
+        "https://accounts.google.com/signin",
+        "https://login.microsoftonline.com/common",
+    ],
+)
+def test_the_password_is_never_typed_there(
+    site: Callable[..., Page], make: Make, address: str
+) -> None:
+    page = site({address: LOGIN_FORM})
+    assert not make(asks=False)(page.context)
+    assert page.locator("[type=password]").input_value() == ""
+
+
+def test_a_check_for_robots_is_left_to_the_user(site: Callable[..., Page], make: Make) -> None:
+    check = "https://www.google.com/recaptcha/api2/anchor?k=1"
+    frame = f"<iframe src='{check}' width=300 height=80></iframe><button>Log in"
+    page = site({OWN: LOGIN_FORM.replace("<button>Log in", frame), check: "I am not a robot"})
+    said: list[str] = []
+    assert not make(asks=False, said=said)(page.context)
+    assert page.evaluate("window.sent") is None
+    assert "check for robots" in said[-1]
+    # One that works unseen does not matter.
+    page = site(
+        {OWN + "2": LOGIN_FORM.replace("<button>Log in", frame.replace("k=1", "size=invisible"))}
+    )
+    page.goto(OWN + "2")
+    assert make(asks=False)(page.context)
+
+
+def test_a_portal_gets_a_login_but_never_a_new_account(
+    site: Callable[..., Page], make: Make
+) -> None:
+    address = "https://www.linkedin.com/login"
+    form = (
+        "<div><div><label>Email or phone <input type=email></label></div>"
+        "<div><label>Password <input type=password></label><button>Show</button></div>"
+        "<button onclick='window.sent = true'>Sign in</button></div>"
+        "<a href='/signup'>Sign up</a><button>Sign in with Apple</button>"
+    )
+    page = site({address: form, "https://www.linkedin.com/signup": "<p>New</p>"})
+    assert not make()(page.context)
+    assert page.evaluate("window.sent")
+    assert page.url == address
+
+
+def test_a_search_or_a_question_on_a_portal_is_no_login(
+    site: Callable[..., Page], make: Make
+) -> None:
+    question = "<form><label>Email <input></label><button>Next</button></form>"
+    page = site({"https://www.linkedin.com/jobs/view/1": question})
+    assert not make()(page.context)
+    assert page.locator("input").input_value() == ""
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        # A code that confirms the sending of an application is for the user.
+        "<label>Name <input></label><label>Security code <input></label><button>Submit</button>",
+        "<label>Security code <input></label><button>Submit application</button>",
+        "<label>Email <input></label><input type=file><button>Next</button>",
+        "<label>Email <input></label><button>Next</button><button>Submit my application</button>",
+        "<label>Email <input></label><button>Apply</button>",
+    ],
+)
+def test_nothing_of_an_application_is_ever_sent(
+    site: Callable[..., Page], make: Make, content: str
+) -> None:
+    page = site({URL: f"<form onsubmit='window.sent = true; return false'>{content}</form>"})
+    assert not make(Inbox(mail("Your security code is 482913")))(page.context)
+    assert page.evaluate("window.sent") is None
+
+
+@pytest.mark.parametrize(
+    ("content", "kind"),
+    [
+        ("<input type=password autocomplete=new-password><button>Sign in</button>", "log_in"),
+        ("<input type=password><button>Create account</button>", "sign_up"),
+        ("<h1>Register</h1><input type=password><button>Continue</button>", "sign_up"),
+        ("<input type=password><input type=password><button>Next</button>", "sign_up"),
+        (
+            "<label>Current password <input type=password name=currentPassword></label>"
+            "<input type=password><input type=password><button>Continue</button>",
+            None,
+        ),
+        ("<p>Welcome</p>", None),
+    ],
+)
+def test_login_and_sign_up_are_told_apart(
+    site: Callable[..., Page], content: str, kind: str | None
+) -> None:
+    page = site({URL: f"<form><label>Email <input></label>{content}</form>"})
+    if content.startswith("<p>"):
+        page = site({URL + "2": content})
+        page.goto(URL + "2")
+    form = read_account_form(page)
+    assert (form.kind if form else None) == (AccountPage(kind) if kind else None)
+
+
+def test_links_to_other_sites_are_not_followed(site: Callable[..., Page]) -> None:
+    page = site({URL: "<a href='https://evil.example/login'>Sign in</a>"})
+    assert not follow_account_link(page, "log_in")
+    page.set_content(
+        "<a href='#in' onclick='window.near = false'>Sign in</a>"
+        "<div><input><a href='#in' onclick='window.near = true'>Sign in</a></div>"
+    )
+    assert follow_account_link(page, "log_in", page.locator("input").element_handle())
+    assert page.evaluate("near")
+
+
+def test_only_checkboxes_can_be_accepted(site: Callable[..., Page]) -> None:
+    page = site({URL: "<button>Apply</button><input type=checkbox style='opacity:0;width:0'>"})
+    button, box = page.locator("button, input").element_handles()
+    with pytest.raises(UnsafeClickError):
+        accept_terms(button)
+    assert accept_terms(box)
+
+
+def test_a_button_outside_the_form_of_the_login_is_not_pressed(site: Callable[..., Page]) -> None:
+    page = site(
+        {
+            URL: "<button onclick='window.sent = true'>Log in</button><label>Search <input></label>"
+            "<form><label>Email <input id=e></label><input type=password id=p></form>"
+        }
+    )
+    fields = page.locator("#e, #p").element_handles()
+    assert not send_account_form("log_in", fields)
+    assert page.evaluate("window.sent") is None
+
+
+def test_terms_are_only_accepted_where_the_login_may_be_used(
+    site: Callable[..., Page], make: Make
+) -> None:
+    start = START.split("<script>")[0]
+    portal = "https://unstop.com/auth/login"
+    page = site({OWN: start, portal: start})
+    assert not make(allowed=lambda _: False)(page.context)
+    assert page.locator("[type=email]").input_value() == ""
+    page.goto(portal)
+    assert not make()(page.context)
+    assert not page.locator("#terms").is_checked()

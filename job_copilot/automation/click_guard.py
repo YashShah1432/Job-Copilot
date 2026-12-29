@@ -6,7 +6,7 @@ from collections.abc import Iterator
 
 from playwright.sync_api import ElementHandle, Error, FilePayload, Page
 
-from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
+from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site, main_domain
 from job_copilot.core.text import contains_phrase, normalise
 
 # The full wording must match. Anything else is left to the user.
@@ -64,6 +64,52 @@ _IN_COOKIE_NOTICE = r"""el => {
 }"""
 _PUBLISHED_JOBS = """() => [...document.querySelectorAll('script[type="application/ld+json"]')]
   .flatMap(script => script.textContent.match(/"JobPosting"/g) || []).length"""
+_ACCOUNT = r"(?:an |a |your |my |the |new )*"
+_CODE_WORD = r"(?:code|otp|pin|passcode)"
+# What sends a login, a sign-up, an email address or an emailed code. The full wording must match.
+_ACCOUNT_BUTTONS = {
+    "log_in": r"(?:sign ?in|log ?in)(?: now| securely)?|continue|next|submit",
+    "sign_up": rf"create {_ACCOUNT}(?:account|profile)|(?:sign ?up|register)(?: now)?|continue|next"
+    r"|agree (?:and )?(?:continue|join|create account)",
+    "email": r"next|continue(?: with email)?|sign ?in|log ?in"
+    rf"|(?:send|get|request|email)(?: me)? {_ACCOUNT}(?:(?:verification|security|one time|login) )?"
+    + _CODE_WORD,
+    "code": r"(?:verify|confirm|validate|activate|submit)"
+    rf"(?: {_ACCOUNT}(?:{_CODE_WORD}|account|e ?mail(?: address)?))?"
+    r"|continue|next|sign ?in|log ?in|create account",
+}
+# What leads from one of these pages to another one.
+_ACCOUNT_LINKS = {
+    "log_in": r"(?:already (?:have an account|registered|a member) )?(?:sign ?in|log ?in)"
+    r"(?: here| now| to your account)?",
+    "sign_up": r"(?:new user |not registered(?: yet)? |don t have an account(?: yet)? )?"
+    rf"(?:create {_ACCOUNT}(?:account|profile)|sign ?up|register)(?: now| here| for free)?",
+    "with_password": r"(?:sign ?in|log ?in|continue) with (?:e ?mail(?: address)?|(?:a )?password)"
+    r"|use (?:a )?password(?: instead)?",
+}
+_SENDS_APPLICATION = re.compile(r"\b(?:submit|send|complete|finish)\b.*\bapplication\b|^apply\b")
+# Looks at what is around the fields of a login. Nothing there may belong to an application.
+_ONLY_ACCOUNT = r"""(box, [anchors, mayAskMore]) => {
+  const shown = el => {
+    const rect = el.getBoundingClientRect();
+    return rect.width > 1 && rect.height > 1
+      && rect.right + scrollX > 0 && rect.bottom + scrollY > 0
+      && !el.closest('[aria-hidden=true], [inert]')
+      && el.checkVisibility({visibilityProperty: true, opacityProperty: true});
+  };
+  if (box.querySelector('input[type=file]')) return false;
+  const others = [...box.querySelectorAll('input, textarea, select')]
+    .filter(el => !anchors.includes(el) && shown(el)
+      && !['hidden', 'checkbox', 'radio', 'submit', 'button', 'search'].includes(el.type));
+  return mayAskMore ? !others.some(el => el.matches('textarea')) : !others.length;
+}"""
+_STEPS_BETWEEN = """(el, field) => {
+  let steps = 0;
+  for (let box = field; box && !box.contains(el); box = box.parentElement) steps++;
+  return steps;
+}"""
+_BUTTONS = "button, input[type=button], input[type=submit], [role=button]:not(a)"
+MAX_LEVELS = 15
 # A cookie notice may cover the button.
 CLICK_WAIT_MS = 3000
 _BLOCK = """() => {
@@ -125,8 +171,7 @@ def shows_next(page: Page, *, in_dialog: bool = False) -> bool:
 
 def _buttons(page: Page, *, in_dialog: bool) -> list[ElementHandle]:
     scope = page.locator("[role=dialog], [aria-modal=true], dialog") if in_dialog else page
-    kinds = "button, input[type=button], input[type=submit], [role=button]:not(a)"
-    return scope.locator(kinds).element_handles()
+    return scope.locator(_BUTTONS).element_handles()
 
 
 def open_form(page: Page, pressed: frozenset[str] = frozenset(), title: str = "") -> str | None:
@@ -182,6 +227,90 @@ def _is_way_in(link: str) -> bool:
         return identify_site(link) not in PORTAL_DOMAINS
     except ValueError:
         return link.casefold().startswith("javascript:")
+
+
+def send_account_form(kind: str, fields: list[ElementHandle]) -> bool:
+    """Press the button of a login, sign-up, email or code page. Returns whether there was one.
+
+    Workday lays a second button over its own one, so there can be several with the same text.
+    """
+    for button, _ in _account_buttons(kind, fields):
+        with contextlib.suppress(Error):
+            button.click(timeout=CLICK_WAIT_MS, no_wait_after=True)
+            return True
+    return False
+
+
+def account_button(kind: str, fields: list[ElementHandle]) -> str:
+    """The text of the button that `send_account_form` would press, or nothing."""
+    return next((text for _, text in _account_buttons(kind, fields)), "")
+
+
+def _account_buttons(kind: str, fields: list[ElementHandle]) -> list[tuple[ElementHandle, str]]:
+    """These buttons send a form, so everything around `fields` is checked first.
+
+    Nothing in it may belong to an application, and no button near them may send one.
+    """
+    wording = re.compile(_ACCOUNT_BUTTONS[kind])
+    box: ElementHandle | None = fields[0]
+    for _ in range(MAX_LEVELS):
+        box = box.evaluate_handle("el => el.parentElement").as_element() if box else None
+        if box is None or not box.evaluate(_ONLY_ACCOUNT, [fields, kind == "sign_up"]):
+            return []
+        if not box.evaluate("(box, fields) => fields.every(f => box.contains(f))", fields):
+            continue
+        texts = [(b, _wording(b)) for b in box.query_selector_all(_BUTTONS) if b.is_visible()]
+        if any(_SENDS_APPLICATION.search(text) for _, text in texts):
+            return []
+        found = [(b, text) for b, text in texts if wording.fullmatch(text) and b.is_enabled()]
+        if found:
+            return found if len({text for _, text in found}) == 1 else []
+    return []
+
+
+def follow_account_link(page: Page, to: str, field: ElementHandle | None = None) -> bool:
+    """Change between logging in and signing up, or choose to log in with a password.
+
+    Takes the one closest to `field`. Never follows a link to another site.
+    """
+    wording = re.compile(_ACCOUNT_LINKS[to])
+    found: list[tuple[int, ElementHandle]] = []
+    links = page.locator("a, button, [role=button], [role=link], [role=tab]").element_handles()
+    for link in links:
+        with contextlib.suppress(Error, ValueError):  # the page can redraw meanwhile
+            if not wording.fullmatch(_wording(link)) or not link.is_visible():
+                continue
+            address = link.evaluate("el => el.closest('a[href]')?.href || ''")
+            if address.startswith("http") and _main(address) != _main(page.url):
+                continue
+            found.append((link.evaluate(_STEPS_BETWEEN, field) if field else 0, link))
+    for _, link in sorted(found, key=lambda entry: entry[0]):
+        with contextlib.suppress(Error):
+            link.click(timeout=CLICK_WAIT_MS, no_wait_after=True)
+            return True
+    return False
+
+
+def accept_terms(box: ElementHandle) -> bool:
+    """Tick the box that an account needs. Only after the user allowed creating accounts."""
+    if box.evaluate("el => el.type !== 'checkbox'"):
+        raise UnsafeClickError("Not a checkbox")
+    try:
+        box.check(timeout=CLICK_WAIT_MS)
+    except Error:  # drawn by its label, whose middle can be a link to the terms
+        box.evaluate("el => { if (!el.checked) el.click(); }")
+    return box.is_checked()
+
+
+def _wording(button: ElementHandle) -> str:
+    text: str = button.evaluate(
+        "el => (el.innerText || el.value || el.getAttribute('aria-label') || '').trim()"
+    )
+    return normalise(text)
+
+
+def _main(url: str) -> str:
+    return main_domain(employer_host(url))
 
 
 def open_list(opener: ElementHandle) -> None:

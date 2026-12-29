@@ -73,6 +73,8 @@ class Report:
 
 
 type Ask = Callable[[Page, Report], None]
+# Gets past a login that is open. Returns whether the way is free now.
+type LogIn = Callable[[BrowserContext], bool]
 
 
 def assist(
@@ -84,10 +86,15 @@ def assist(
     company: str = "",
     resume: Path | None = None,
     on_login: Callable[[], None] = lambda: None,
+    sign_in: LogIn = lambda _: False,
 ) -> RunState:
     """Open the application at `url`, fill it and return the state it ended in. Never submits."""
     _require_https(url)
-    if problem := open_page(context, url):
+    problem = open_page(context, url)
+    if problem is RunState.PAUSED_LOGIN and sign_in(context):
+        on_login()
+        problem = open_page(context, url)
+    if problem:
         ask(current_page(context), Report(problem))
         if problem is RunState.PAUSED_LOGIN:
             on_login()
@@ -97,7 +104,7 @@ def assist(
         if problem:
             # Trying again would only make a block worse.
             return problem
-    return fill_open_form(context, book, ask, company=company, resume=resume)
+    return fill_open_form(context, book, ask, company=company, resume=resume, sign_in=sign_in)
 
 
 def fill_open_form(
@@ -108,6 +115,7 @@ def fill_open_form(
     company: str = "",
     resume: Path | None = None,
     letter: Letter | None = None,
+    sign_in: LogIn = lambda _: False,
 ) -> RunState:
     """Fill the form in the newest tab, step by step. Never submits.
 
@@ -119,6 +127,9 @@ def fill_open_form(
         page = current_page(context)
         _settle(page)
         _require_https(page.url)
+        if sign_in(context):
+            go_to_form(context)
+            continue
         if problem := find_problem(page):
             ask(page, Report(problem, is_done=lambda: _is_free(context)))
             if find_problem(current_page(context)):
