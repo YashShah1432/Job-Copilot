@@ -39,6 +39,7 @@ from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.resume import load_resume
 from job_copilot.core.resume_versions import PointVersions, Versions, load_versions, save_versions
 from job_copilot.core.settings import Config, load_settings, save_settings
+from job_copilot.core.site_login import AccountState, SiteAccounts, load_site_login
 from job_copilot.ui import api, server
 from job_copilot.ui.runs import Runner
 from job_copilot.ui.server import create_app
@@ -522,6 +523,49 @@ def test_a_groq_key_is_tested_saved_encrypted_and_never_returned(
     assert response.json() == {"ai_ready": True}
     assert load_ai_settings(data_dir).api_key.get_secret_value() == key
     assert key.encode() not in (data_dir / "groq.secret").read_bytes()
+
+
+def test_the_login_for_company_sites_is_never_returned(client: TestClient, data_dir: Path) -> None:
+    empty = client.get("/api/site-login").json()
+    assert (empty["saved"], empty["creates_accounts"], empty["asks_first"]) == (False, False, True)
+    login = {"email": " asha@example.com ", "creates_accounts": True, "asks_first": True}
+    assert client.put("/api/site-login", json=login).status_code == 422  # no password yet
+    secret = "made-up-Passw0rd!"  # noqa: S105
+    wrong = client.put("/api/site-login", json=login | {"email": "asha", "password": secret})
+    assert wrong.status_code == 422
+    saved = client.put("/api/site-login", json=login | {"password": secret})
+    assert saved.json()["saved"]
+    assert secret not in wrong.text + saved.text + client.get("/api/site-login").text
+    # The other choices can be changed without typing it again.
+    changed = client.put("/api/site-login", json=login | {"creates_accounts": False}).json()
+    assert (changed["email"], changed["creates_accounts"]) == ("asha@example.com", False)
+    stored = load_site_login(data_dir)
+    assert stored and stored.password == secret
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        SiteAccounts(conn).record("acme.example", stored.email, AccountState.CREATED)
+    assert client.get("/api/site-login").json()["accounts"][0]["site"] == "acme.example"
+    assert not client.delete("/api/site-login").json()["saved"]
+    assert load_site_login(data_dir) is None
+
+
+def test_the_login_is_saved_on_the_accounts_page(
+    address: tuple[str, Runner], browser: Browser, data_dir: Path
+) -> None:
+    page = browser.new_page()
+    page.goto(f"{address[0]}/?token=launch#accounts")
+    card = page.locator("#site-login")
+    expect(card.get_by_label("Email")).to_have_value("asha@example.com")
+    card.get_by_label("Password").fill("made-up-Passw0rd!")
+    card.get_by_text("Create an account where").click()
+    card.get_by_role("button", name="Save login").click()
+    expect(card.get_by_text("Saved", exact=True)).to_be_visible()
+    expect(card.get_by_label("Password")).to_have_value("")
+    saved = load_site_login(data_dir)
+    assert saved and saved.creates_accounts and saved.asks_first
+    card.get_by_role("button", name="Forget it").click()
+    expect(card.get_by_text("Not saved")).to_be_visible()
+    assert load_site_login(data_dir) is None
+    page.close()
 
 
 def test_a_second_start_opens_the_page_of_the_first(

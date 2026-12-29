@@ -653,22 +653,52 @@ async function answersPage(answers) {
       h("p", {}, "Questions about gender, visas, consent and similar topics are never stored. You always answer those yourself."))));
 }
 
+/** The login that JobCopilot types itself. The password only goes to this computer, and never comes back. */
+function siteLoginCard(login, info) {
+  const email = h("input", { type: "email", required: true, autocomplete: "off", value: login.email || info.email });
+  const password = h("input", { type: "password", autocomplete: "new-password", required: !login.saved, placeholder: login.saved ? "Saved. Type here only to change it." : "" });
+  const creates = h("input", { type: "checkbox", checked: login.creates_accounts });
+  const asks = h("input", { type: "checkbox", checked: login.asks_first });
+  const states = { CREATED: "Account created by JobCopilot", USED: "Logged in", ALLOWED: "Allowed", REFUSED: "Refused your login. Save it again to try once more" };
+  return h("section", { class: "card stack", id: "site-login" },
+    h("div", { class: "row spread" }, h("h2", {}, "Login for job and company sites"),
+      h("span", { class: `badge ${login.saved ? "" : "no"}` }, login.saved ? "Saved" : "Not saved")),
+    h("p", { class: "soft" }, "JobCopilot types this wherever a site asks for a login, so you need not wait at the window. The password is encrypted on this computer and is not shown again."),
+    h("form", { class: "stack", onsubmit: press(async () => {
+      await api("PUT", "/site-login", { email: email.value, password: password.value || null, creates_accounts: creates.checked, asks_first: asks.checked });
+      toast("Saved."); await accountsPage();
+    }) },
+    h("div", { class: "fields" }, h("label", {}, h("b", {}, "Email"), email), h("label", {}, h("b", {}, "Password"), password)),
+    h("div", {}, h("label", { class: "check" }, creates, "Create an account where I have none, and accept that site's terms and privacy notice for it"),
+      h("p", { class: "hint" }, "Never on the sites below, such as LinkedIn. Boxes for adverts and newsletters stay empty.")),
+    h("div", {}, h("label", { class: "check" }, asks, "Ask me once before using it on a site JobCopilot does not know"),
+      h("p", { class: "hint" }, "Fake job adverts lead to pages that collect passwords. Known systems such as Workday and Oracle are used without asking.")),
+    h("p", { class: "hint" }, info.gmail ? "Codes that a site sends to your Gmail are read and typed in too." : "Connect Gmail below, so that JobCopilot can also read the codes that sites send you."),
+    h("p", { class: "hint" }, "Do not use the password of your Gmail here. Whoever gets that one can open all your accounts."),
+    h("div", { class: "row" }, h("button", { class: login.saved ? "" : "go" }, "Save login"),
+      login.saved && button("Forget it", async () => { await api("DELETE", "/site-login"); toast("Forgotten."); await accountsPage(); }, "quiet"))),
+    login.accounts.length > 0 && h("details", {}, h("summary", {}, `Used on ${plural(login.accounts.length, "site")}`),
+      login.accounts.map((account) => h("p", { class: "small" }, h("b", {}, account.site), `, ${account.email}. ${states[account.state]}, ${ago(account.used_at)}.`))));
+}
+
 async function accountsPage() {
-  const info = await api("GET", "/overview");
+  const [info, login] = await Promise.all([api("GET", "/overview"), api("GET", "/site-login")]);
   const password = h("input", { type: "password", autocomplete: "off", "aria-label": "Gmail app password", required: true });
   const groqKey = h("input", { type: "password", autocomplete: "off", "aria-label": "Groq API key", required: true });
   const site = (p) => h("section", { class: "card stack" },
     h("div", { class: "row spread" }, h("h2", {}, portal(p.key)),
       h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, p.logged_in ? "Logged in" : "Not logged in")),
     h("p", { class: "soft small" }, p.logged_in ? "Log in again only if the site logged you out."
-      : "A browser window opens with the site's own login page. Log in there with your email, not with Google. JobCopilot never sees your password."),
+      : login.saved ? "JobCopilot logs in with your saved login. If the site wants something else, you do that in the window."
+        : "A browser window opens with the site's own login page. Log in there with your email, not with Google."),
     h("div", {}, button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in ? "" : "go")));
   fill(view, 
     head("Accounts", "Logins are encrypted and can only be read by your Windows user on this computer."),
+    siteLoginCard(login, info),
     h("div", { class: "accounts" }, info.portals.map(site),
       h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Gmail"),
         h("span", { class: `badge ${info.gmail ? "" : "no"}` }, info.gmail ? "Connected" : "Optional")),
-      h("p", { class: "soft small" }, "Puts emails in your drafts, which you send. Also looks for answers: only emails that name a company you applied to are read, on this computer, and they stay unread."),
+      h("p", { class: "soft small" }, "Puts emails in your drafts, which you send. Also looks for answers: only emails that name a company you applied to are read, on this computer, and they stay unread. While a site waits for a code it sent you, the newest emails are looked at too."),
       h("form", { class: "stack", onsubmit: press(async () => {
         await api("POST", "/gmail", { password: password.value });
         toast("Gmail works."); await accountsPage();

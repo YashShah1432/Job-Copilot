@@ -75,6 +75,8 @@ weekday there may be more, so count again before deciding:
 | 2026-12-28 | Twelve new features, among them a daily search, cover letters and interview sheets, which were non-goals before | User decision; submitting and sending stay with the user |
 | 2026-12-28 | Watched companies are read from the public data of four job boards, never by reading pages | Made for programs, needs no browser, and has the full text at once |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
+| 2026-12-29 | One login for all sites, typed by JobCopilot, with new accounts and emailed codes | User decision; waiting at every company's login took too long |
+| 2026-12-29 | Checks for robots stay with the user | Solving them is evasion, and it risks the user's accounts |
 
 ## Known Issues / Tech Debt
 
@@ -168,6 +170,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-29: **Logins without waiting for the user.** One email address and password, saved encrypted on the Accounts
+  page, is used wherever a site asks for a login. If the user allowed it, JobCopilot creates missing accounts too. Codes
+  and confirmation links come from the user's Gmail, only from emails of the site that asks. A site that refuses the
+  login is not tried again. Tested only with made-up logins on pages built like Workday, Oracle, LinkedIn and Naukri.
 - 2026-12-29: Up to 50 applications a day on LinkedIn and on Naukri instead of 5, and each site can have its own number on
   the Settings page. LinkedIn publishes no number; it also pauses accounts that apply very quickly.
 - 2026-12-29: **From LinkedIn and Naukri to the end of a company's form.** JobCopilot opens the company's page itself,

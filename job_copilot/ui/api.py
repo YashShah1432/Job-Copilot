@@ -49,6 +49,13 @@ from job_copilot.core.resume_versions import (
 from job_copilot.core.run_lock import BusyError
 from job_copilot.core.schedule import ScheduleError, schedule, scheduled_time, unschedule
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
+from job_copilot.core.site_login import (
+    SiteAccounts,
+    SiteLogin,
+    forget_site_login,
+    load_site_login,
+    save_site_login,
+)
 from job_copilot.core.vault import SessionVault, VaultError
 from job_copilot.daily_commands import last_result
 from job_copilot.document_commands import save_letter_pdf, write_letter, write_sheet
@@ -120,6 +127,14 @@ class GroqKey(BaseModel):
 
 class GmailPassword(BaseModel):
     password: SecretStr
+
+
+class ChangedLogin(BaseModel):
+    email: str = Field(max_length=200)
+    # None keeps the one that is saved.
+    password: SecretStr | None = None
+    creates_accounts: bool
+    asks_first: bool
 
 
 _DECISIONS = {
@@ -590,6 +605,44 @@ def connect_groq(groq: GroqKey) -> dict[str, bool]:
     with httpx2.Client(timeout=30) as http:
         save_api_key(get_user_data_dir(), groq.key.get_secret_value(), http)
     return {"ai_ready": True}
+
+
+@router.get("/site-login")
+def read_site_login() -> dict[str, Any]:
+    """The login for company sites, without its password, and where it was used."""
+    login = load_site_login(get_user_data_dir())
+    with _database() as conn:
+        return {
+            "saved": login is not None,
+            "email": login.email if login else "",
+            "creates_accounts": login is not None and login.creates_accounts,
+            "asks_first": login is None or login.asks_first,
+            "accounts": SiteAccounts(conn).all(),
+        }
+
+
+@router.put("/site-login")
+def write_site_login(changed: ChangedLogin) -> dict[str, Any]:
+    data_dir = get_user_data_dir()
+    if changed.password is not None:
+        password = changed.password.get_secret_value()
+    elif saved := load_site_login(data_dir):
+        password = saved.password
+    else:
+        password = ""
+    save_site_login(
+        data_dir,
+        SiteLogin(changed.email.strip(), password, changed.creates_accounts, changed.asks_first),
+    )
+    with _database() as conn:
+        SiteAccounts(conn).try_again()
+    return read_site_login()
+
+
+@router.delete("/site-login")
+def delete_site_login() -> dict[str, Any]:
+    forget_site_login(get_user_data_dir())
+    return read_site_login()
 
 
 # Their messages are written for the user and never contain secrets.

@@ -82,6 +82,7 @@ from job_copilot.prepare_commands import (
     open_desk,
     pauses,
 )
+from job_copilot.sign_in_commands import is_login_saved, saved_sign_in
 
 _PRESS_APPLY = {
     "linkedin": "Press Easy Apply or Apply in the browser window. That opens a form and sends "
@@ -469,7 +470,9 @@ def _apply(
 def _logged_in_again(context: BrowserContext, link: str) -> bool:
     """The saved login has ended. Let the user log in, and come back to the job."""
     site = identify_site(link)
-    if site not in PORTAL_DOMAINS or not wants_to_log_in(current_page(context), site):
+    if site not in PORTAL_DOMAINS:
+        return False
+    if not is_login_saved() and not wants_to_log_in(current_page(context), site):
         return False
     if not let_user_log_in(context, site):
         return False
@@ -582,7 +585,8 @@ def _apply_with(
             _prepare_email(desk.data_dir, resume.contact, address, title, body, pdf)
         elif not on_portal:
             book = _answer_book(desk, resume)
-            keep_login = _login_keeping_report(context, SessionVault(desk.data_dir))
+            vault = SessionVault(desk.data_dir)
+            keep_login = _login_keeping_report(context, vault)
 
             def report(page: Page, shown: Report) -> None:
                 nonlocal is_sent
@@ -597,7 +601,23 @@ def _apply_with(
                 is_sent = None if shown.goes_on else _is_yes(answer)
 
             letter = LetterForForm(desk, job_id)
-            fill_open_form(context, book, report, company=company, resume=pdf, letter=letter)
+            sign_in = saved_sign_in(context, desk.conn, desk.data_dir, book, company)
+
+            def log_in(context: BrowserContext) -> bool:
+                if sign_in is None or not sign_in(context):
+                    return False
+                _keep_login(context, vault)
+                return True
+
+            fill_open_form(
+                context,
+                book,
+                report,
+                company=company,
+                resume=pdf,
+                letter=letter,
+                sign_in=log_in,
+            )
     except (BrowserError, Error, ValueError) as error:
         say(browser_problem(error) if isinstance(error, Error) else error)
     if by_email:
@@ -615,16 +635,19 @@ def _login_keeping_report(context: BrowserContext, vault: SessionVault) -> Ask:
 
     def report(page: Page, shown: Report) -> None:
         show_report(page, shown)
-        if shown.state is not RunState.PAUSED_LOGIN:
-            return
-        page = current_page(context)
-        if find_problem(page) is None and identify_site(page.url) in ATS_DOMAINS:
-            try:
-                vault.save(session_key(page.url), dict(context.storage_state()))
-            except (OSError, VaultError) as error:
-                say(f"Your login could not be saved. {error}")
+        if shown.state is RunState.PAUSED_LOGIN and find_problem(current_page(context)) is None:
+            _keep_login(context, vault)
 
     return report
+
+
+def _keep_login(context: BrowserContext, vault: SessionVault) -> None:
+    page = current_page(context)
+    if identify_site(page.url) in ATS_DOMAINS:
+        try:
+            vault.save(session_key(page.url), dict(context.storage_state()))
+        except (OSError, VaultError) as error:
+            say(f"Your login could not be saved. {error}")
 
 
 def _offer_profile_resume(context: BrowserContext, pdf: Path, full_name: str) -> None:

@@ -58,8 +58,8 @@ This opens a made-up application form and fills it in. Nothing is sent and no an
 
 ## Find and apply to jobs
 
-Log in once. A browser window opens and you log in yourself, with your email (Google
-sign-in may refuse an automated browser). The window closes by itself, and the login is saved in encrypted
+Log in once. A browser window opens. JobCopilot uses the login saved on the Accounts page, or you log in yourself,
+with your email (Google sign-in may refuse an automated browser). The window closes by itself, and the login is saved in encrypted
 form. Do the same for `naukri`, `hirist`, `instahyre`, `indeed`, `unstop` and
 `ycombinator`. All but LinkedIn and Naukri can be searched without a login; you need it there only to apply.
 Indeed often checks for robots. Do the check in the browser window yourself, then press Continue.
@@ -113,8 +113,10 @@ press Apply. You check everything and submit.
 - **Jobs on the company's own site:** many jobs on LinkedIn and Naukri are applied for there. JobCopilot shows you the
   address, opens it if you agree, presses "Apply now" until the form is open, and fills it in step by step. It
   stops before the last button.
-- **Accounts:** if a company wants an account, create it yourself in the browser window. The same goes for passwords,
-  codes sent by email, and checks for robots. JobCopilot waits and then goes on by itself.
+- **Accounts:** many companies want an account of their own. Save one email address and password on the Accounts
+  page, and JobCopilot logs in there by itself, creates an account if you allowed that, and types in the code that
+  the site sends to your Gmail. Without a saved login you do it in the browser window, and JobCopilot goes on after it.
+- **Left to you:** checks for robots, codes sent to your phone, and the last button.
 - **LinkedIn** takes a separate resume for each application, so the tailored one is attached to the form.
 - **Naukri** sends the resume in your profile, as soon as you press Apply. JobCopilot offers to replace it
   with the tailored one first.

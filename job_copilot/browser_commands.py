@@ -30,6 +30,7 @@ from job_copilot.core.resume import BASE_RESUME, load_resume, save_resume
 from job_copilot.core.resume_versions import VERSIONS, load_versions, save_versions
 from job_copilot.core.settings import Config, Profile, load_settings
 from job_copilot.core.vault import SessionVault, VaultError, session_key
+from job_copilot.sign_in_commands import is_login_saved, log_in_by_itself, saved_sign_in
 
 DRAFT_PREFIX = "DRAFT_"
 PORTAL_LOGINS = {
@@ -97,12 +98,31 @@ def log_in(site: str) -> int:
         return 1
 
 
-def let_user_log_in(context: BrowserContext, site: str) -> bool:
-    """Let the user log in by hand, then save the login in encrypted form."""
+def let_user_log_in(context: BrowserContext, site: str, *, may_ask: bool = True) -> bool:
+    """Log in with the user's saved login, or let them do it by hand. Then save the session."""
     url = login_page(site)
     key = session_key(url)
     page = context.new_page()
     page.goto(url, wait_until="domcontentloaded")
+    if not log_in_by_itself(context, url) and not (may_ask and _logs_in_by_hand(context, site)):
+        return False
+    SessionVault(get_user_data_dir()).save(key, dict(context.storage_state()))
+    say(f"Login saved for {key}, encrypted for this Windows user.")
+    return True
+
+
+def logs_in_by_itself(context: BrowserContext, link: str) -> bool:
+    """Renew a login that has ended while nobody is there to ask."""
+    site = identify_site(link)
+    return (
+        site in PORTAL_DOMAINS
+        and is_login_saved()
+        and let_user_log_in(context, site, may_ask=False)
+    )
+
+
+def _logs_in_by_hand(context: BrowserContext, site: str) -> bool:
+    page, url = current_page(context), login_page(site)
     say("Log in in the browser window with your email, not with Google.")
     if site not in PORTAL_LOGINS:
         wait_for_enter(page, "Continue here once you see that you are logged in.")
@@ -112,8 +132,6 @@ def let_user_log_in(context: BrowserContext, site: str) -> bool:
     elif not _wait_for_login(context, url):
         say("You did not log in within 10 minutes, so nothing was saved. Try again.")
         return False
-    SessionVault(get_user_data_dir()).save(key, dict(context.storage_state()))
-    say(f"Login saved for {key}, encrypted for this Windows user.")
     return True
 
 
@@ -172,13 +190,16 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
             with contextlib.suppress(AiError):  # works without a key, but only word for word
                 client = GroqClient(load_ai_settings(data_dir), AiBudget(conn, limit), http)
                 match = match_answers(client)
+            book = AnswerBook(conn, resume.contact, profile, match, resume)
+            company = company or company_from_url(url)
             state = assist(
                 context,
                 url,
-                AnswerBook(conn, resume.contact, profile, match, resume),
+                book,
                 show_report,
-                company=company or company_from_url(url),
+                company=company,
                 resume=resume_pdf,
+                sign_in=saved_sign_in(context, conn, data_dir, book, company) or (lambda _: False),
                 on_login=lambda: vault.save(key, dict(context.storage_state())),
             )
             if state is not RunState.PAUSED_REVIEW:

@@ -13,7 +13,12 @@ from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
 from job_copilot.automation.job_page import JobPageError, read_job, stays_logged_out
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
-from job_copilot.browser_commands import browser_problem, user_passed_check
+from job_copilot.browser_commands import (
+    browser_problem,
+    let_user_log_in,
+    logs_in_by_itself,
+    user_passed_check,
+)
 from job_copilot.console import console, say
 from job_copilot.core.company_boards import (
     BoardError,
@@ -38,6 +43,7 @@ from job_copilot.core.match_score import best_first
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings
 from job_copilot.core.vault import SessionVault, VaultError
+from job_copilot.sign_in_commands import is_login_saved
 
 ALL = "all"
 COMPANIES = "companies"  # the career pages the user watches
@@ -79,12 +85,16 @@ def find_jobs(site: str) -> int:
                 try:
                     is_public = SEARCH_PAGES[portal].is_public
                     login = None if is_public else vault.load(portal)
-                    if login is None and not is_public:
-                        say(f"\nNot logged in to {portal}. Log in, or turn it off in the settings.")
-                        say(f"Run: job-copilot --login {portal}")
-                        problems += 1
-                        continue
+                    is_missing = login is None and not is_public
+                    log_in_first = (
+                        f"\nNot logged in to {portal}. Log in, or turn it off in the settings."
+                        f"\nRun: job-copilot --login {portal}"
+                    )
+                    if is_missing and not is_login_saved():
+                        raise BrowserError(log_in_first)
                     with open_browser(login) as context:
+                        if is_missing and not let_user_log_in(context, portal, may_ask=False):
+                            raise BrowserError(log_in_first)
                         limits = config.for_sites([portal])
                         if not _search(context, portal, titles, store, limits, profile):
                             problems += 1
@@ -134,9 +144,11 @@ def _search(
         if problem is RunState.PAUSED_BLOCKED and not user_passed_check(context):
             say("  The site is limiting visits or checking for robots. Try again much later.")
             return False
-        if problem is RunState.PAUSED_LOGIN or (
-            not search.is_public and stays_logged_out(current_page(context), address)
-        ):
+        is_out = _is_logged_out(context, problem, address, is_public=search.is_public)
+        if is_out and not search.is_public and logs_in_by_itself(context, address):
+            problem = open_page(context, address)
+            is_out = _is_logged_out(context, problem, address, is_public=search.is_public)
+        if is_out:
             say(f"  You are not logged in. Run: job-copilot --login {portal}")
             return False
         results = read_results(current_page(context), portal, now)
@@ -168,6 +180,14 @@ def _search(
     if skipped:
         say("  skipped: " + ", ".join(f"{total} {why}" for why, total in skipped.most_common()))
     return True
+
+
+def _is_logged_out(
+    context: BrowserContext, problem: RunState | None, address: str, *, is_public: bool
+) -> bool:
+    return problem is RunState.PAUSED_LOGIN or (
+        not is_public and stays_logged_out(current_page(context), address)
+    )
 
 
 def _search_companies(store: JobStore, config: Config, profile: Profile) -> int:

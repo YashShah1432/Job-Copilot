@@ -27,7 +27,12 @@ from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
 from job_copilot.automation.job_page import JobPageError, page_address, read_job, stays_logged_out
 from job_copilot.automation.job_search import SEARCH_PAGES
-from job_copilot.browser_commands import browser_problem, let_user_log_in, wants_to_log_in
+from job_copilot.browser_commands import (
+    browser_problem,
+    let_user_log_in,
+    logs_in_by_itself,
+    wants_to_log_in,
+)
 from job_copilot.commands import write_resume_pdf
 from job_copilot.compiler.latex import LatexError
 from job_copilot.console import console, say
@@ -44,6 +49,7 @@ from job_copilot.core.settings import Config, Profile, load_settings
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 from job_copilot.core.verifier import JobVerifier
 from job_copilot.search_commands import PAUSE_MS, oldest_allowed
+from job_copilot.sign_in_commands import is_login_saved
 
 CONFIRM_FIRST = "To apply, first confirm your resume points: job-copilot --confirm-points"
 # Jobs opened per portal in one run, so that visits stay few.
@@ -168,10 +174,10 @@ def browser_for(link: str, *, may_ask: bool = False) -> Iterator[BrowserContext]
     login = vault.load(key)
     is_missing = login is None and site in PORTAL_DOMAINS
     log_in_first = f"Log in first. Run: job-copilot --login {site}"
-    if is_missing and not (may_ask and wants_to_log_in(None, site)):
+    if is_missing and not is_login_saved() and not (may_ask and wants_to_log_in(None, site)):
         raise BrowserError(log_in_first)
     with open_browser(login) as context:
-        if is_missing and not let_user_log_in(context, site):
+        if is_missing and not let_user_log_in(context, site, may_ask=may_ask):
             raise BrowserError(log_in_first)
         yield context
         if (login is not None or is_missing) and context.pages:
@@ -259,11 +265,16 @@ def _check_on_site(desk: Desk, links: list[str]) -> bool:
                 continue  # handled meanwhile, as a copy on another site
             before_visit()
             console().check()
-            problem = open_page(context, page_address(link))
+            address = page_address(link)
+            problem = open_page(context, address)
             if problem is RunState.PAUSED_BLOCKED:
                 say("The site is limiting visits or checking for robots, so it was left alone.")
                 return False
-            if problem or stays_logged_out(current_page(context), link):
+            is_out = bool(problem) or stays_logged_out(current_page(context), link)
+            if is_out and logs_in_by_itself(context, link):
+                problem = open_page(context, address)
+                is_out = bool(problem) or stays_logged_out(current_page(context), link)
+            if is_out:
                 say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
                 return False
             try:

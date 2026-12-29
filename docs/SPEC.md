@@ -12,6 +12,9 @@ resume to it, and fills in the application. **The user always submits.**
    whatever its wording, and blocks submit events while the automation is working.
    On a company's own site it may also press "Apply now", if that only opens the form, "Upload resume", and the
    button that refuses cookies. It never does the first on a portal, and never accepts cookies.
+   With a login the user saved, it may also press the button of a page that only logs in, signs up or takes an emailed
+   code. Before that it checks that nothing around those fields belongs to an application: no upload, no long text,
+   no other question, and no button that sends an application.
 2. **Verify before effort.** Read the full job description (JD) and check it before tailoring or filling.
 3. **Priority links first**, in the user's order. They go through the same verification.
 4. **Never process a job twice**, including the same job on another portal.
@@ -21,6 +24,8 @@ resume to it, and fills in the application. **The user always submits.**
    Existing files there are never overwritten.
 8. **Never spend over the daily AI budget** (default $1). See section 4.
 9. **No detection evasion.** Stop at CAPTCHAs, blocks and rate limits; respect per-portal daily caps.
+10. **The saved password and emailed codes** are typed only by `automation/sign_in.py`. They are never logged, shown,
+    returned by the API or sent to the AI.
 
 ## 2. Architecture
 
@@ -158,9 +163,10 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   a code) or the site wants something more, it shows what is left (`PAUSED_NEXT_STEP`). As soon as the user has moved
   on, or has finished a login, it goes on by itself. That also holds while it asks "Did you submit this
   application?": a new form in the same tab, on a page that does not say it was sent, is the next step.
-- **Accounts:** creating one, and typing passwords or codes, is always left to the user.
+- **Accounts:** with the login saved on the Accounts page, JobCopilot logs in or signs up by itself (see "Saved login").
+  Without one, the user does it, and JobCopilot goes on afterwards.
 - **Indeed:** Apply opens a form in the browser, which is filled like any other form.
-- **Workday:** every employer needs an account of its own, which the user creates. A login done during an
+- **Workday:** every employer needs an account of its own. A login done during an
   application is saved for that employer. Questions asked with a button that opens a list are filled too.
 - **Keka:** its form asks for the text in a picture (a captcha). It is never read, filled in or remembered;
   the user types it.
@@ -226,8 +232,32 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **Results** per site and per kind of job (AI, data, software, as in the resume's directions): found, suitable,
   applied, answered, and good news (test, interview or offer).
 
+### Saved login (`core/site_login.py`, `automation/account_page.py`, `automation/sign_in.py`)
+- The user saves one email address and password on the Accounts page. It is encrypted with Windows DPAPI in
+  `site_login.secret`, and used on every site that asks for a login (user decision, 2026-12-29).
+- `account_page.py` tells apart a login, a sign-up, a page that only asks for the email address, and one that asks for a
+  code. A form with an upload or a long text is part of an application and none of these.
+- **Order:** the page that is open is used first. If the login is not known, JobCopilot goes to the sign-up; if the site
+  says that there is an account, to the login. Each is tried once. A site that refuses the login is not tried again, on
+  any day, until the user saves the login again, so that no account gets locked.
+- A login that ends during a search or a preparation at night is renewed the same way, on sites that are used logged in.
+- **New accounts** only if the user ticked that box, and never on a portal. It includes accepting the site's terms and
+  privacy notice for the account. Boxes for adverts, alerts and newsletters stay empty.
+- **Unknown addresses:** on known systems (`ACCOUNT_SYSTEMS`) and portals the login is used right away. Anywhere else the
+  user is asked once per site, since fake adverts lead to pages that collect passwords. They can turn that off. It is
+  never typed without https, nor on the pages of Google, Microsoft and other accounts.
+- **Codes and confirmation links** (`core/mail_code.py`): read from the user's Gmail, read-only, if it is the same address.
+  Only emails count that came after the site was asked, and whose sender belongs to the very site that asks: the same
+  registered address, the mail address of its system, or the employer on such a system. Otherwise a page could ask for
+  a code that opens another account of the user. A link must lead back to the same host. Codes sent to a phone, and
+  codes that confirm the sending of an application, are for the user.
+- A visible check for robots on such a page is for the user. Everything else is filled in by then.
+- `site_accounts` keeps where the login was used and which accounts were created. The Accounts page shows it.
+- If anything is unclear or refused, the user is asked as before.
+
 ### Sessions
-- The user logs in by hand in the visible browser (`--login`); the session is then saved in
+- The user logs in by hand in the visible browser (`--login`), or JobCopilot does with the saved login; the session is
+  then saved in
   `cookies/<site>.session`, encrypted with Windows DPAPI. Other systems are not supported yet.
 - Only the site's own cookies are kept, never those of a Google account used to sign in.
 - Portals are keyed by registrable domain. Multi-tenant ATS sites (Workday, Keka...) are keyed by
@@ -458,6 +488,11 @@ CREATE TABLE documents (              -- cover letter and interview sheet of a j
   UNIQUE (job_id, kind)
 );
 
+CREATE TABLE site_accounts (          -- where the login for company sites was used
+  site TEXT PRIMARY KEY,              -- exact host
+  email TEXT NOT NULL, state TEXT NOT NULL, used_at TEXT NOT NULL
+);
+
 CREATE TABLE searches (               -- when each job title was last searched
   portal TEXT NOT NULL, title TEXT NOT NULL, searched_at TEXT NOT NULL,
   PRIMARY KEY (portal, title)
@@ -504,13 +539,14 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `PUT /api/resume/experience/{n}` | Correct and confirm the points of one job |
 | `GET, PUT /api/resume/versions` | Other wordings, projects and skills. The page cannot say what was confirmed before |
 | `GET /api/answers`; `PUT, DELETE /api/answers/{id}` | Answer memory |
+| `GET, PUT, DELETE /api/site-login` | The login for company sites and where it was used; the password is never returned |
 | `POST /api/gmail`, `/api/groq` | Test and save the app password or the AI key; they are never returned |
 
 ## 8. v1 non-goals
 
 - Submitting applications, or an unattended mode
 - Solving CAPTCHAs, stealth plugins, proxies or fingerprint spoofing
-- Automating login, OTP or MFA
+- Codes from a phone or an authenticator app
 - Hirect; mobile apps
 - Multiple users, hosting, or cloud sync
 - Messages to recruiters
