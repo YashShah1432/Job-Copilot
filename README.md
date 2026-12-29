@@ -62,7 +62,8 @@ Log in once. A browser window opens. JobCopilot uses the login saved on the Acco
 with your email (Google sign-in may refuse an automated browser). The window closes by itself, and the login is saved in encrypted
 form. Do the same for `naukri`, `hirist`, `instahyre`, `indeed`, `unstop` and
 `ycombinator`. All but LinkedIn and Naukri can be searched without a login; you need it there only to apply.
-Indeed often checks for robots. Do the check in the browser window yourself, then press Continue.
+Indeed often checks for robots. Do the check in the browser window yourself, and JobCopilot goes on.
+Windows shows you a message when a site needs you.
 
 ```powershell
 uv run job-copilot --login linkedin
@@ -116,6 +117,8 @@ press Apply. You check everything and submit.
 - **Accounts:** many companies want an account of their own. Save one email address and password on the Accounts
   page, and JobCopilot logs in there by itself, creates an account if you allowed that, and types in the code that
   the site sends to your Gmail. Without a saved login you do it in the browser window, and JobCopilot goes on after it.
+- **Answers:** what you type or correct in a form is remembered on this computer. It is used again when a question means
+  the same, and JobCopilot works out answers to new questions from it. It lists what it worked out, so check those.
 - **Left to you:** checks for robots, codes sent to your phone, and the last button.
 - **LinkedIn** takes a separate resume for each application, so the tailored one is attached to the form.
 - **Naukri** sends the resume in your profile, as soon as you press Apply. JobCopilot offers to replace it
@@ -182,8 +185,8 @@ Then open the form:
 uv run job-copilot --fill "https://jobs.lever.co/company/job/apply" --resume-file "C:\path\Resume.pdf"
 ```
 
-It fills in what it knows and lists what is left for you. It never answers legal, consent or diversity
-questions, and never presses the submit button. Some sites save your answers while they are being typed,
+It fills in what it knows and lists what is left for you. It never accepts terms or
+declarations of an application, never fills in Aadhaar, PAN or bank details, and never presses the submit button. Some sites save your answers while they are being typed,
 before you submit, so only open forms for jobs you want.
 
 ## Setup

@@ -21,6 +21,7 @@ from job_copilot.apply_commands import apply_to_job, apply_to_next
 from job_copilot.browser_commands import log_in, practise
 from job_copilot.commands import initialise, save_gmail_login
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
+from job_copilot.core.answers import is_personal
 from job_copilot.core.application_email import EmailError, load_gmail_account
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.company_boards import SUGGESTIONS, BoardError, FoundBoard, find_boards
@@ -569,7 +570,7 @@ def answers() -> list[dict[str, Any]]:
         rows = conn.execute(
             "SELECT id, question, answer, company_norm AS company FROM qa_memory ORDER BY question"
         )
-        return [dict(row) for row in rows]
+        return [dict(row) | {"personal": is_personal(row["question"])} for row in rows]
 
 
 @router.put("/answers/{answer_id}")

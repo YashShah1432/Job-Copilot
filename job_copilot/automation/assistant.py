@@ -157,7 +157,7 @@ def fill_open_form(
                 break
             continue
         needed = [f for f in result.left if f.required]
-        step = _Step(context, page, questions, Typed(page, result.left))
+        step = _Step(context, page, questions, Typed(page, read_form(page)))
         if needed or not (questions or moved_on):
             report = Report(RunState.PAUSED_UNKNOWN_FIELD, result.filled, needed, step.is_done)
             ask(page, report)
@@ -191,7 +191,10 @@ def _review(page: Page, filled: list[Field], ask: Ask, book: AnswerBook, company
     fields = read_form(page)
     before = {f.question for f in fields}
 
+    typed = Typed(page, fields)
+
     def is_done() -> bool:
+        typed.look()
         with contextlib.suppress(Error):  # closed, or between two pages
             shown = set(_questions(page))
             is_new = len(before & shown) * 2 < len(before) or not before
@@ -201,7 +204,8 @@ def _review(page: Page, filled: list[Field], ask: Ask, book: AnswerBook, company
     left = [f for f in fields if not f.value]
     report = Report(RunState.PAUSED_REVIEW, filled, left, is_done)
     ask(page, report)
-    _remember(page, left, book, company)
+    typed.look()
+    typed.remember(book, company)
     return report.goes_on
 
 
@@ -431,30 +435,34 @@ def _shows_upload(page: Page, name: str, count: int) -> bool:
     return False
 
 
-def _remember(page: Page, left: list[Field], book: AnswerBook, company: str) -> None:
-    """Keep what the user typed into fields that were left blank."""
-    typed = Typed(page, left)
-    typed.look()
-    typed.remember(book, company)
-
-
 class Typed:
-    """What the user types into fields that were left blank.
+    """What the user types or corrects. `fields` is the form as they got it.
 
     The form is gone once it was sent, so call `look` often until then.
     """
 
-    def __init__(self, page: Page, left: list[Field]) -> None:
+    def __init__(self, page: Page, fields: list[Field]) -> None:
         self._page = page
-        self._blank = {f.question for f in left}
+        self._before = {f.question: f.value for f in fields}
         self._seen: dict[str, Field] = {}
 
     def look(self) -> None:
         with contextlib.suppress(Error):  # closed, or between two pages
             for f in read_form(self._page):
-                if f.question in self._blank and f.value and f.kind not in ("checkbox", "file"):
+                before = self._before.get(f.question)
+                if before is None or f.kind in ("checkbox", "file"):
+                    continue
+                if f.value and not _is_same_value(before, f.value):
                     self._seen[f.question] = f
+                elif f.value:  # the user took a change back
+                    self._seen.pop(f.question, None)
 
     def remember(self, book: AnswerBook, company: str) -> None:
         for f in self._seen.values():
             book.remember(f.question, f.value, company, long_text=f.kind == "long_text")
+
+
+def _is_same_value(before: str, now: str) -> bool:
+    """Sites like to put what was typed in their own form, which is no correction."""
+    one, other = (re.sub(r"[\W_]", "", text.casefold()) for text in (before, now))
+    return one == other or (bool(one) and now.casefold().startswith(f"{before.casefold()},"))

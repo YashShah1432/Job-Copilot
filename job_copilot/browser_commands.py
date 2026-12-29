@@ -11,6 +11,7 @@ import httpx2
 from playwright.sync_api import BrowserContext, Error, Page
 
 from job_copilot.ai.answer_matcher import AnswerMatcher
+from job_copilot.ai.answer_reasoner import AnswerReasoner
 from job_copilot.ai.groq_client import AiError, GroqClient, load_ai_settings
 from job_copilot.automation.assistant import Report, RunState, assist, find_problem
 from job_copilot.automation.browser import (
@@ -21,12 +22,12 @@ from job_copilot.automation.browser import (
 )
 from job_copilot.automation.job_page import needs_login
 from job_copilot.console import YES_NO, ask_user, console, say
-from job_copilot.core.answers import AnswerBook, Match
+from job_copilot.core.answers import AnswerBook, Known, Unknown
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
 from job_copilot.core.paths import get_user_data_dir
-from job_copilot.core.resume import BASE_RESUME, load_resume, save_resume
+from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
 from job_copilot.core.resume_versions import VERSIONS, load_versions, save_versions
 from job_copilot.core.settings import Config, Profile, load_settings
 from job_copilot.core.vault import SessionVault, VaultError, session_key
@@ -57,6 +58,8 @@ PRACTICE_URL = "https://practice.localhost/"
 HTML = "text/html; charset=utf-8"
 LOGIN_WAIT_SECONDS = 600
 LOGIN_SETTLE_SECONDS = 4
+# A page stays open this long before a check for robots counts as passed.
+FREE_SECONDS = 2.0
 GO_ON = "go on"  # the answer when the user went to the next step instead of giving one
 
 _ADVICE = {
@@ -79,9 +82,28 @@ def user_passed_check(context: BrowserContext) -> bool:
     """Let the user do a site's check for robots themselves. Returns whether the way is free."""
     question = (
         "\nThe site is checking for robots or limiting visits. If the browser window shows a\n"
-        "check, do it there and then continue. Otherwise stop here."
+        "check, do it there, and JobCopilot goes on by itself. Otherwise stop here."
     )
-    answer = ask_user(current_page(context), question, ("continue", "stop"))
+    free_since: float | None = None
+
+    def is_free() -> str | None:
+        """Whether the site let us in, and not only shows an empty page in between."""
+        nonlocal free_since
+        try:
+            page = current_page(context)
+            is_blocked = find_problem(page) is RunState.PAUSED_BLOCKED
+            is_ready = page.evaluate("document.readyState === 'complete' && !!document.body")
+        except Error:  # between two pages
+            is_blocked, is_ready = True, False
+        if is_blocked or not is_ready:
+            free_since = None
+        elif free_since is None:
+            free_since = time.monotonic()
+        is_steady = free_since is not None and time.monotonic() - free_since >= FREE_SECONDS
+        return "continue" if is_steady else None
+
+    choices = ("continue", "stop")
+    answer = ask_user(current_page(context), question, choices, is_free, urgent=True)
     is_blocked = find_problem(current_page(context)) is RunState.PAUSED_BLOCKED
     return answer.casefold() == "continue" and not is_blocked
 
@@ -178,7 +200,7 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
     try:
         resume = load_resume(data_dir)
         profile = load_settings(data_dir / "profile.json", Profile)
-        limit = load_settings(data_dir / "config.json", Config).daily_ai_budget_usd
+        config = load_settings(data_dir / "config.json", Config)
         vault, key = SessionVault(data_dir), session_key(url)
         login = vault.load(key)
         with (
@@ -186,11 +208,11 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
             httpx2.Client(timeout=60) as http,
             open_browser(login) as context,
         ):
-            match = None
+            client = None
             with contextlib.suppress(AiError):  # works without a key, but only word for word
-                client = GroqClient(load_ai_settings(data_dir), AiBudget(conn, limit), http)
-                match = match_answers(client)
-            book = AnswerBook(conn, resume.contact, profile, match, resume)
+                budget = AiBudget(conn, config.daily_ai_budget_usd)
+                client = GroqClient(load_ai_settings(data_dir), budget, http)
+            book = answer_book(conn, resume, profile, config, client)
             company = company or company_from_url(url)
             state = assist(
                 context,
@@ -222,9 +244,17 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
     return 0
 
 
-def match_answers(client: GroqClient) -> Match:
-    """Finds saved answers by meaning. Without the AI, those fields are left to the user."""
-    matcher = AnswerMatcher(client)
+def answer_book(
+    conn: sqlite3.Connection,
+    resume: Resume,
+    profile: Profile,
+    config: Config,
+    client: GroqClient | None,
+) -> AnswerBook:
+    """What answers the questions of a form. Without the AI, more of them are left to the user."""
+    if client is None:
+        return AnswerBook(conn, resume.contact, profile, resume=resume)
+    matcher, reasoner = AnswerMatcher(client), AnswerReasoner(client)
 
     def match(new: list[str], saved: list[str]) -> dict[str, str]:
         try:
@@ -233,7 +263,18 @@ def match_answers(client: GroqClient) -> Match:
             say(f"Saved answers were only compared word for word. {error}")
             return {}
 
-    return match
+    def work_out(questions: list[Unknown], known: list[Known]) -> dict[str, str]:
+        try:
+            return reasoner(questions, known)
+        except (AiError, DailyBudgetReachedError) as error:
+            say(f"No further answers were worked out. {error}")
+            return {}
+
+    wishes = {
+        "Cities the applicant would like to work in": ", ".join(config.preferred_locations),
+        "Ways of working that suit the applicant": ", ".join(config.work_modes),
+    }
+    return AnswerBook(conn, resume.contact, profile, match, resume, work_out, wishes)
 
 
 def practise(resume_file: str | None) -> int:
@@ -320,7 +361,13 @@ def company_from_url(url: str) -> str:
 
 def show_report(page: Page, report: Report) -> None:
     describe_report(report)
-    answer = ask_user(page, _ADVICE[report.state], (), lambda: GO_ON if report.is_done() else None)
+    answer = ask_user(
+        page,
+        _ADVICE[report.state],
+        (),
+        lambda: GO_ON if report.is_done() else None,
+        urgent=report.state in (RunState.PAUSED_BLOCKED, RunState.PAUSED_LOGIN),
+    )
     report.goes_on = answer == GO_ON
 
 
@@ -328,6 +375,10 @@ def describe_report(report: Report) -> None:
     say(f"\n{report.state}")
     if report.filled:
         say("  filled in: " + ", ".join(f.question for f in report.filled))
+    if unsure := [f.to_check for f in report.filled if f.to_check]:
+        say("  please check these, which come from your earlier answers:")
+        for text in unsure:
+            say(f"    {text}")
     for field in report.left:
         required = " (required)" if field.required else ""
         say(f"  left for you{required}: {field.question or 'a field without a label'}")

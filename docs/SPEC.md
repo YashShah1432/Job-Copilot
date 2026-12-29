@@ -91,7 +91,8 @@ cannot be automated, hand it to the user and carry on with the run.
   read (15 jobs), and a job is read from the data of the search page that shows it (`vjk=`). Pages are 20
   seconds apart.
 - If a site checks for robots, the app waits up to 20 seconds, since some checks end by themselves. Then the
-  user can do the check in the window. The app never tries to pass one.
+  user can do the check in the window. The app never tries to pass one. Windows shows a message, and the app goes on by itself
+  once the site has let the browser in for 2 seconds.
 - Cutshort's robots.txt rules out its text search, so the app reads the public page that lists all jobs,
   newest first. One visit serves every title. The site can show an old copy of that page; the user is told.
 - Title, seniority, company, age, location and any experience shown are checked on the card. Jobs that fail are only counted,
@@ -393,16 +394,30 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
 - **Some sites (such as Ashby) save answers and the resume while the form is being filled**, before
   the user submits. So a form is only opened after the job has been verified.
 
-### Answer memory
-- First an exact match of the question, ignoring case and punctuation. The rest are compared by meaning
-  in one AI request per form step, at confidence >= 0.85. Only questions are sent, never answers.
-- Code then checks each AI match: numbers, "current" or "expected", "not", and the skill in a question
-  about experience must be the same in both. Without AI, unknown questions are left to the user.
-- What the user types into a field that was left blank is remembered.
+### Answer memory (`core/answers.py`, `ai/answer_matcher.py`, `ai/answer_reasoner.py`)
+An unknown question goes through these steps, and stays blank if none of them settles it:
+1. **The same question** was answered before, ignoring case and punctuation, or asks for a fact of the resume or profile.
+2. **A question with the same meaning** was answered before. The AI compares them, at confidence >= 0.85, and gets only
+   the questions. Code then checks that numbers, units, countries, "current" or "expected", "not", and the skill in a
+   question about experience are the same in both.
+3. **Worked out:** the answer follows from other things the user said, such as "Yes" to "Any problem moving to Hyderabad?".
+   The AI picks one of the options, yes or no, or repeats an answer, and names the facts that prove it. Code checks
+   that a skill is named in those facts, and that a number lies in the chosen range and in no other. "No" is never
+   concluded from a skill that is missing.
+
+- The AI gets the skills, city, degree, notice period and similar facts, the cities the user would work in, and earlier
+  answers. Never personal ones, pay, contact details, or long texts (user decision, 2026-12-29).
+- **Learned** is what the user types into a blank field and what they correct in a filled one.
+- **Personal answers** (gender, date of birth, nationality, visas, disability and so on) are remembered on this computer.
+- Worked-out and personal answers are listed for the user to check, since visas for example depend on the country. A
+  personal answer itself does not appear in messages.
+- **Never kept or filled in:** Aadhaar, PAN, passport and bank numbers, passwords, codes, consent and declarations.
 - Company-specific answers ("Why us?") and long texts are reused only for that company.
-- Legal, consent, diversity and declaration questions are never auto-filled or stored.
 
 ## 5. State
+
+**Calling the user:** Windows shows a message for a login or a check for robots, and for any question that comes after 20
+seconds of work without one. Never at night, when nobody is there.
 
 **Run state:** `IDLE`, `RUNNING` or `WAITING` (for the user's answer). While a form is being filled, the
 reason for a pause is `PAUSED_LOGIN`, `PAUSED_UNKNOWN_FIELD`, `PAUSED_BLOCKED` (CAPTCHA or rate limit) or

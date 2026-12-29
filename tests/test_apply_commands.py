@@ -91,6 +91,32 @@ def test_a_sent_application_is_noticed(
     assert page.context.pages[-1].url.endswith("/thanks")
 
 
+def test_answers_that_were_worked_out_are_shown_and_corrections_learned(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    link = "https://jobs.lever.co/acme/0c1d2e3f-1111-2222-3333-444455556666"
+    question = "Office in Pune, three days?"
+    form = f"<label>Email <input></label><label>{question} <input id=office></label>"
+    page = site({link: job_data(), f"{link}/apply": form})
+    world.worked_out = {question: "Yes"}
+
+    def correct(tab: Page) -> str:
+        assert tab.locator("#office").input_value() == "Yes"
+        tab.locator("#office").fill("Two days")
+        return "no"
+
+    world.user.replies = {"Did you submit": correct}
+    assert launch_app(["--apply", link]) == 0
+    output = capsys.readouterr().out
+    assert (
+        f"please check these, which come from your earlier answers:\n    {question}: Yes" in output
+    )
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        [saved] = conn.execute("SELECT question, answer FROM qa_memory").fetchall()
+    assert tuple(saved) == (question, "Two days")
+    assert page.url.endswith("/apply")
+
+
 def test_a_site_that_sends_at_once_is_noticed(world: World, site: Callable[..., Page]) -> None:
     page = site({NAUKRI: job_data() + "<button type=button>Apply</button>"})
 

@@ -1,6 +1,7 @@
 """Fill in the answers that are known for certain and leave everything else blank."""
 
 import contextlib
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,7 +16,7 @@ from job_copilot.automation.click_guard import (
     submissions_blocked,
 )
 from job_copilot.automation.form_reader import Field, read_form
-from job_copilot.core.answers import AnswerBook, is_personal
+from job_copilot.core.answers import AnswerBook, Unknown, is_personal
 from job_copilot.core.text import contains_phrase, normalise
 
 ACTION_TIMEOUT_MS = 3000
@@ -59,10 +60,13 @@ def fill_form(
         fields = read_form(page)
         typed = [f for f in fields if not f.value and f.kind not in ("file", "checkbox")]
         book.prepare([f.question for f in typed], company)
+        # Longer texts are in the user's own words, so there is nothing to work out.
+        short = [f for f in typed if f.kind != "long_text"]
+        book.work_out([Unknown(f.question, tuple(f.options)) for f in short], company)
         for field in fields:
             if field.value or (field.kind == "file" and field.question in done):
                 continue
-            answers = [] if is_personal(field.question) else book.find(field.question, company)
+            answers = book.find(field.question, company)
             if not answers and letter and is_letter_field(field):
                 if field.kind == "file":
                     pdf = letter.pdf()
@@ -71,6 +75,10 @@ def fill_form(
                     continue
                 answers = [text] if (text := letter.text()) else []
             if answers and _answer(field, answers):
+                if not book.is_certain(field.question, company):
+                    # A personal answer is not repeated in messages.
+                    shown = "" if is_personal(field.question) else f": {answers[0]}"
+                    field.to_check = f"{field.question}{shown}"
                 filled.append(field)
             else:
                 left.append(field)
@@ -148,12 +156,37 @@ def _enter(field: Field, answers: list[str]) -> bool:
     return False
 
 
+# Forms word the same choice differently.
+_SAME_CHOICE = (
+    re.compile(r"male|man|boy|m"),
+    re.compile(r"female|woman|girl|f"),
+    re.compile(
+        r"(?:i )?(?:prefer|choose|decline|(?:do not|don t) (?:want|wish))(?: not)? to"
+        r" (?:say|answer|disclose|specify|self identify|provide)(?: this| it)?"
+        r"|not specified|rather not say"
+    ),
+)
+
+
 def _match(answers: list[str], options: list[str]) -> int | None:
     names = [normalise(option) for option in options]
-    for answer in answers:
-        if names.count(normalise(answer)) == 1:
-            return names.index(normalise(answer))
+    wanted = [normalise(answer) for answer in answers]
+    for answer in wanted:
+        if names.count(answer) == 1:
+            return names.index(answer)
+    for answer in wanted:
+        alike = [n for n, name in enumerate(names) if _is_same_choice(answer, name)]
+        if len(alike) == 1:
+            return alike[0]
     return None
+
+
+def _is_same_choice(one: str, other: str) -> bool:
+    """Whether two choices mean the same, such as "Yes" and "Yes, I am willing to relocate"."""
+    words = (one.split(" ")[0], other.split(" ")[0])
+    if words[0] == words[1] and words[0] in ("yes", "no"):
+        return words[0] in (one, other)
+    return any(same.fullmatch(one) and same.fullmatch(other) for same in _SAME_CHOICE)
 
 
 def _radio(first: ElementHandle, index: int) -> ElementHandle:
@@ -188,6 +221,8 @@ def _pick_from_list(field: Field, answer: str) -> bool:
             close = [name for name in close if name in exact] or close
         if wanted.startswith("+"):  # a country remembered by its phone code
             close = [name for name in options if name.endswith(f" {wanted}")]
+        if not close and (index := _match([answer], texts)) is not None:
+            close = [normalise(texts[index])]
         if name := wanted if wanted in options else close[0] if len(close) == 1 else None:
             choose_option(options[name])
             return True

@@ -76,6 +76,7 @@ weekday there may be more, so count again before deciding:
 | 2026-12-28 | Watched companies are read from the public data of four job boards, never by reading pages | Made for programs, needs no browser, and has the full text at once |
 | 2026-12-22 | Duplicates become extra sources of one job, so no `SKIPPED_DUPLICATE` status | One record per real job |
 | 2026-12-29 | One login for all sites, typed by JobCopilot, with new accounts and emailed codes | User decision; waiting at every company's login took too long |
+| 2026-12-29 | Personal answers are remembered, and earlier answers are sent to the AI, except personal ones, pay and contact details | User asked for answers by meaning, not only by wording |
 | 2026-12-29 | Checks for robots stay with the user | Solving them is evasion, and it risks the user's accounts |
 
 ## Known Issues / Tech Debt
@@ -170,6 +171,12 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-29: **Less waiting at checks for robots.** The check stays with the user, but Windows now shows a message when
+  one needs them, or when a question comes up after JobCopilot worked alone for a while. Once the site lets the browser
+  in, JobCopilot goes on without a press on Continue.
+- 2026-12-29: **More answers without the user.** JobCopilot remembers personal answers too, on this computer only, learns
+  from corrections, and works out answers to new questions from earlier ones. Those are listed for the user to check.
+  With the real AI, 19 of 20 made-up questions came out right and one was left blank; none was wrong.
 - 2026-12-29: **Logins without waiting for the user.** One email address and password, saved encrypted on the Accounts
   page, is used wherever a site asks for a login. If the user allowed it, JobCopilot creates missing accounts too. Codes
   and confirmation links come from the user's Gmail, only from emails of the site that asks. A site that refuses the

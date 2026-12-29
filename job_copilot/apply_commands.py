@@ -39,10 +39,10 @@ from job_copilot.automation.naukri import replace_profile_resume
 from job_copilot.automation.sent import SentCheck
 from job_copilot.browser_commands import (
     GO_ON,
+    answer_book,
     browser_problem,
     describe_report,
     let_user_log_in,
-    match_answers,
     show_report,
     user_passed_check,
     wants_to_log_in,
@@ -239,8 +239,7 @@ def _fill_together(desk: Desk, jobs: list[sqlite3.Row]) -> None:
 
 
 def _answer_book(desk: Desk, resume: Resume) -> AnswerBook:
-    match = match_answers(desk.client)
-    return AnswerBook(desk.conn, resume.contact, desk.profile, match, resume)
+    return answer_book(desk.conn, resume, desk.profile, desk.config, desk.client)
 
 
 def _fill_in_tab(desk: Desk, context: BrowserContext, job: sqlite3.Row) -> _OpenForm | None:
@@ -280,9 +279,8 @@ def _fill_in_tab(desk: Desk, context: BrowserContext, job: sqlite3.Row) -> _Open
         return None
     if reports:
         describe_report(reports[-1])
-    left = reports[-1].left if reports else []
-    form = _OpenForm(job["id"], name, job["company"], page, Typed(page, left), SentCheck(page))
-    return form
+    typed = Typed(page, read_form(page))
+    return _OpenForm(job["id"], name, job["company"], page, typed, SentCheck(page))
 
 
 def _review(desk: Desk, context: BrowserContext, forms: list[_OpenForm]) -> None:
@@ -594,7 +592,7 @@ def _apply_with(
                     keep_login(page, shown)
                     return
                 describe_report(shown)
-                typed = Typed(page, shown.left)
+                typed = Typed(page, read_form(page))
                 answer = _ask(context, _SUBMITTED, typed, shown)
                 typed.remember(book, company)
                 shown.goes_on = answer == GO_ON

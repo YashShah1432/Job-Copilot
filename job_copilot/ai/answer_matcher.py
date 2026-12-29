@@ -24,6 +24,11 @@ so that the same answer would be correct for both, or null if there is none.
 - confidence is from 0 to 1. Use null when you are not sure.
 """
 
+_THEMSELVES = normalise(
+    """father mother manager reference emergency spouse future permanent temporary hourly weekly
+    daily yearly india canada germany netherlands ireland france singapore australia uae dubai
+    europe eu"""
+).split()
 # Words that change the answer, in one spelling each. Both questions must have the same ones.
 _DECISIVE = {
     **dict.fromkeys(("not", "no", "never", "without", "cannot", "unable", "unwilling"), "not"),
@@ -36,11 +41,16 @@ _DECISIVE = {
     **dict.fromkeys(("month", "monthly"), "month"),
     **dict.fromkeys(("start", "joining", "join"), "start"),
     **dict.fromkeys(("end", "last", "previous"), "last"),
-    **{word: word for word in ("father", "mother", "manager", "reference", "emergency", "spouse")},
+    **dict.fromkeys(("lakh", "lakhs", "lac", "lacs", "lpa"), "lakh"),
+    **dict.fromkeys(("inr", "rs", "rupees"), "inr"),
+    **dict.fromkeys(("usd", "dollars"), "usd"),
+    **dict.fromkeys(("us", "usa", "america"), "usa"),
+    **dict.fromkeys(("uk", "britain", "england"), "uk"),
+    **{word: word for word in _THEMSELVES},
 }
 # In a question about experience, every other word names what it is about.
 _ABOUT_EXPERIENCE = re.compile(r"\b(?:experience|years?|proficien\w+|rate|skilled|expertise)\b")
-_FILLER = frozenset(
+FILLER = frozenset(
     normalise(
         """a an and any are as at do does experience expertise for hands have how in is it level
         long many much my of on overall please practical proficiency proficient professional rate
@@ -96,13 +106,20 @@ class AnswerMatcher:
 def same_details(one: str, other: str) -> bool:
     """A check without AI: a detail that changes the answer must be in both questions."""
     first, second = (normalise(question).split() for question in (one, other))
-    if _details(first) != _details(second):
+    if details(first) != details(second):
         return False
-    if _ABOUT_EXPERIENCE.search(" ".join(first)) or _ABOUT_EXPERIENCE.search(" ".join(second)):
-        return set(first) - _FILLER == set(second) - _FILLER
+    if is_about_experience(one) or is_about_experience(other):
+        return set(first) - FILLER == set(second) - FILLER
     return True
 
 
-def _details(words: list[str]) -> set[str]:
+def is_about_experience(question: str) -> bool:
+    return bool(_ABOUT_EXPERIENCE.search(normalise(question)))
+
+
+def details(words: list[str]) -> set[str]:
+    """The numbers and the words that change the answer."""
+    # "Work with us" is about the company, and "work in the US" about a country.
+    words = [w for n, w in enumerate(words) if w != "us" or (n and words[n - 1] == "the")]
     numbers = {word for word in words if any(letter.isdigit() for letter in word)}
     return numbers | {_DECISIVE[word] for word in words if word in _DECISIVE}

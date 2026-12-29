@@ -9,6 +9,7 @@ from job_copilot.automation import assistant
 from job_copilot.automation.assistant import (
     Report,
     RunState,
+    Typed,
     assist,
     fill_open_form,
     find_problem,
@@ -17,7 +18,7 @@ from job_copilot.automation.assistant import (
 from job_copilot.automation.form_filler import fill_form, is_resume_upload
 from job_copilot.automation.form_reader import read_form
 from job_copilot.browser_commands import PRACTICE_FORM
-from job_copilot.core.answers import AnswerBook
+from job_copilot.core.answers import AnswerBook, Known, Unknown
 from tests.test_answers import CONTACT, PROFILE
 
 URL = "https://jobs.example.com/apply"
@@ -639,3 +640,84 @@ def test_a_button_that_appears_after_the_upload_is_noticed(
     seen: list[RunState] = []
     fill_open_form(page.context, book, lambda _, report: seen.append(report.state), resume=resume)
     assert seen[0] is RunState.PAUSED_NEXT_STEP  # it sends the page, so it is the user's
+
+
+@pytest.mark.parametrize(
+    ("saved", "options", "picked"),
+    [
+        ("Male", ("Man", "Woman", "I prefer not to say"), "Man"),
+        ("Female", ("Male", "Female"), "Female"),
+        ("Prefer not to say", ("Yes", "No", "I do not want to answer"), "I do not want to answer"),
+        ("No", ("Yes, I have one", "No, I do not have one"), "No, I do not have one"),
+        ("No, I am not", ("Yes", "No"), "No"),
+        ("Yes", ("Yes, now", "Yes, later", "No"), None),  # two could be meant
+        ("Yes, now", ("Yes, later", "No"), None),
+        ("Maybe", ("Yes", "No"), None),
+    ],
+)
+def test_a_choice_is_found_in_other_words(
+    site: Callable[..., Page],
+    book: AnswerBook,
+    saved: str,
+    options: tuple[str, ...],
+    picked: str | None,
+) -> None:
+    book.remember("Personal question on gender?", saved)
+    choices = "".join(f"<option>{option}</option>" for option in ("", *options))
+    form = f"<label>Personal question on gender? <select>{choices}</select></label>"
+    page = site({URL: form})
+    result = fill_form(page, book, "Acme", None)
+    assert page.locator("select").input_value() == (picked or "")
+    # Personal answers are checked by the user each time, and not repeated in messages.
+    shown = [field.to_check for field in result.filled]
+    assert shown == (["Personal question on gender?"] if picked else [])
+
+
+def test_what_was_worked_out_is_shown_to_the_user(
+    site: Callable[..., Page], db: sqlite3.Connection
+) -> None:
+    asked: list[Unknown] = []
+
+    def work_out(questions: list[Unknown], known: list[Known]) -> dict[str, str]:
+        asked.extend(questions)
+        return {"Office in Pune?": "Yes, any day"}
+
+    book = AnswerBook(db, CONTACT, PROFILE, work_out=work_out)
+    options = "<option></option><option>Yes, any day</option><option>No</option>"
+    form = f"""<label>Office in Pune? <select>{options}</select></label>
+        <label>Full name <input></label><label>Hobby <input></label>
+        <label>About you <textarea></textarea></label>"""
+    result = fill_form(site({URL: form}), book, "Acme", None)
+    assert asked == [Unknown("Office in Pune?", ("Yes, any day", "No")), Unknown("Hobby")]
+    assert [(f.question, f.to_check) for f in result.filled] == [
+        ("Office in Pune?", "Office in Pune?: Yes, any day"),
+        ("Full name", ""),
+    ]
+
+
+def test_corrections_are_learned(site: Callable[..., Page], book: AnswerBook) -> None:
+    form = """<label>Full name <input id=name></label><label>City <input id=city></label>
+        <label>Notice period <input id=notice></label><label>Hobby <input id=hobby></label>
+        <label>Phone <input id=phone></label><label>Company <input id=company value=Acme></label>
+        <label>PAN <input id=pan></label>"""
+    page = site({URL: form})
+    fill_form(page, book, "Acme", None)
+    typed = Typed(page, read_form(page))
+    page.locator("#notice").fill("15")
+    typed.look()
+    page.locator("#notice").fill("30")
+    page.locator("#name").fill("Wrong")
+    typed.look()
+    page.locator("#name").fill("Asha Rao")  # taken back
+    page.locator("#hobby").fill("Chess")
+    page.locator("#city").fill("Pune, Maharashtra")  # as a site may complete it
+    page.locator("#phone").fill("555-0100")
+    page.locator("#pan").fill("ABCDE1234F")
+    typed.look()
+    typed.remember(book, "Acme")
+    rows = db_rows(book)
+    assert rows == {"Notice period": "30", "Hobby": "Chess"}
+
+
+def db_rows(book: AnswerBook) -> dict[str, str]:
+    return dict(book._conn.execute("SELECT question, answer FROM qa_memory").fetchall())

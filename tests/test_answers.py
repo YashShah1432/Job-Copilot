@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from job_copilot.core.answers import AnswerBook, is_personal
+from job_copilot.core.answers import AnswerBook, Known, Unknown, is_never_kept, is_personal
 from job_copilot.core.resume import Link, current_job
 from job_copilot.core.settings import Education, Profile
 from tests.resume_data import RESUME
@@ -142,14 +142,14 @@ def test_answers_are_found_by_meaning(db: sqlite3.Connection) -> None:
         return {"Willing to relocate?": "Are you open to relocating?"}
 
     book = AnswerBook(db, CONTACT, PROFILE, match)
-    questions = ["Willing to relocate?", "Shift timing?", "Full name", "Gender", ""]
+    questions = ["Willing to relocate?", "Shift timing?", "Full name", "I agree", ""]
     book.prepare(questions, "Acme")
     assert asked == []  # nothing saved yet, so nothing to compare
     book.remember("Are you open to relocating?", "Yes")
     book.remember("Why us?", "The team.", company="Other")
 
     book.prepare(questions, "Acme")
-    # Only unknown questions are sent, never personal ones or those of other companies.
+    # Only unknown questions are sent, never statements or the questions of other companies.
     assert asked == [(["Willing to relocate?", "Shift timing?"], ["Are you open to relocating?"])]
     assert book.find("Willing to relocate?", "Acme") == ["Yes"]
     assert book.find("Shift timing?", "Acme") == []
@@ -157,33 +157,104 @@ def test_answers_are_found_by_meaning(db: sqlite3.Connection) -> None:
     assert len(asked) == 1  # each question is paid for once
 
 
+NEVER_KEPT = [
+    "I agree to the privacy policy",
+    "I hereby declare that the details are correct",
+    "Aadhaar number",
+    "PAN card number",
+    "Voter ID",
+    "Bank account number",
+    "Enter the verification code",
+    "Are you subject to any employment agreements?",
+]
 PERSONAL = [
     "Gender",
     "What is your race/ethnicity?",
     "Do you have a disability?",
     "Veteran Status",
-    "I agree to the privacy policy",
-    "I hereby declare that the details are correct",
     "Will you now or in the future require visa sponsorship?",
-    "Are you legally authorized to work in India?",
     "Have you ever been convicted of a crime?",
     "Date of birth",
-    "Aadhaar number",
-    "PAN card number",
+    "Nationality",
     "Pronouns",
-    "Are you subject to any employment agreements?",
-    "To support a diverse workplace, we invite you to answer the following",
+    "Marital status",
 ]
 
 
-@pytest.mark.parametrize("question", PERSONAL)
-def test_personal_and_legal_questions_are_never_answered_or_stored(
+@pytest.mark.parametrize("question", NEVER_KEPT)
+def test_secrets_and_statements_are_never_answered_or_stored(
     book: AnswerBook, db: sqlite3.Connection, question: str
 ) -> None:
-    assert is_personal(question)
-    book.remember(question, "Yes", company="Acme")
+    assert is_never_kept(question)
+    assert not book.remember(question, "Yes", company="Acme")
     assert db.execute("SELECT count(*) FROM qa_memory").fetchone()[0] == 0
     assert book.find(question, company="Acme") == []
+
+
+@pytest.mark.parametrize("question", PERSONAL)
+def test_personal_answers_are_remembered_but_to_be_checked(book: AnswerBook, question: str) -> None:
+    assert is_personal(question) and not is_never_kept(question)
+    assert book.find(question) == []  # never guessed
+    book.remember(question, "My answer", company="Acme")
+    assert book.find(question, company="Other") == ["My answer"]
+    assert not book.is_certain(question)
+
+
+def test_nothing_personal_is_sent_to_work_out_answers(db: sqlite3.Connection) -> None:
+    asked: list[tuple[list[Unknown], list[Known]]] = []
+
+    def work_out(questions: list[Unknown], known: list[Known]) -> dict[str, str]:
+        asked.append((questions, known))
+        return {"Can you work from our Pune office?": "Yes"}
+
+    wishes = {"Cities": "Pune, Mumbai", "Empty": ""}
+    book = AnswerBook(db, CONTACT, PROFILE, work_out=work_out, wishes=wishes)
+    book.remember("Gender", "Female")
+    book.remember("Expected CTC", "6 LPA")
+    book.remember("Portfolio", "https://asha.example.com")
+    book.remember("A second phone number", "98765 43210 or 9876543210")
+    book.remember("Shifts?", "Any shift")
+    office = Unknown("Can you work from our Pune office?", ("Yes", "No"))
+    questions = ["Full name", "Nationality", "Current salary?", "Why us?", "I agree", "", "Hobby"]
+    book.work_out([office, *map(Unknown, questions)], "Acme")
+    [(sent, known)] = asked
+    assert sent == [office, Unknown("Hobby")]
+    said = " ".join(f"{fact.question} {fact.answer}" for fact in known)
+    assert "Pune, Mumbai" in said and "Any shift" in said and "Empty" not in said
+    for private in ("Asha", "@", "5550100", "Female", "6 LPA", "https", "98765"):
+        assert private not in said
+
+    assert book.find(office.question, "Acme") == ["Yes"]
+    assert not book.is_certain(office.question, "Acme")
+    assert book.find("Hobby", "Acme") == []
+    book.work_out([office, Unknown("Hobby")], "Acme")
+    assert len(asked) == 1  # each question is paid for once
+    book.remember(office.question, "No", "Acme")  # the user corrected it
+    assert book.find(office.question, "Acme") == ["No"]
+    assert book.is_certain(office.question, "Acme")
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("Are you legally authorized to work in India?", ["Yes"]),
+        ("Do you have the right to work in India?", ["Yes"]),
+        ("Are you authorised to work in Germany?", []),
+        ("Are you authorized to work in India without sponsorship?", []),
+        ("Are you legally authorized to work in this country?", []),
+        ("What kind of permit to work in India do you have?", []),
+    ],
+)
+def test_the_right_to_work_needs_a_named_country(
+    db: sqlite3.Connection, question: str, answer: list[str]
+) -> None:
+    profile = PROFILE.model_copy(update={"work_authorised_countries": ["India"]})
+    assert AnswerBook(db, CONTACT, profile).find(question) == answer
+
+
+def test_the_us_is_a_country_and_not_the_company(book: AnswerBook) -> None:
+    book.remember("Do you need a visa to work in the US?", "Yes", company="Acme")
+    assert book.find("Do you need a visa to work in the US?", company="Other") == ["Yes"]
 
 
 @pytest.mark.parametrize("question", ["Languages you know", "Company name", "Engagement model"])

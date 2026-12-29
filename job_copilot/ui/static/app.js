@@ -641,16 +641,17 @@ async function resumePage() {
 async function answersPage(answers) {
   answers = Array.isArray(answers) ? answers : await api("GET", "/answers");
   fill(view, 
-    head("Answers", "What you typed into forms before. JobCopilot fills it in when the same question comes up again."),
+    head("Answers", "What you typed into forms before. JobCopilot fills it in when a question means the same, and works out answers to new questions from it. What it worked out is listed for you to check before you submit."),
     h("section", { class: "card stack" }, answers.length ? answers.map((saved) => {
       const text = h("textarea", { rows: "1", "aria-label": saved.question, value: saved.answer });
       return h("div", { class: "answer" },
-        h("div", {}, h("b", {}, saved.question), h("p", { class: "small soft" }, saved.company ? `Only for ${saved.company}` : "Used everywhere")),
+        h("div", {}, h("b", {}, saved.question), h("p", { class: "small soft" }, saved.company ? `Only for ${saved.company}` : saved.personal ? "Personal. Stays on this computer" : "Used everywhere")),
         text, h("div", { class: "row" },
           button("Save", async () => { await api("PUT", `/answers/${saved.id}`, { answer: text.value }); toast("Saved."); }),
           button("Forget", async () => answersPage(await api("DELETE", `/answers/${saved.id}`)), "quiet")));
     }) : h("div", { class: "empty" }, h("h2", {}, "No answers yet"),
-      h("p", {}, "Questions about gender, visas, consent and similar topics are never stored. You always answer those yourself."))));
+      h("p", {}, "Type your answers into a form once, and they are listed here."))),
+    h("p", { class: "hint" }, "Personal answers, such as gender or date of birth, are saved only on this computer and never sent to the AI. Other answers may be sent to it, but no pay and no contact details. Aadhaar, PAN, bank details, passwords, and boxes that say \"I agree\" are never saved. You fill those in yourself."));
 }
 
 /** The login that JobCopilot types itself. The password only goes to this computer, and never comes back. */

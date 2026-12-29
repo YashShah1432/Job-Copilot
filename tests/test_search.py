@@ -12,7 +12,7 @@ from zlib import crc32
 import pytest
 from playwright.sync_api import BrowserContext, Page
 
-from job_copilot import prepare_commands, search_commands
+from job_copilot import browser_commands, prepare_commands, search_commands
 from job_copilot.ai.groq_client import InvalidAnswerError
 from job_copilot.automation import assistant, job_search
 from job_copilot.automation.assistant import RunState, open_page
@@ -422,6 +422,7 @@ def test_the_user_can_do_a_check_for_robots_in_the_window(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(assistant, "CHECK_WAIT_SECONDS", 0)
+    monkeypatch.setattr(browser_commands, "FREE_SECONDS", 0)
     job = {
         "jobkey": "a8e233114fad765e",
         "title": "AI Engineer",
@@ -440,9 +441,10 @@ def test_the_user_can_do_a_check_for_robots_in_the_window(
     search.user.replies = {"checking for robots": "continue"}
     assert launch_app(["--search", "indeed"]) == 1
 
-    def do_the_check(page: Page) -> str:
+    def do_the_check(page: Page) -> None:
+        assert search.notice() is None
         page.set_content(indeed_page(job))
-        return "continue"
+        # Nobody has to say that it is done.
 
     search.user.replies = {"checking for robots": do_the_check}
     assert launch_app(["--search", "indeed"]) == 0

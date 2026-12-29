@@ -44,6 +44,12 @@ def test_only_certain_and_valid_matches_are_used(db: sqlite3.Connection) -> None
         ("Can you work nights?", "Can you not work nights?", False),
         ("Father's name", "Mother's name", False),
         ("Are you open to relocating?", "Willing to relocate?", True),
+        ("Expected CTC", "Expected CTC in lakhs", False),
+        ("Expected CTC in LPA", "Expected CTC (lakhs)", True),
+        ("Can you work in the US?", "Can you work in Canada?", False),
+        ("Can you work in the US?", "Are you able to work in the USA?", True),
+        ("Would you like to join us?", "Would you like to join the company?", True),
+        ("Do you need a visa?", "Will you need a visa in the future?", False),
     ],
 )
 def test_details_that_change_the_answer_must_agree(one: str, other: str, same: bool) -> None:

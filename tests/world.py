@@ -36,6 +36,8 @@ class User:
         question: str,
         choices: Sequence[str] = (),
         notice: Callable[[], str | None] | None = None,
+        *,
+        urgent: bool = False,
     ) -> str:
         self.asked.append(question)
         self.notice = notice
@@ -58,6 +60,8 @@ class World:
         self.user = user
         self.ai_calls: list[str] = []
         self.logged_in = True
+        # What the AI works out from earlier answers.
+        self.worked_out: dict[str, str] = {}
 
     def notice(self) -> str | None:
         """What JobCopilot sees when it looks at the page during a question."""
@@ -104,6 +108,8 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: Callable[..., P
     monkeypatch.setattr(search_commands, "open_browser", test_browser)
     monkeypatch.setattr(apply_commands, "ask_user", world.user)
     monkeypatch.setattr(browser_commands, "ask_user", world.user)
+    work_out = lambda _: lambda *_: world.worked_out  # noqa: E731
+    monkeypatch.setattr(browser_commands, "AnswerReasoner", work_out)
     monkeypatch.setattr(prepare_commands, "load_ai_settings", lambda _: _Settings())
     monkeypatch.setattr(prepare_commands, "JobReader", lambda _: read)
     monkeypatch.setattr(prepare_commands, "tailor", lambda *_: resume)

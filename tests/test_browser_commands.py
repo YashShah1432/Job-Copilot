@@ -71,7 +71,7 @@ def test_closing_the_window_ends_the_run_cleanly(
         yield page.context
 
     monkeypatch.setattr(browser_commands, "open_browser", test_browser)
-    monkeypatch.setattr(browser_commands, "ask_user", lambda page, *_: page.context.close())
+    monkeypatch.setattr(browser_commands, "ask_user", lambda page, *_, **__: page.context.close())
     assert fill_application(url, None, "") == 1
     output = capsys.readouterr().out
     assert "filled in: Email" in output
@@ -165,7 +165,7 @@ def test_practice_fills_the_form_and_remembers_nothing(
     def test_browser() -> Iterator[BrowserContext]:
         yield context
 
-    def user(page: Page, question: str, *_: object) -> str:
+    def user(page: Page, question: str, *_: object, **__: object) -> str:
         asked.append(question)
         page.locator("#visa").fill("No idea")
         return ""

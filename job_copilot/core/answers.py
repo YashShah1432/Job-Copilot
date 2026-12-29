@@ -2,7 +2,8 @@
 
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 
 from job_copilot.core.company_boards import is_in_india
 from job_copilot.core.database import transaction, utc_text
@@ -11,13 +12,27 @@ from job_copilot.core.resume import Contact, Resume, current_job
 from job_copilot.core.settings import Profile
 from job_copilot.core.text import contains_phrase, normalise
 
-# Legal, consent and diversity questions. The user always answers these.
+# Secrets, numbers of official documents, and statements that are made anew in each application.
+_NEVER_KEPT = re.compile(
+    r"\b(?:consent\w*|agree|agreements?|acknowledge\w*|certify|declar\w+|privacy|terms|signature"
+    r"|aadha+r|pan|passport|ssn|social security|(?:voter|national|tax) id|uan|bank|ifsc|upi|cvv"
+    r"|(?:credit|debit) card|password|passcode|otp|captcha"
+    r"|(?:verification|security|confirmation|access|one time) code)\b"
+)
+# About the user as a person. The answers stay on this computer and are never sent to the AI.
 _PERSONAL = re.compile(
     r"\b(?:gender|sex|sexual|orientation|transgender|pronouns?|race|racial|ethnic\w*|hispanic|latin[oax]"
-    r"|disab\w+|veterans?|military|religio\w+|castes?|marital|nationality|citizen\w*"
-    r"|visas?|sponsor\w*|authori[sz]\w+|legally|work permit|criminal|convict\w+|felony"
-    r"|consent\w*|agree|agreements?|divers\w+|acknowledge\w*|certify|declar\w+|privacy|terms"
-    r"|date of birth|dob|age|aadha+r|pan|passport|ssn|social security|bank|password|otp|captcha)\b"
+    r"|disab\w+|veterans?|military|religio\w+|castes?|category|marital|married|nationality|citizen\w*"
+    r"|visas?|sponsor\w*|authori[sz]\w+|legally|work permit|criminal|convict\w+|felony|divers\w+"
+    r"|date of birth|birth ?date|dob|age|blood group|health|medical)\b"
+)
+_MONEY = re.compile(r"\b(?:salary|ctc|compensation|pay|stipend|remuneration|lpa|package|wages?)\b")
+# What a text about the user's own reasons or words looks like. Nothing to work out there.
+_OPEN = re.compile(r"\b(?:why|describe|explain|tell (?:us|me)|share|elaborate)\b")
+_CONTACT = re.compile(r"@|https?:|www\.|\d{7}")
+_MAY_WORK = re.compile(
+    r"^(?:are|do|can|have) you\b.*\b(?:authori[sz]ed|eligible|permitted|allowed|right|permission"
+    r"|permit)\b.*\bwork\b"
 )
 _ABOUT_COMPANY = re.compile(r"\b(?:why|us|our|this (?:role|position|job|company|team))\b")
 # Mentions the company, but the answer is the same everywhere.
@@ -60,12 +75,50 @@ _FACTS = {
 }
 
 
+# How the facts are named when an answer is worked out from them. Contact details are left out.
+_FACT_NAMES = {
+    "city": "Current city",
+    "country": "Country of residence",
+    "employer": "Current employer",
+    "designation": "Current job title",
+    "skills": "Skills the applicant has used",
+    "notice": "Notice period in days",
+    "start": "When can you start?",
+    "years": "Total years of experience",
+    "degree": "Highest degree",
+    "college": "College",
+    "graduation": "Year of graduation",
+}
+MAX_KNOWN_LENGTH = 200
+
+
+@dataclass(frozen=True)
+class Unknown:
+    """A question nobody answered yet, with what can be chosen."""
+
+    question: str
+    options: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Known:
+    question: str
+    answer: str
+
+
 # Finds, for new questions, the saved questions that mean the same.
 type Match = Callable[[list[str], list[str]], dict[str, str]]
+# Finds the answers that follow from what is known.
+type WorkOut = Callable[[list[Unknown], list[Known]], dict[str, str]]
+
+
+def is_never_kept(question: str) -> bool:
+    """Whether only the user may answer this, each time."""
+    return bool(_NEVER_KEPT.search(normalise(question)))
 
 
 def is_personal(question: str) -> bool:
-    """Whether only the user may answer this."""
+    """Whether the answer is about the user as a person."""
     return bool(_PERSONAL.search(normalise(question)))
 
 
@@ -77,6 +130,8 @@ class AnswerBook:
         profile: Profile,
         match: Match | None = None,
         resume: Resume | None = None,
+        work_out: WorkOut | None = None,
+        wishes: Mapping[str, str] | None = None,
     ) -> None:
         self._conn = conn
         self._facts = _facts(contact, profile) | (_resume_facts(resume) if resume else {})
@@ -84,6 +139,11 @@ class AnswerBook:
         self._match = match
         # New question to the saved one with the same meaning, or None if there is none.
         self._same: dict[tuple[str, str], str | None] = {}
+        self._work_out = work_out
+        # What the user looks for in a job, as questions and answers.
+        self._wishes = dict(wishes or {})
+        self._worked_out: dict[tuple[str, str], str | None] = {}
+        self._may_work_in = [normalise(c) for c in profile.work_authorised_countries]
 
     def prepare(self, questions: list[str], company: str = "") -> None:
         """Compare the questions that are not known with the saved ones, all in one go."""
@@ -91,7 +151,7 @@ class AnswerBook:
         new = {
             normalise(q): q
             for q in questions
-            if not is_personal(q) and (normalise(q), employer) not in self._same
+            if not is_never_kept(q) and (normalise(q), employer) not in self._same
         }
         new = {text: q for text, q in new.items() if text and not self.find(q, company)}
         rows = self._conn.execute(
@@ -105,18 +165,73 @@ class AnswerBook:
         for text, question in new.items():
             self._same[text, employer] = found.get(question)
 
-    def find(self, question: str, company: str = "") -> list[str]:
-        """Possible wordings of the answer, best first. Empty if it is not known for certain."""
+    def work_out(self, questions: Iterable[Unknown], company: str = "") -> None:
+        """Let the AI conclude answers from what the user said before, all in one go."""
+        employer = normalise_company(company)
+        new: dict[str, Unknown] = {}
+        for unknown in questions:
+            text = normalise(unknown.question)
+            is_private = is_never_kept(text) or is_personal(text) or _MONEY.search(text)
+            if not text or is_private or _OPEN.search(text) or (text, employer) in self._worked_out:
+                continue
+            if not self.find(unknown.question, company):
+                new[text] = unknown
+        known = self._known(employer) if new and self._work_out else []
+        if not (self._work_out and known):
+            return
+        found = self._work_out(list(new.values()), known)
+        for text, unknown in new.items():
+            self._worked_out[text, employer] = found.get(unknown.question)
+
+    def _known(self, employer: str) -> list[Known]:
+        """What may be sent to the AI: nothing personal, no pay and no contact details."""
+        rows = self._conn.execute(
+            "SELECT question, answer FROM qa_memory WHERE company_norm IN ('', ?)"
+            " ORDER BY updated_at DESC",
+            (employer,),
+        )
+        facts = [
+            Known(_FACT_NAMES[f], v[0]) for f, v in self._facts.items() if v and f in _FACT_NAMES
+        ]
+        facts += [Known(question, answer) for question, answer in self._wishes.items() if answer]
+        for row in rows:
+            text = normalise(row["question"])
+            is_private = is_never_kept(text) or is_personal(text) or _MONEY.search(text)
+            if (
+                is_private
+                or len(row["answer"]) > MAX_KNOWN_LENGTH
+                or _CONTACT.search(row["answer"])
+            ):
+                continue
+            facts.append(Known(row["question"], row["answer"]))
+        return facts
+
+    def is_certain(self, question: str, company: str = "") -> bool:
+        """Whether the user need not look at this answer again. False for what was worked out,
+        and for personal answers, since visas for example depend on where the job is."""
+        if is_personal(question):
+            return False
         text, employer = normalise(question), normalise_company(company)
-        if not text or is_personal(question):
+        return not self._worked_out.get((text, employer)) or bool(self._saved(text, employer))
+
+    def find(self, question: str, company: str = "") -> list[str]:
+        """Possible wordings of the answer, best first. Empty if it is not known."""
+        text, employer = normalise(question), normalise_company(company)
+        if not text or is_never_kept(question):
             return []
         if saved := self._saved(text, employer):
             return saved
         for fact, pattern in _FACTS.items():
-            if re.fullmatch(f"{_ASKING}(?:{pattern})", text):
-                return self._facts.get(fact, [])
+            if re.fullmatch(f"{_ASKING}(?:{pattern})", text) and (known := self._facts.get(fact)):
+                return known
         same = self._same.get((text, employer))
-        return self._saved(normalise(same), employer) if same else []
+        if same and (saved := self._saved(normalise(same), employer)):
+            return saved
+        if _MAY_WORK.search(text) and "sponsor" not in text and " not " not in text:
+            named = [country for country in self._may_work_in if contains_phrase(text, country)]
+            return ["Yes"] if named else []
+        worked_out = self._worked_out.get((text, employer))
+        return [worked_out] if worked_out else []
 
     def _saved(self, text: str, employer: str) -> list[str]:
         row = self._conn.execute(
@@ -131,10 +246,11 @@ class AnswerBook:
     ) -> bool:
         """Store the user's answer. Returns whether it was stored."""
         text, employer = normalise(question), normalise_company(company)
-        if not text or not answer.strip() or is_personal(question):
+        if not text or not answer.strip() or is_never_kept(question):
             return False
+        about = re.sub(r"\bthe us\b", "", text)  # the country, not the company
         specific = not _REFERRAL.match(text) and (
-            long_text or bool(_ABOUT_COMPANY.search(text)) or contains_phrase(text, employer)
+            long_text or bool(_ABOUT_COMPANY.search(about)) or contains_phrase(text, employer)
         )
         if specific and not employer:
             return False

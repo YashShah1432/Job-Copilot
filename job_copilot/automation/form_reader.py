@@ -149,6 +149,8 @@ class Field:
     in_popup: bool
     frame: Frame
     element: ElementHandle
+    # What to show the user if JobCopilot filled it in without being certain.
+    to_check: str = ""
 
 
 def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
