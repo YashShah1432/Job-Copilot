@@ -15,7 +15,8 @@ Issues that need their accounts.
 The user has accounts on Hirist, Instahyre, Indeed, Unstop and Y Combinator, with profiles filled in from the
 general resume. They applied to the two jobs prepared on Hirist; the four on Instahyre wait until that site
 lets them in. JobCopilot has their login on Unstop and Y Combinator too, but the forms that open there after
-Apply were not seen yet. From LinkedIn and Naukri it now goes to the company's form by itself (2026-12-29).
+Apply were not seen yet. All three internships are on their Unstop profile (2026-12-29). They still have to save their
+login on the Accounts page and start the first real sign-up. From LinkedIn and Naukri it now goes to the company's form by itself (2026-12-29).
 
 Suitable jobs of the last day or so, counted on Saturday, 2026-12-26, right after Christmas. On a normal
 weekday there may be more, so count again before deciding:
@@ -81,6 +82,12 @@ weekday there may be more, so count again before deciding:
 
 ## Known Issues / Tech Debt
 
+- **The saved login was never used on a real site.** Read-only, the real login pages of LinkedIn, Naukri, Unstop, Indeed
+  and Y Combinator and the sign-up pages of Workday and Oracle are recognised, with their buttons. Unstop shows its
+  button only after typing, so that one was not seen. Hirist's login opens over its home page and is not recognised;
+  there, and at Accenture (a login page of its own), the user logs in by hand.
+- **One password for every site** means that a leak at one of them opens the others. The user decided so on 2026-12-29 and
+  was told that Gmail needs another one.
 - Naukri, Hirist and Unstop show only the day of posting, so there a job from yesterday counts as within 24 hours. It can
   be up to 47 hours old. LinkedIn shows hours, so there the limit is exact.
 - **Indeed checks for robots often:** on 2026-12-26 mostly from the second page on, and after about 15 visits
@@ -127,10 +134,10 @@ weekday there may be more, so count again before deciding:
   named with the wrong company, but not "3 backend services" for "3 AI features". The user reads each one.
 - **SmartRecruiters and Taleo forms were not seen**, only what comes before them: a slider check on SmartRecruiters
   (again on 2026-12-29),
-  a login or "Apply as Guest" on Taleo. Both are left to the user.
+  a login or "Apply as Guest" on Taleo. The slider is left to the user.
 - Greenhouse jobs on its European server (`eu.greenhouse.io`) are not read; its interface was not found.
 - **Workday's form was not tried on the real site**, since it needs an account per employer. JobCopilot gets as far as
-  its "Create Account" page there and goes on once the user has an account. The form itself was tested with a
+  its "Create Account" page there. With the saved login it can go on from there, which was not tried yet. The form itself was tested with a
   page built like it. "How did you hear about us?" and the lists of jobs and schools are left to the user.
 - A login saved for a Workday employer is used when the link itself leads there, not when Apply on LinkedIn
   or another portal opens it.
@@ -180,7 +187,8 @@ weekday there may be more, so count again before deciding:
 - 2026-12-29: **Logins without waiting for the user.** One email address and password, saved encrypted on the Accounts
   page, is used wherever a site asks for a login. If the user allowed it, JobCopilot creates missing accounts too. Codes
   and confirmation links come from the user's Gmail, only from emails of the site that asks. A site that refuses the
-  login is not tried again. Tested only with made-up logins on pages built like Workday, Oracle, LinkedIn and Naukri.
+  login is not tried again. Tested with made-up logins on pages built like the real ones, and the real pages were
+  only looked at.
 - 2026-12-29: Up to 50 applications a day on LinkedIn and on Naukri instead of 5, and each site can have its own number on
   the Settings page. LinkedIn publishes no number; it also pauses accounts that apply very quickly.
 - 2026-12-29: **From LinkedIn and Naukri to the end of a company's form.** JobCopilot opens the company's page itself,

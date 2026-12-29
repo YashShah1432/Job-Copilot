@@ -91,8 +91,8 @@ cannot be automated, hand it to the user and carry on with the run.
   read (15 jobs), and a job is read from the data of the search page that shows it (`vjk=`). Pages are 20
   seconds apart.
 - If a site checks for robots, the app waits up to 20 seconds, since some checks end by themselves. Then the
-  user can do the check in the window. The app never tries to pass one. Windows shows a message, and the app goes on by itself
-  once the site has let the browser in for 2 seconds.
+  user can do the check in the window. The app never tries to pass one. Windows shows a message, and the app goes
+  on by itself once the site has let the browser in for 2 seconds.
 - Cutshort's robots.txt rules out its text search, so the app reads the public page that lists all jobs,
   newest first. One visit serves every title. The site can show an old copy of that page; the user is told.
 - Title, seniority, company, age, location and any experience shown are checked on the card. Jobs that fail are only counted,
