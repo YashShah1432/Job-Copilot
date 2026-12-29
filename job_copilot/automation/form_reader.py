@@ -183,12 +183,12 @@ def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
     """
     fields = []
     for frame in page.frames:
-        if not _may_fill(frame, page):
+        if not is_own_frame(frame, page):
             continue
         # The page can redraw while it is read. What disappears is picked up on the next read.
         with contextlib.suppress(Error):
             buttons = ", button[type=button][aria-haspopup=listbox]"
-            has_list_buttons = identify_site(frame.url) in _LIST_BUTTONS
+            has_list_buttons = site_of(frame.url) in _LIST_BUTTONS
             wanted = f"{_FIELDS}, {_YES_NO_BUTTONS}" + buttons * has_list_buttons
             for element in frame.locator(wanted).element_handles():
                 about = element.evaluate(_DESCRIBE)
@@ -209,7 +209,7 @@ def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
                 )
     if everywhere:
         return fields
-    if identify_site(page.url) in _POPUP_ONLY:
+    if site_of(page.url) in _POPUP_ONLY:
         return [f for f in fields if f.in_popup]
     # Checkboxes alone are most likely a cookie notice.
     if any(f.in_popup and f.kind != "checkbox" for f in fields):
@@ -217,7 +217,15 @@ def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
     return fields
 
 
-def _may_fill(frame: Frame, page: Page) -> bool:
+def site_of(url: str) -> str:
+    """Like `identify_site`, but nothing for the browser's own pages, such as for an error."""
+    try:
+        return identify_site(url)
+    except ValueError:
+        return ""
+
+
+def is_own_frame(frame: Frame, page: Page) -> bool:
     """Only the page itself and known application systems get the user's details, not adverts."""
     if frame == page.main_frame:
         return True
@@ -232,3 +240,17 @@ def _clean(text: str) -> str:
     # Page text is untrusted: drop control characters before it reaches the terminal.
     text = "".join(c for c in plain(text) if c.isprintable())
     return re.sub(r"\s*(?:[*✱]|\((?:required|optional)\))+\s*$", "", text, flags=re.I).strip()[:200]
+
+
+def has_form(page: Page) -> bool:
+    """Whether the page asks more than a search box or a newsletter does."""
+    fields = [f for f in read_form(page) if f.kind != "checkbox"]
+    return len(fields) > 2 or any(
+        f.in_popup or f.kind == "file" or (f.kind in ("text", "long_text") and _is_words(f.value))
+        for f in fields
+    )
+
+
+def _is_words(value: str) -> bool:
+    """A number alone can be a setting, such as every how many days to send job alerts."""
+    return any(letter.isalpha() for letter in value)

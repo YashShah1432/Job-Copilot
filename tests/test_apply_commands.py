@@ -1,9 +1,10 @@
 """The whole flow for one link, with the AI and the resume compiler replaced."""
 
+import contextlib
 import json
 from collections.abc import Callable
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from email import message_from_bytes
 from email.policy import default
 from typing import Any
@@ -12,11 +13,14 @@ from urllib.parse import urlencode
 import pytest
 from playwright.sync_api import Page
 
-from job_copilot import apply_commands, browser_commands
+from job_copilot import apply_commands, browser_commands, reply_commands
 from job_copilot.automation import naukri
+from job_copilot.automation.browser import WindowClosedError
 from job_copilot.browser_commands import PORTAL_LOGINS
+from job_copilot.core.application_email import GmailAccount
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
+from job_copilot.core.mailbox import Mail
 from job_copilot.core.settings import Config, save_settings
 from job_copilot.core.vault import SessionVault
 from job_copilot.main import launch_app
@@ -511,21 +515,137 @@ def test_a_portal_job_leads_through_the_companys_advert_to_its_form(
     assert world.job()["status"] == JobStatus.AWAITING_REVIEW
 
 
-@pytest.mark.parametrize("answer", ["no", "yes"])
-def test_a_job_that_is_gone_at_the_company_is_noticed(
-    world: World, site: Callable[..., Page], answer: str
+def test_a_job_that_is_gone_at_the_company_ends_by_itself(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:
     gone = "<h1>Sorry, this job is no longer available</h1><label>Email <input id=email></label>"
     page = site({UNSTOP: job_data(), UNSTOP_DATA: unstop_data(ELSEWHERE), ELSEWHERE: gone})
-    world.user.replies = {
-        "Choose link": "link",
-        "Go on with it anyway": answer,
-        "submit this application": "no",
-    }
+    world.user.replies = {"Choose link": "link"}
     assert launch_app(["--apply", UNSTOP]) == 0
-    is_filled = page.locator("#email").input_value() != ""
-    assert is_filled == (answer == "yes")
-    assert world.job()["status"] == ("AWAITING_REVIEW" if answer == "yes" else "FAILED")
+    assert page.locator("#email").input_value() == ""
+    assert (world.job()["status"], world.job()["reason_detail"]) == (
+        JobStatus.FAILED,
+        'This job is closed: "Sorry, this job is no longer available"',
+    )
+    assert len(world.user.asked) == 1  # only where to apply
+    assert "Going on with the next job" in capsys.readouterr().out
+
+
+LEVER = "https://jobs.lever.co/acme/0c1d2e3f-1111-2222-3333-44445555666%d"
+LOGIN = """<label>Email <input></label><label>Password <input type=password></label>
+<button onclick="document.body.innerHTML = '<p>This role is no longer accepting applications as it \
+has been filled or closed. However, we encourage you to explore other jobs.</p>'">Go</button>"""
+SENDS = """<label>Email <input></label><label>City <input></label>
+<button onclick="document.body.innerHTML = '%s'">Submit</button>"""
+
+
+def submit(page: Page) -> None:
+    page.locator("button").click()
+
+
+def found(world: World, count: int) -> None:
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        for number in range(count):
+            job = JobPosting(
+                portal="lever", url=LEVER % number, title=f"AI Engineer {number}", company="Acme"
+            )
+            JobStore(conn).record(job)
+
+
+def results(world: World) -> list[str]:
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        return [row["status"] for row in conn.execute("SELECT status FROM jobs ORDER BY id")]
+
+
+def test_ended_applications_lead_to_the_next_job_without_a_question(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Closed after the login, refused, sent, gone and a site that is down."""
+    forms = {
+        0: LOGIN,
+        1: SENDS % "<p>You are not eligible to apply for this job.</p>",
+        2: SENDS % "<h1>Thank you for applying!</h1>",
+        3: "<h1>Page not found</h1>",
+    }
+    pages = {LEVER % number: job_data(url=LEVER % number) for number in range(5)}
+    site(pages | {f"{LEVER % number}/apply": form for number, form in forms.items()})
+    found(world, 5)
+    world.user.replies = {"Make a resume": "yes", "log in": submit, "Did you submit": submit}
+    assert launch_app(["--next"]) == 0
+    failed, sent = JobStatus.FAILED, JobStatus.APPLIED
+    assert results(world) == [failed, failed, sent, failed, failed]
+    assert not [question for question in world.user.asked if "Continue with the next" in question]
+    output = capsys.readouterr().out
+    for words in (
+        'This job is closed: "This role is no longer accepting applications',
+        'The site did not take the application: "You are not eligible',
+        'Sent: "Thank you for applying"',
+        'This job is closed: "Page not found"',
+        'The site does not work: "It does not answer"',
+    ):
+        assert words in output
+
+
+def test_a_lost_connection_does_not_close_jobs(world: World, site: Callable[..., Page]) -> None:
+    site({"https://start.example.com/again": ""})
+    found(world, 3)
+    assert launch_app(["--next"]) != 0
+    assert results(world) == [JobStatus.DISCOVERED] * 3
+
+
+def test_a_job_that_is_closed_on_its_own_page_is_left_out(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    link = LEVER % 0
+    site({link: "<p>This job is no longer available.</p>"})
+    found(world, 1)
+    assert launch_app(["--apply", link]) == 0
+    assert results(world) == [JobStatus.FAILED]
+    assert "Going on with the next job" in capsys.readouterr().out
+    assert world.user.asked == []
+
+
+class Letterbox:
+    def __init__(self, *mails: Mail) -> None:
+        self.mails = mails
+
+    def since(self, _: datetime) -> list[Mail]:
+        return list(self.mails)
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+def test_an_email_can_confirm_it_after_the_window_was_closed(
+    world: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arrives: bool,
+) -> None:
+    link = LEVER % 0
+    site({link: job_data(), f"{link}/apply": SENDS % ""})
+    subject = "Thank you for applying to Acme"
+    mail = Mail("1", "Acme", "no-reply@acme.com", subject, subject, datetime.now(UTC))
+    box = Letterbox(*[mail] * arrives)
+    account = GmailAccount("asha@example.com", "secret")
+    monkeypatch.setattr(reply_commands, "load_gmail_account", lambda *_: account)
+    monkeypatch.setattr(reply_commands, "open_inbox", lambda _: contextlib.nullcontext(box))
+    monkeypatch.setattr(apply_commands, "CLOSED_WAIT_SECONDS", 0)
+    windows: list[Page] = []
+
+    def ask(page: Page | None, question: str, *others: Any, **more: Any) -> str:
+        if "Did you submit" in question and page and not windows:
+            windows.append(page)
+            page.context.close()
+            raise WindowClosedError
+        return world.user(page, question, *others, **more)
+
+    monkeypatch.setattr(apply_commands, "ask_user", ask)
+    world.user.replies = {"Did you submit": None}
+    assert launch_app(["--apply", link]) == 0
+    assert world.job()["status"] == (JobStatus.APPLIED if arrives else JobStatus.AWAITING_REVIEW)
+    output = capsys.readouterr().out
+    assert ("Acme wrote: Thank you for applying to Acme" in output) is arrives
+    assert ("stays under To confirm" in output) is not arrives
 
 
 def test_quick_apply_on_unstop_may_send_at_once(world: World, site: Callable[..., Page]) -> None:

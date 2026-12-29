@@ -9,7 +9,7 @@ const PORTALS = {
 };
 const STATUSES = {
   DISCOVERED: "Found", READY: "Checked, suits you", AWAITING_REVIEW: "To confirm",
-  FAILED: "Could not be read", SKIPPED_FILTER: "Does not suit you", SKIPPED_BY_USER: "You skipped it",
+  FAILED: "Closed or failed", SKIPPED_FILTER: "Does not suit you", SKIPPED_BY_USER: "You skipped it",
   APPLIED: "Applied",
 };
 const REASONS = {
@@ -314,7 +314,7 @@ async function remind(id, again) {
   await again();
 }
 
-const VIEWS = { waiting: "Waiting", review: "To confirm", applied: "Applied", skipped: "Skipped", failed: "Not readable", all: "All" };
+const VIEWS = { waiting: "Waiting", review: "To confirm", applied: "Applied", skipped: "Skipped", failed: "Closed or failed", all: "All" };
 
 async function jobsPage(chosen) {
   let kind = VIEWS[chosen] ? chosen : "waiting";

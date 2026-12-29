@@ -125,9 +125,21 @@ cannot be automated, hand it to the user and carry on with the run.
 - **Side by side:** prepared jobs whose form JobCopilot can open itself are offered together. After the user
   agrees, up to `forms_at_once` forms (default 5) are filled in, each in its own tab, and the user checks and
   submits them in any order.
-- **Sent applications are noticed** (`automation/sent.py`): the page says so in words or in its address, did not
-  do so before, and no longer shows the form. Then the job is marked as applied. A sentence such as "once your
-  application was submitted" does not count. The user can take it back on the Jobs page.
+- **JobCopilot notices by itself how an application ends** (`automation/ending.py`), while it opens pages, after a
+  login and during every question to the user:
+  - *Sent:* the page says so in words or in its address, did not do so before, and no longer shows the form. Sites that
+    say nothing clear need two weaker signs, such as a successful "submit" request and a "thank you", once the form is
+    gone and no button leads on. If the page shows nothing, or the window was closed, the company's confirmation in the
+    user's Gmail counts. The job is marked as applied.
+  - *Closed:* no longer accepting applications, filled, expired, not found, 404, or the site shows its list of jobs
+    instead of the job.
+  - *Refused:* the site did not take the application, for example because the user is not eligible.
+  - *Broken:* error pages, maintenance, or a site that does not answer twice.
+  The last three are marked as `FAILED` with what the page says, and JobCopilot goes on with the next job without a
+  question. Two sites in a row that do not answer mean a lost connection, so the run ends and no job is marked.
+- A sentence such as "once your application was submitted" or "this job may have been filled" does not count. Errors
+  beside a form are for the user, who can correct it. A portal's page is only read by its own reader, since it shows
+  other jobs too. If nothing is certain, the user is asked as before. They can take it back on the Jobs page.
 - A job that a watched company no longer lists is dropped with the next search.
 
 ### Daily search (`--daily`)
@@ -182,8 +194,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   JobCopilot reads that address from Unstop's public data (`/api/public/`, which its robots.txt allows; other
   parts of `/api/` it does not) and offers to open the page and fill it in. "Quick Apply" means that Unstop takes
   the application itself. It can be sent with one click and the profile's resume, so the user is told before.
-- **Gone at the company:** if the page that opens answers "not found" or says the job is closed, the user is asked
-  before anything is filled in.
+- **Gone at the company:** if the page that opens says that the job is closed, nothing is filled in, and the
+  next job follows.
 - **Beside the form:** a job search or a sign-up for job alerts or a newsletter on the page is not filled in.
 - **Hirist's** cards show no
   company, only sometimes in the title, so a duplicate may only be noticed when the job page is read.
@@ -211,7 +223,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   somebody at the company wrote. "If you are selected, we will invite you" is no invitation. No AI is asked.
 - Kept are the sender, subject, time and meaning, never the text. An email belongs to the application whose title
   it names, or else to the last one at that company before it.
-- An answer to a job that is still `AWAITING_REVIEW` proves that it was sent, if the email names its title.
+- An answer to a job that is still `AWAITING_REVIEW` proves that it was sent, if the email names its title, or if it is
+  the company's own confirmation and only one application there is open. `--next` looks for these first.
 - The user can say that an email is about something else, or enter what they heard by phone.
 - **Reminder:** without a real answer for `follow_up_days` (default 7), the dashboard offers to write a short email
   with fixed words and the resume that was sent. It goes to the drafts, once per job. The user sends it.

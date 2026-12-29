@@ -178,10 +178,29 @@ def test_an_answer_proves_that_it_was_sent(db: sqlite3.Connection) -> None:
     jobs, replies = JobStore(db), ReplyStore(db)
     job_id = add_job(jobs, 1, "AI Engineer", 1, status=JobStatus.AWAITING_REVIEW)
     applications = replies.applications(NOW)
-    assert replies.add(mail("Thank you for applying."), applications) is None  # which job?
+    assert replies.add(mail("Can you share your notice period?"), applications) is None
     assert jobs.get(job_id)["status"] == "AWAITING_REVIEW"
     assert replies.add(mail("Thank you for applying as AI Engineer."), applications)
     assert jobs.get(job_id)["status"] == "APPLIED"
+
+
+def test_a_confirmation_without_the_title_needs_the_only_application(
+    db: sqlite3.Connection,
+) -> None:
+    jobs, replies = JobStore(db), ReplyStore(db)
+    open_ones = [
+        add_job(jobs, number, title, 1, status=JobStatus.AWAITING_REVIEW)
+        for number, title in enumerate(("AI Engineer", "Data Analyst"), start=1)
+    ]
+    applications = replies.applications(NOW)
+    assert replies.add(mail("Thank you for applying."), applications) is None  # to which job?
+    portal = {"sender_name": "Naukri", "sender_address": "info@naukri.com"}
+    received = mail("Your application was sent to Acme.", **portal)
+    only = [a for a in applications if a.job_id == open_ones[0]]
+    assert replies.add(received, only) is None  # not from the company itself
+    assert replies.add(mail("Thank you for applying."), only)
+    assert jobs.get(open_ones[0])["status"] == "APPLIED"
+    assert jobs.get(open_ones[1])["status"] == "AWAITING_REVIEW"
 
 
 def test_a_person_writing_counts_but_a_newsletter_does_not(db: sqlite3.Connection) -> None:

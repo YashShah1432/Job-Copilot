@@ -193,6 +193,14 @@ def names_company(mail: Mail, company: str) -> bool:
     )
 
 
+def confirms(mail: Mail, company: str, title: str) -> bool:
+    """Whether the email says that an application which was just sent has arrived."""
+    if classify(mail) is not ReplyKind.RECEIVED or not names_company(mail, company):
+        return False
+    text = normalise(f"{mail.subject} {mail.text}")
+    return is_from(mail, company) or contains_phrase(text, normalise(title))
+
+
 def is_from(mail: Mail, company: str) -> bool:
     name = _short(company)
     if contains_phrase(normalise(mail.sender_name), name):
@@ -259,8 +267,11 @@ class ReplyStore:
             kind = ReplyKind.OTHER
         text = normalise(f"{mail.subject} {mail.text}")
         named = [a for a in possible if contains_phrase(text, normalise(a.title))]
-        # Without the title, only a job that was surely applied to can be meant.
+        # Without the title, only a job that was surely applied to can be meant, or the only one
+        # that was begun there.
         sure = named or [a for a in possible if a.status == JobStatus.APPLIED]
+        if not sure and len(possible) == 1 and confirms(mail, possible[0].company, ""):
+            sure = possible
         if kind is None or not sure:
             return None
         application = sure[0]

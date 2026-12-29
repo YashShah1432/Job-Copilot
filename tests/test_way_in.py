@@ -6,8 +6,9 @@ import pytest
 from playwright.sync_api import Page
 
 from job_copilot.automation import assistant
-from job_copilot.automation.assistant import go_to_form, has_form
+from job_copilot.automation.assistant import go_to_form
 from job_copilot.automation.click_guard import open_form
+from job_copilot.automation.form_reader import has_form
 
 URL = "https://careers.example.com/job/7"
 FORM = "https://careers.example.com/form"

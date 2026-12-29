@@ -7,14 +7,13 @@ from typing import Any
 from urllib.parse import urlencode
 
 import pytest
-from playwright.sync_api import Browser, Page
+from playwright.sync_api import Page
 
 from job_copilot.automation import job_page
 from job_copilot.automation.assistant import RunState, find_problem
 from job_copilot.automation.job_page import (
     JobPageError,
     company_page,
-    is_gone,
     is_logged_out,
     loaded_data,
     needs_login,
@@ -116,23 +115,6 @@ def test_unstop_tells_where_a_company_takes_applications(site: Callable[..., Pag
         assert company_page(site({UNSTOP: "", UNSTOP_DATA: unstop_data(other)}), UNSTOP) is None
     for broken in ("<p>Busy</p>", "[]", '{"data": null}'):
         assert company_page(site({UNSTOP: "", UNSTOP_DATA: broken}), UNSTOP) is None
-
-
-def test_a_page_that_is_gone_is_noticed(browser: Browser) -> None:
-    link = "https://careers.acme.example.com/job/7"
-    page = browser.new_page()
-    answer: dict[str, Any] = {}
-    page.route(link, lambda route: route.fulfill(**answer))
-    for status, text, wanted in (
-        (404, "Search our jobs", True),
-        (410, "", True),
-        (200, "This job is no longer available.", True),
-        (200, "Apply now", False),
-    ):
-        answer.update(status=status, body=text)
-        page.goto(link)
-        assert is_gone(page) == wanted, (status, text)
-    page.close()
 
 
 def test_only_unstop_is_asked_for_the_company_page(site: Callable[..., Page]) -> None:

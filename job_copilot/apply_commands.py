@@ -1,7 +1,9 @@
 """`--apply` and `--next`: from reading a job to the point where the user submits."""
 
+import contextlib
 import itertools
 import sqlite3
+import time
 import webbrowser
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -21,22 +23,31 @@ from job_copilot.automation.assistant import (
     fill_open_form,
     find_problem,
     go_to_form,
+    is_unreachable,
+    open_company_page,
     open_page,
 )
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
+from job_copilot.automation.ending import (
+    ApplicationEndedError,
+    Ending,
+    How,
+    Watch,
+    describe,
+    steady_ending,
+)
 from job_copilot.automation.form_filler import upload_file
 from job_copilot.automation.form_reader import read_form
 from job_copilot.automation.job_page import (
+    JobClosedError,
     JobPageError,
     company_page,
-    is_gone,
     loaded_data,
     page_address,
     read_job,
     stays_logged_out,
 )
 from job_copilot.automation.naukri import replace_profile_resume
-from job_copilot.automation.sent import SentCheck
 from job_copilot.browser_commands import (
     GO_ON,
     answer_book,
@@ -82,6 +93,7 @@ from job_copilot.prepare_commands import (
     open_desk,
     pauses,
 )
+from job_copilot.reply_commands import ConfirmationMail, find_confirmations
 from job_copilot.sign_in_commands import is_login_saved, saved_sign_in
 
 _PRESS_APPLY = {
@@ -112,20 +124,32 @@ _PRESS_APPLY = {
 # left to the user.
 _SENDS_PROFILE = ("naukri", "hirist", "instahyre", "cutshort")
 GMAIL_DRAFTS = "https://mail.google.com/mail/#drafts"
-_GONE = "\nThis page says that the job no longer exists. Go on with it anyway?"
+# How long to look for a confirmation by email after the window was closed.
+CLOSED_WAIT_SECONDS = 120
+MAX_UNANSWERED = 2  # sites in a row, which means that the connection is gone
 _OPEN_FORM = "Open the application form in the browser window."
 
 
 class Outcome(Enum):
     HANDLED = auto()  # the user had the chance to submit
+    SENT = auto()  # JobCopilot saw that it was sent
+    OVER = auto()  # it cannot be sent any more, such as for a closed job
     SKIPPED = auto()
     STOPPED = auto()  # nothing more can or should be done now
 
 
 def apply_to_job(link: str) -> int:
     def work(desk: Desk) -> Outcome:
-        with browser_for(link, may_ask=True) as context:
-            return _apply(desk, context, link)
+        try:
+            with browser_for(link, may_ask=True) as context:
+                outcome = _apply(desk, context, link)
+        except JobClosedError as error:
+            _leave_out(desk, link, error)
+            outcome = Outcome.OVER
+        if outcome is not Outcome.OVER:
+            return outcome
+        say("\nGoing on with the next job that suits you.")
+        return _work_through_list(desk)
 
     return _run(work)
 
@@ -159,6 +183,7 @@ def _work_through_list(desk: Desk) -> Outcome:
         job_id = desk.store.find(link)
         return job_id is None or desk.store.should_process(job_id, desk.verifier.filter_hash)
 
+    find_confirmations(desk.conn, desk.data_dir)
     found = False
     links = [link for link in desk.config.priority_urls if _is_link(link) and is_waiting(link)]
     for site, group in itertools.groupby(links, identify_site):
@@ -227,7 +252,7 @@ class _OpenForm:
     company: str
     page: Page
     typed: Typed
-    sent: SentCheck
+    watch: Watch
 
 
 def _fill_together(desk: Desk, jobs: list[sqlite3.Row]) -> None:
@@ -253,10 +278,13 @@ def _fill_in_tab(desk: Desk, context: BrowserContext, job: sqlite3.Row) -> _Open
         context.new_page()
     reports: list[Report] = []
     try:
-        if open_page(context, address):
+        if open_company_page(context, address):
             say("The site asks for a login or a check, so this one is left for later.")
             return None
         page = current_page(context)
+        if ending := steady_ending(page):
+            _record(desk, job["id"], ending)
+            return None
         if not read_form(page):
             gone = "No form was found. The job may be closed."
             say(gone)
@@ -274,17 +302,20 @@ def _fill_in_tab(desk: Desk, context: BrowserContext, job: sqlite3.Row) -> _Open
             letter=LetterForForm(desk, job["id"]),
         )
         page = current_page(context)
+    except ApplicationEndedError as over:
+        _record(desk, job["id"], over.ending)
+        return None
     except (Error, ValueError) as error:
         say(browser_problem(error) if isinstance(error, Error) else error)
         return None
     if reports:
         describe_report(reports[-1])
     typed = Typed(page, read_form(page))
-    return _OpenForm(job["id"], name, job["company"], page, typed, SentCheck(page))
+    return _OpenForm(job["id"], name, job["company"], page, typed, Watch(page))
 
 
 def _review(desk: Desk, context: BrowserContext, forms: list[_OpenForm]) -> None:
-    """Until every form was sent, or the user is done."""
+    """Until every application has ended, or the user is done."""
     book = AnswerBook(desk.conn, load_resume(desk.data_dir).contact, desk.profile)
     turns = itertools.count()
 
@@ -292,7 +323,7 @@ def _review(desk: Desk, context: BrowserContext, forms: list[_OpenForm]) -> None
         """One tab at a time, so that the page the user works in is never slowed down."""
         form = forms[next(turns) % len(forms)]
         form.typed.look()
-        return str(form.job_id) if form.sent.is_sent() else None
+        return str(form.job_id) if form.watch.look() else None
 
     while forms:
         listed = "\n".join(f"- {form.name}" for form in forms)
@@ -307,7 +338,9 @@ def _review(desk: Desk, context: BrowserContext, forms: list[_OpenForm]) -> None
         except (BrowserError, Error):  # the window was closed
             noticed = ""
         for form in [form for form in forms if str(form.job_id) == noticed]:
-            _mark_applied(desk, form.job_id, f"Sent: {form.name}. Marked as applied.")
+            say(f"\n{form.name}")
+            if form.watch.ending:
+                _record(desk, form.job_id, form.watch.ending)
             form.typed.remember(book, form.company)
             forms.remove(form)
         if not noticed:
@@ -320,9 +353,28 @@ def _review(desk: Desk, context: BrowserContext, forms: list[_OpenForm]) -> None
             say("Not marked as applied. It stays under To confirm.")
 
 
-def _mark_applied(desk: Desk, job_id: int, message: str) -> None:
-    desk.store.set_status(job_id, JobStatus.APPLIED)
+def _mark_applied(desk: Desk, job_id: int, message: str, detail: str | None = None) -> None:
+    desk.store.set_status(job_id, JobStatus.APPLIED, detail=detail)
     say(message)
+
+
+def _record(desk: Desk, job_id: int, ending: Ending) -> Outcome:
+    """Keep how an application ended, so that the user does not have to."""
+    if ending.how is How.SENT:
+        found = describe(ending)
+        _mark_applied(desk, job_id, f"{found}\nMarked as applied.", detail=found)
+        return Outcome.SENT
+    desk.store.set_status(job_id, JobStatus.FAILED, detail=describe(ending))
+    say(f"{describe(ending)}\nIt is left out, and stays under Closed or failed.")
+    return Outcome.OVER
+
+
+def _leave_out(desk: Desk, link: str, error: Exception) -> None:
+    say(f"\n{link}\n{error}")
+    if (job_id := desk.store.find(link)) is None:
+        return
+    if desk.store.get(job_id)["status"] != JobStatus.APPLIED:
+        desk.store.set_status(job_id, JobStatus.FAILED, detail=str(error))
 
 
 def _is_open(desk: Desk, portal: str) -> bool:
@@ -355,6 +407,7 @@ def _go_through_window(
     desk: Desk, context: BrowserContext, links: list[str], *, is_priority: bool
 ) -> bool:
     before_visit = pauses(context, links[0])
+    unanswered = 0
     for link in links:
         try:
             outcome = _apply(
@@ -366,18 +419,30 @@ def _go_through_window(
                 before_visit=before_visit,
             )
         except (InvalidAnswerError, JobPageError) as error:
-            say(f"\n{link}\n{error}")
-            if (job_id := desk.store.find(link)) is not None:
-                desk.store.set_status(job_id, JobStatus.FAILED, detail=str(error))
+            _leave_out(desk, link, error)
             continue
+        except Error as error:
+            unanswered += 1
+            if not is_unreachable(error) or unanswered >= MAX_UNANSWERED:
+                raise
+            say(f"\n{link}\nThe site did not answer, so this job is left for later.")
+            continue
+        unanswered = 0
         if outcome is Outcome.STOPPED:
             return False
-        if outcome is Outcome.HANDLED:
-            if not context.pages or not _yes(context, "\nContinue with the next job?"):
-                return False
-            if not _is_open(desk, identify_site(link)):
-                break
-            context.new_page()  # leave the finished application open
+        if outcome is Outcome.SKIPPED:
+            continue
+        if not context.pages:
+            return False
+        if outcome is Outcome.HANDLED and not _yes(context, "\nContinue with the next job?"):
+            return False
+        if not _is_open(desk, identify_site(link)):
+            break
+        done = context.pages
+        context.new_page()  # leave the finished application open
+        if outcome is Outcome.OVER:
+            for page in done:
+                page.close()
     return True
 
 
@@ -461,8 +526,7 @@ def _apply(
         resume, pdf = desk.make_resume(job_id)
     finally:
         say(f"AI cost: ${desk.budget.spent_here() - spent:.5f}")
-    _apply_with(desk, context, link, job_id, resume, pdf, loaded)
-    return Outcome.HANDLED
+    return _apply_with(desk, context, link, job_id, resume, pdf, loaded)
 
 
 def _logged_in_again(context: BrowserContext, link: str) -> bool:
@@ -501,7 +565,7 @@ def _apply_with(
     resume: Resume,
     pdf: Path,
     loaded: Sequence[Response],
-) -> None:
+) -> Outcome:
     """Help with the application itself, once its resume is made.
 
     `loaded` is what the job's page loaded about it.
@@ -514,6 +578,8 @@ def _apply_with(
     store.set_status(job_id, JobStatus.AWAITING_REVIEW)
     by_email = False
     is_sent: bool | None = None
+    watch: Watch | None = None
+    confirmation = ConfirmationMail.of(desk.data_dir, resume.contact.email, company, title)
     try:
         address = find_application_email(job["jd_text"])
         elsewhere = company_page(current_page(context), link, loaded)
@@ -553,22 +619,20 @@ def _apply_with(
         form = application_form(link)
         if form and not address:
             if form != link:
-                open_page(context, form)
+                open_company_page(context, form)
         else:
-            check = SentCheck(current_page(context))
-            answer = ask_user(current_page(context), question, choices, _sent_notice(check))
-            if answer == SENT:  # some sites send it as soon as Apply is pressed
-                _mark_applied(desk, job_id, "It was sent. Marked as applied.")
-                return
+            # Some sites send it as soon as Apply is pressed.
+            watch = Watch(current_page(context))
+            watch.look_in_mail = confirmation
+            answer = ask_user(current_page(context), question, choices, _notice(watch))
+            watch.stop_if_over()
             by_email = answer.casefold() == "email"
             if elsewhere and answer.casefold() == "link":
-                open_page(context, application_form(elsewhere) or elsewhere)
-                if is_gone(current_page(context)) and not _yes(context, _GONE):
-                    store.set_status(job_id, JobStatus.FAILED, detail="Closed at the company.")
-                    say("Left out. The job is closed at the company.")
-                    return
+                open_company_page(context, application_form(elsewhere) or elsewhere)
         on_portal = identify_site(current_page(context).url) in _SENDS_PROFILE
         has_way_in = not by_email and not on_portal and go_to_form(context, title)
+        if not (by_email or on_portal) and (ending := steady_ending(current_page(context))):
+            raise ApplicationEndedError(ending)
         no_form = not (by_email or on_portal or has_way_in)
         if no_form and (found := email_instead_of_form(context)):
             address = found
@@ -593,7 +657,9 @@ def _apply_with(
                     return
                 describe_report(shown)
                 typed = Typed(page, read_form(page))
-                answer = _ask(context, _SUBMITTED, typed, shown)
+                if shown.watch:
+                    shown.watch.look_in_mail = confirmation
+                answer = _ask_if_sent(context, shown.watch, typed, shown)
                 typed.remember(book, company)
                 shown.goes_on = answer == GO_ON
                 is_sent = None if shown.goes_on else _is_yes(answer)
@@ -616,16 +682,24 @@ def _apply_with(
                 letter=letter,
                 sign_in=log_in,
             )
+        if by_email:
+            is_sent = _yes(context, "\nDid you send the email?")
+        elif is_sent is None:
+            is_sent = _is_yes(_ask_if_sent(context, watch))
+            if watch:
+                watch.stop_if_over()
+    except ApplicationEndedError as over:
+        return _record(desk, job_id, over.ending)
     except (BrowserError, Error, ValueError) as error:
         say(browser_problem(error) if isinstance(error, Error) else error)
-    if by_email:
-        is_sent = _yes(context, "\nDid you send the email?")
-    elif is_sent is None:
-        is_sent = _yes(context, _SUBMITTED)
+        is_sent = _is_yes(_ask_if_sent(context, watch))
+        if watch and watch.ending:
+            return _record(desk, job_id, watch.ending)
     if is_sent:
         _mark_applied(desk, job_id, "Marked as applied.")
     else:
         say(f"Not marked as applied. To continue later: job-copilot --apply {link}")
+    return Outcome.HANDLED
 
 
 def _login_keeping_report(context: BrowserContext, vault: SessionVault) -> Ask:
@@ -710,47 +784,68 @@ def _already_handled(
     return bool(status == JobStatus.APPLIED)
 
 
-SENT = "sent"  # the answer when nobody had to give one
+_ENDED = "ended"  # the answer when nobody had to give one
+_UNKNOWN = "unknown"
 _SUBMITTED = (
     "\nCheck every answer in the browser window, fill in what is left and submit it yourself.\n"
-    "Did you submit this application?"
+    "JobCopilot notices when it was sent, or when the job is closed, and goes on by itself.\n"
+    "You only have to answer if nothing happens here. Did you submit this application?"
+)
+_NOT_SEEN = (
+    "JobCopilot could not see whether this was sent. It stays under To confirm, and is marked as"
+    " applied\nonce the company confirms it by email."
 )
 
 
-def _sent_notice(check: SentCheck, typed: Typed | None = None) -> Callable[[], str | None]:
-    def notice() -> str | None:
-        if typed:
-            typed.look()
-        return SENT if check.is_sent() else None
-
-    return notice
+def _notice(watch: Watch) -> Callable[[], str | None]:
+    return lambda: _ENDED if watch.look() else None
 
 
 def _yes(context: BrowserContext, question: str) -> bool:
-    return _is_yes(_ask(context, question))
+    page = context.pages[-1] if context.pages else None
+    try:
+        return _is_yes(ask_user(page, question, YES_NO))
+    except (BrowserError, Error):
+        # The window was closed while waiting. The answer still matters.
+        return _is_yes(ask_user(None, question, YES_NO))
 
 
 def _is_yes(answer: str) -> bool:
-    return answer.casefold() in ("yes", "y", SENT)
+    return answer.casefold() in ("yes", "y")
 
 
-def _ask(
-    context: BrowserContext, question: str, typed: Typed | None = None, shown: Report | None = None
+def _ask_if_sent(
+    context: BrowserContext,
+    watch: Watch | None,
+    typed: Typed | None = None,
+    shown: Report | None = None,
 ) -> str:
-    """With a form's last step, the question answers itself once that was sent.
+    """Whether the user has sent the application. The question answers itself once that shows.
 
     The answer is `GO_ON` if it was not the last step, and the user went to the next one.
     """
-    page: Page | None = context.pages[-1] if context.pages else None
-    try:
-        notice = None
-        if page and typed and shown:
-            is_sent = _sent_notice(SentCheck(page), typed)
 
-            def notice() -> str | None:
-                return is_sent() or (GO_ON if shown.is_done() else None)
+    def notice() -> str | None:
+        if typed:
+            typed.look()
+        if watch and watch.look():
+            return _ENDED
+        return GO_ON if shown and shown.is_done() else None
 
-        return ask_user(page, question, YES_NO, notice)
-    except (BrowserError, Error):
-        # The window was closed while waiting. The answer still matters.
-        return ask_user(None, question, YES_NO)
+    page = context.pages[-1] if context.pages else None
+    if page:
+        with contextlib.suppress(BrowserError, Error):  # closed while waiting
+            return ask_user(page, _SUBMITTED, YES_NO, notice)
+
+    deadline = time.monotonic() + CLOSED_WAIT_SECONDS
+
+    def notice_later() -> str | None:
+        """Only an email can tell it now, and nobody may be there to answer."""
+        if watch and watch.look():
+            return _ENDED
+        return _UNKNOWN if time.monotonic() > deadline else None
+
+    answer = ask_user(None, _SUBMITTED, YES_NO, notice_later)
+    if answer == _UNKNOWN:
+        say(_NOT_SEEN)
+    return answer

@@ -1,11 +1,14 @@
 """`--replies`: look in the user's Gmail for answers of companies, and draft a friendly reminder."""
 
+import contextlib
 import sqlite3
+import time
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from job_copilot.automation.ending import MAX_WORDS, Ending, How
 from job_copilot.automation.form_filler import upload_file
 from job_copilot.console import say
 from job_copilot.core.application_email import (
@@ -18,12 +21,24 @@ from job_copilot.core.application_email import (
     save_gmail_draft,
 )
 from job_copilot.core.database import DATABASE_NAME, open_database
-from job_copilot.core.mailbox import find_mail
+from job_copilot.core.jobs import JobStatus
+from job_copilot.core.mailbox import find_mail, open_inbox
 from job_copilot.core.paths import get_user_data_dir
-from job_copilot.core.replies import NewReply, ReplyKind, ReplyStore, search_words
+from job_copilot.core.replies import (
+    Application,
+    NewReply,
+    ReplyKind,
+    ReplyStore,
+    confirms,
+    search_words,
+)
 from job_copilot.core.resume import Contact, load_resume
 from job_copilot.core.settings import Config, load_settings
 from job_copilot.core.text import plural
+
+LOOK_SECONDS = 15
+MANY_LOOKS = 12
+CONFIRM_DAYS = 3
 
 LABELS = {
     ReplyKind.RECEIVED: "application received",
@@ -42,6 +57,44 @@ class FollowUp:
     path: str
     # Empty if no address is known, so the user must add one.
     to: str
+
+
+class ConfirmationMail:
+    """Looks for the email with which a company confirms an application, once one may be sent."""
+
+    def __init__(self, account: GmailAccount, company: str, title: str) -> None:
+        self._account = account
+        self._company = company
+        self._title = title
+        self._since = datetime.now(UTC)
+        self._next_look = 0.0
+        self._looks = 0
+
+    @classmethod
+    def of(cls, data_dir: Path, email: str, company: str, title: str) -> "ConfirmationMail | None":
+        """None if the user's Gmail is not connected, or the company is not known."""
+        with contextlib.suppress(EmailError, OSError, ValueError):
+            if company and (account := load_gmail_account(data_dir, email)):
+                return cls(account, company, title)
+        return None
+
+    def __call__(self) -> Ending | None:
+        """Never raises, and only connects now and then."""
+        if time.monotonic() < self._next_look:
+            return None
+        self._looks += 1
+        try:
+            with open_inbox(self._account) as inbox:
+                mails = inbox.since(self._since)
+        except EmailError:
+            mails = []
+        # Soon after an application the email is likely, and later the user is only writing.
+        pause = LOOK_SECONDS if self._looks < MANY_LOOKS else LOOK_SECONDS * 8
+        self._next_look = time.monotonic() + pause
+        for mail in mails:
+            if confirms(mail, self._company, self._title):
+                return Ending(How.SENT, f"{mail.sender} wrote: {mail.subject}"[:MAX_WORDS])
+        return None
 
 
 def check_replies() -> int:
@@ -67,10 +120,28 @@ def check_replies() -> int:
     return 0
 
 
-def look_for_replies(conn: sqlite3.Connection, account: GmailAccount) -> list[NewReply]:
+def find_confirmations(conn: sqlite3.Connection, data_dir: Path) -> None:
+    """Mark what was sent lately without JobCopilot seeing it. Needs the user's Gmail."""
+    try:
+        open_ones = [a for a in ReplyStore(conn).applications(datetime.now(UTC)) if _is_open(a)]
+        account = load_gmail_account(data_dir, load_resume(data_dir).contact.email)
+        if open_ones and account:
+            look_for_replies(conn, account, open_ones)
+    except (EmailError, OSError, ValueError) as error:
+        say(error)  # it only saves the user a click
+
+
+def _is_open(application: Application) -> bool:
+    is_recent = application.applied_at > datetime.now(UTC) - timedelta(days=CONFIRM_DAYS)
+    return is_recent and application.status == JobStatus.AWAITING_REVIEW
+
+
+def look_for_replies(
+    conn: sqlite3.Connection, account: GmailAccount, only: list[Application] | None = None
+) -> list[NewReply]:
     """Read the emails that name a company the user applied to. Returns the new answers."""
     store = ReplyStore(conn)
-    applications = store.applications(datetime.now(UTC))
+    applications = only or store.applications(datetime.now(UTC))
     if not applications:
         say("No application to look for yet.")
         return []

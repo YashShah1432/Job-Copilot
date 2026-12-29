@@ -82,11 +82,15 @@ weekday there may be more, so count again before deciding:
 
 ## Known Issues / Tech Debt
 
-- **The saved login was used on one real site so far:** a Workday, where the account was created on 2026-12-29. Read-only,
+- **The saved login was used on two real sites so far** (2026-12-29): a Workday, where the account was created, and
+  Accenture's Microsoft login, where the user still had to type the emailed code. That was changed since, and tested only
+  on a page built like it. Read-only,
   the real login pages of LinkedIn, Naukri, Unstop, Indeed and Y Combinator and the sign-up page of Oracle are
   recognised, with their buttons. Unstop shows its
   button only after typing, so that one was not seen. Hirist's login opens over its home page and is not recognised;
-  there, and at Accenture (a login page of its own), the user logs in by hand.
+  there, the user logs in by hand.
+- **Whether an application was sent is not certain on every site.** Real pages after sending were seen on few sites,
+  so most wordings come from experience with such pages. If JobCopilot sees nothing, the user is asked as before.
 - "How did you hear about us?" is remembered for every company, whichever site the job was found on, so the user has to
   check it.
 - **One password for every site** means that a leak at one of them opens the others. The user decided so on 2026-12-29 and
@@ -147,7 +151,6 @@ weekday there may be more, so count again before deciding:
 - **Company logins were followed on the real pages up to the last button of the sign-up** (2026-12-29), with nothing
   typed: Workday (Fractal, Fidelity), Oracle (American Express), SuccessFactors (Black & Veatch), Taleo (Optum),
   Microsoft (Accenture) and Eightfold (Qualcomm). What each shows after that button was not seen.
-- Codes that Microsoft emails for a company come from one address for all its customers, so they are left to the user.
 - A "Continue" button that sends the application by script, without a form, would pass the click
   guard. None is known.
 - Google may refuse sign-in in an automated browser. Log in with email and password instead.
@@ -184,6 +187,11 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-30: **JobCopilot notices by itself how an application ends.** Sent ones are marked as applied. Closed jobs,
+  refused applications and broken sites are marked "Closed or failed" with the reason, and the next job follows without a
+  question. It also looks for the company's confirmation in Gmail. Tried read-only on ten real pages (Greenhouse, Lever,
+  Ashby, Workable, Workday, SmartRecruiters, Accenture): nine ended ones were recognised, the open one was left alone.
+  None of 1,689 texts of open jobs was taken for a closed one.
 - 2026-12-29: **First real account made by JobCopilot**, on a company's Workday, started by the user, and the application
   sent by them. From what they had to type there: state and field of study now come from the resume and profile, names
   match with and without accents, a short fact in a large box counts for every company, and a box that adds one skill

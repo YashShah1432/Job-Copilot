@@ -18,8 +18,9 @@ from job_copilot.core.vault import SessionVault
 from tests.resume_data import RESUME
 from tests.test_answers import CONTACT, PROFILE
 
-# None means that the user only did something in the browser, which has to be noticed.
-Reply = str | Callable[[Page], str | None]
+# None means that nobody answers, or that the user only did something in the browser, which has to
+# be noticed.
+Reply = str | Callable[[Page], str | None] | None
 
 
 class User:
@@ -45,9 +46,10 @@ class User:
             if part in question:
                 if isinstance(reply, str):
                     return reply
-                assert page is not None
-                if (answer := reply(page)) is not None:
-                    return answer
+                if reply is not None:
+                    assert page is not None
+                    if (answer := reply(page)) is not None:
+                        return answer
                 assert notice is not None
                 # As often as in a real wait, since several tabs are looked at in turn.
                 return next(found for _ in range(20) if (found := notice()) is not None)

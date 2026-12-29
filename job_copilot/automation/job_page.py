@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import BrowserContext, Error, Page, Response
 
+from job_copilot.automation.ending import How, describe, page_ending
 from job_copilot.core.company_boards import smartrecruiters_mode, smartrecruiters_text
 from job_copilot.core.filters import work_mode
 from job_copilot.core.job_url import (
@@ -100,6 +101,10 @@ class JobPageError(Exception):
     """The job could not be read. The message is safe to show."""
 
 
+class JobClosedError(JobPageError):
+    """Nobody can apply to it any more."""
+
+
 @dataclass(frozen=True)
 class JobPage:
     posting: JobPosting
@@ -155,7 +160,7 @@ def read_job(page: Page, link: str) -> JobPage:
     while True:
         text = page.locator("body").inner_text()
         if _CLOSED.search(text):
-            raise JobPageError("This job is closed.")
+            raise JobClosedError("This job is closed.")
         job = _from_indeed(page, link) if identify_site(link) == "indeed" else None
         job = job or _from_greenhouse(page, link) or _from_keka(page, link)
         job = job or _from_ycombinator(page, link)
@@ -165,17 +170,14 @@ def read_job(page: Page, link: str) -> JobPage:
                 raise JobPageError("This is a test posting, not a real job.")
             return job
         if time.monotonic() > deadline:
+            if ending := page_ending(page):
+                kind = JobClosedError if ending.how is How.CLOSED else JobPageError
+                raise kind(describe(ending))
             raise JobPageError(
                 "The job description could not be read from this page. "
                 "Copy it into a text file and use --tailor instead."
             )
         page.wait_for_timeout(500)
-
-
-def is_gone(page: Page) -> bool:
-    """Whether the page that was opened says that it, or its job, does not exist any more."""
-    status = page.evaluate("performance.getEntriesByType('navigation')[0]?.responseStatus")
-    return status in (404, 410) or bool(_CLOSED.search(page.locator("body").inner_text()))
 
 
 @contextlib.contextmanager
@@ -342,7 +344,7 @@ def _from_greenhouse(page: Page, link: str) -> JobPage | None:
 def _ask_greenhouse(page: Page, board: str, number: str) -> dict[str, Any]:
     answer = page.context.request.get(_GREENHOUSE.format(board, number))
     if answer.status == 404:
-        raise JobPageError("This job is closed.")
+        raise JobClosedError("This job is closed.")
     job = answer.json() if answer.ok else None
     if not isinstance(job, dict) or not job.get("title") or not job.get("content"):
         raise JobPageError("Greenhouse did not give the job's description. Try again later.")
@@ -378,7 +380,7 @@ def _ask_smartrecruiters(page: Page, employer: str, number: str) -> dict[str, An
     answer = page.context.request.get(_SMARTRECRUITERS.format(employer, number))
     job = answer.json() if answer.ok else {}
     if answer.status == 404 or job.get("active") is False:
-        raise JobPageError("This job is closed.")
+        raise JobClosedError("This job is closed.")
     if not job.get("name") or not smartrecruiters_text(job):
         raise JobPageError("SmartRecruiters did not give the job's description. Try again later.")
     return dict(job)
@@ -451,7 +453,7 @@ def _from_ycombinator(page: Page, link: str) -> JobPage | None:
     if identify_site(link) != "ycombinator":
         return None
     if page.get_by_text("Page not found", exact=True).count():
-        raise JobPageError("This job is closed.")
+        raise JobClosedError("This job is closed.")
     holder = page.locator("[data-page]").first
     shown = json.loads(holder.get_attribute("data-page") or "{}") if holder.count() else {}
     job, company = (shown.get("props", {}).get(name) or {} for name in ("job", "company"))

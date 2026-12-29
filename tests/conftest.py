@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, sync_playwright
 
 from job_copilot import console
-from job_copilot.automation import assistant, form_filler, job_page
+from job_copilot.automation import assistant, ending, form_filler, job_page
 from job_copilot.core import notification, schedule
 from job_copilot.core.database import open_database
 from job_copilot.ui import server
@@ -61,6 +61,11 @@ def site(browser: Browser, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable
     # Local pages are ready at once, so the waits meant for real sites can be short.
     monkeypatch.setattr(assistant, "FORM_WAIT_MS", 300)
     monkeypatch.setattr(assistant, "SETTLE_MS", 200)
+    monkeypatch.setattr(assistant, "RETRY_MS", 10)
+    monkeypatch.setattr(assistant, "EMPTY_WAIT_MS", 3000)
+    monkeypatch.setattr(ending, "STEADY_SECONDS", dict.fromkeys(ending.How, 0.0))
+    monkeypatch.setattr(ending, "SURE_SECONDS", 0.0)
+    monkeypatch.setattr(ending, "PAUSE_SECONDS", 0.0)
     monkeypatch.setattr(form_filler, "UPLOAD_WAIT_MS", 200)
     monkeypatch.setattr(job_page, "JOB_WAIT_SECONDS", 1)
     monkeypatch.setattr(job_page, "LINK_WAIT_MS", 300)

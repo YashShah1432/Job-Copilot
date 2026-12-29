@@ -21,6 +21,7 @@ from job_copilot.automation.browser import (
     current_page,
     open_browser,
 )
+from job_copilot.automation.ending import ApplicationEndedError, How, describe
 from job_copilot.automation.job_page import needs_login
 from job_copilot.console import YES_NO, ask_user, call_user, console, say
 from job_copilot.core.answers import AnswerBook, Known, Unknown
@@ -257,6 +258,9 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
                 current_page(context),
                 "Your answers are remembered. Submit in the browser window when you are ready.",
             )
+    except ApplicationEndedError as over:
+        say(describe(over.ending))
+        return 0 if over.ending.how is How.SENT else 1
     except (BrowserError, VaultError, OSError, ValueError) as error:
         say(error)
         return 1
@@ -322,8 +326,9 @@ def practise(resume_file: str | None) -> int:
             context.route(PRACTICE_URL, lambda route: route.fulfill(body=form, content_type=HTML))
             book = AnswerBook(copy, contact, profile)
             resume = Path(resume_file).resolve() if resume_file else newest
-            assist(context, PRACTICE_URL, book, show_report, resume=resume)
-            wait_for_enter(current_page(context), "Now submit it yourself, to see how it ends.")
+            with contextlib.suppress(ApplicationEndedError):  # sent before the last step
+                assist(context, PRACTICE_URL, book, show_report, resume=resume)
+                wait_for_enter(current_page(context), "Now submit it yourself, to see how it ends.")
     except (BrowserError, OSError, ValueError) as error:
         say(error)
         return 1

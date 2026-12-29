@@ -53,7 +53,7 @@ job_copilot/core/         paths, health, database, jobs, company boards, setting
 job_copilot/ai/           Groq client, JD extraction, tailoring, email and letter writing, interview questions
 job_copilot/compiler/     LaTeX to PDF: one-page resume, cover letter
 job_copilot/automation/   browser, job search, job page reader, assistant (one application), form reader and
-                          filler, account pages and sign-in, sent (was it submitted?), click guard
+                          filler, account pages and sign-in, ending (sent, closed or failed?), click guard
 job_copilot/ui/           server (access), api (routes), runs (one run at a time), window, static (the page)
 job_copilot/templates/    bundled resume and letter templates and practice form
 packaging/                PyInstaller build and icon of the Windows program

@@ -22,6 +22,15 @@ from job_copilot.automation.click_guard import (
     submissions_blocked,
     upload_with_button,
 )
+from job_copilot.automation.ending import (
+    ApplicationEndedError,
+    Ending,
+    How,
+    Watch,
+    lost_job,
+    page_ending,
+    steady_ending,
+)
 from job_copilot.automation.form_filler import (
     Letter,
     fill_form,
@@ -29,7 +38,7 @@ from job_copilot.automation.form_filler import (
     is_resume_upload,
     upload_file,
 )
-from job_copilot.automation.form_reader import Field, read_form
+from job_copilot.automation.form_reader import Field, has_form, read_form
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import find_application_email
 from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
@@ -45,6 +54,9 @@ EMPTY_WAIT_MS = 20_000
 UPLOAD_WAIT_MS = 10_000
 _UPLOAD_NOT_SEEN = "The site did not show the new resume. Check that the right one is selected."
 CHECK_WAIT_SECONDS = 20
+_NO_PASSWORD = (AccountPage.PHONE, AccountPage.CODE)
+RETRY_MS = 3000
+_NOT_REACHED = re.compile(r"net::ERR_(?!ABORTED)|Timeout \d+ms exceeded")
 
 _BLOCKED_STATUS = (403, 429, 503)
 _BLOCKED_TITLE = re.compile(
@@ -76,6 +88,8 @@ class Report:
     note: str = ""
     # Set by whoever shows the last step, if the user went on to yet another one.
     goes_on: bool = False
+    # Notices how the application ended meanwhile.
+    watch: Watch | None = None
 
 
 type Ask = Callable[[Page, Report], None]
@@ -94,7 +108,10 @@ def assist(
     on_login: Callable[[], None] = lambda: None,
     sign_in: LogIn = lambda _: False,
 ) -> RunState:
-    """Open the application at `url`, fill it and return the state it ended in. Never submits."""
+    """Open the application at `url`, fill it and return the state it ended in. Never submits.
+
+    Raises ApplicationEndedError if it ended before, as `fill_open_form` does.
+    """
     _require_https(url)
     problem = open_page(context, url)
     if problem is RunState.PAUSED_LOGIN and sign_in(context):
@@ -125,7 +142,8 @@ def fill_open_form(
 ) -> RunState:
     """Fill the form in the newest tab, step by step. Never submits.
 
-    `ask` shows a report to the user and returns once they have dealt with it.
+    `ask` shows a report to the user and returns once they have dealt with it. Raises
+    ApplicationEndedError once the site shows that the application was sent or cannot be.
     """
     moved_on = False
     go_to_form(context)
@@ -136,8 +154,13 @@ def fill_open_form(
         if sign_in(context):
             go_to_form(context)
             continue
+        if ending := steady_ending(page):
+            raise ApplicationEndedError(ending)
         if problem := find_problem(page):
-            ask(page, Report(problem, is_done=lambda: _is_free(context)))
+            # An account that was "created successfully" is no application.
+            watch = Watch(page, can_be_sent=False)
+            _show(ask, page, Report(problem, is_done=lambda: _is_free(context)), watch)
+            watch.stop_if_over()
             if find_problem(current_page(context)):
                 return problem
             continue
@@ -166,9 +189,7 @@ def fill_open_form(
         step = _Step(context, page, questions, Typed(page, read_form(page)))
         if needed or not (questions or moved_on):
             report = Report(RunState.PAUSED_UNKNOWN_FIELD, result.filled, needed, step.is_done)
-            ask(page, report)
-            step.typed.look()
-            step.typed.remember(book, company)
+            step.show(ask, report, book, company)
             page = current_page(context)
             if _questions(page) != questions:
                 continue  # an answer revealed more questions, or the user moved on
@@ -178,15 +199,21 @@ def fill_open_form(
             # The click guard leaves some buttons to the user, such as one that sends a code.
             # Or the site wants an answer that it did not mark as required.
             report = Report(RunState.PAUSED_NEXT_STEP, result.filled, result.left, step.is_done)
-            ask(page, report)
-            step.typed.look()
-            step.typed.remember(book, company)
+            step.show(ask, report, book, company)
             moved_on = step.is_done()
         if not moved_on:
             moved_on = _review(page, result.filled, ask, book, company)
         if not moved_on:
             break
     return RunState.PAUSED_REVIEW
+
+
+def _show(ask: Ask, page: Page, report: Report, watch: Watch) -> None:
+    """Show a report, until the user is done or the application has ended."""
+    is_done = report.is_done
+    report.watch = watch
+    report.is_done = lambda: watch.look() is not None or is_done()
+    ask(page, report)
 
 
 def _review(page: Page, filled: list[Field], ask: Ask, book: AnswerBook, company: str) -> bool:
@@ -209,9 +236,11 @@ def _review(page: Page, filled: list[Field], ask: Ask, book: AnswerBook, company
 
     left = [f for f in fields if not f.value]
     report = Report(RunState.PAUSED_REVIEW, filled, left, is_done)
-    ask(page, report)
+    watch = Watch(page)
+    _show(ask, page, report, watch)
     typed.look()
     typed.remember(book, company)
+    watch.stop_if_over()
     return report.goes_on
 
 
@@ -226,6 +255,14 @@ class _Step:
         self._questions = set(questions)
         self.typed = typed
 
+    def show(self, ask: Ask, report: Report, book: AnswerBook, company: str) -> None:
+        """Let the user do their part, and learn from it."""
+        watch = Watch(self._page)
+        _show(ask, self._page, report, watch)
+        self.typed.look()
+        self.typed.remember(book, company)
+        watch.stop_if_over()
+
     def is_done(self) -> bool:
         """Whether the user went on to another page. Remembers what they type until then."""
         self.typed.look()
@@ -237,7 +274,7 @@ class _Step:
         except Error:  # between two pages
             return False
         if page == self._page and not shown and not find_problem(page):
-            return False  # still loading, or the end, which the user confirms
+            return False  # still loading, or the end, which the watch notices
         # Some questions may come and go while the user answers.
         return len(self._questions & shown) * 2 < len(self._questions)
 
@@ -268,6 +305,32 @@ def _is_free(context: BrowserContext) -> bool:
     return False
 
 
+def is_unreachable(error: Error) -> bool:
+    """Whether a site did not answer, in contrast to a window that was closed."""
+    return bool(_NOT_REACHED.search(error.message))
+
+
+def open_company_page(context: BrowserContext, url: str) -> RunState | None:
+    """Like `open_page`, but a site that does not answer ends the application."""
+    for is_last in (False, True):
+        try:
+            problem = open_page(context, url)
+            _wait_until_shown(context)
+            page = current_page(context)
+            if problem is None:
+                ending = lost_job(page, url) or steady_ending(page, by_words=True)
+                if ending and ending.how is not How.BROKEN:  # that can be gone after a moment
+                    raise ApplicationEndedError(ending)
+            return problem
+        except Error as error:
+            if not is_unreachable(error):
+                raise
+            if is_last:
+                raise ApplicationEndedError(Ending(How.BROKEN, "It does not answer")) from error
+        current_page(context).wait_for_timeout(RETRY_MS)
+    return None
+
+
 def go_to_form(context: BrowserContext, title: str = "") -> bool:
     """Follow a company's "Apply now" from its advert to the form, if that is not open yet.
 
@@ -281,6 +344,9 @@ def go_to_form(context: BrowserContext, title: str = "") -> bool:
         _require_https(page.url)
         _close_cookie_notice(page)
         address = page.url
+        ending = page_ending(page, by_words=True)
+        if ending and ending.how is not How.BROKEN:
+            break  # other jobs on the page may still have their buttons
         done = frozenset(text for where, text in pressed if where == address)
         text = _find_way_in(page, done, title) if len(pressed) < MAX_WAYS_IN else None
         if text:
@@ -323,20 +389,6 @@ def _wait_for_change(context: BrowserContext, page: Page, address: str) -> None:
             if is_new or page.locator("[role=menuitem]:visible").count() or has_form(page):
                 return
         page.wait_for_timeout(250)
-
-
-def has_form(page: Page) -> bool:
-    """Whether the page asks more than a search box or a newsletter does."""
-    fields = [f for f in read_form(page) if f.kind != "checkbox"]
-    return len(fields) > 2 or any(
-        f.in_popup or f.kind == "file" or (f.kind in ("text", "long_text") and _is_words(f.value))
-        for f in fields
-    )
-
-
-def _is_words(value: str) -> bool:
-    """A number alone can be a setting, such as every how many days to send job alerts."""
-    return any(letter.isalpha() for letter in value)
 
 
 def email_instead_of_form(context: BrowserContext) -> str | None:
@@ -429,7 +481,7 @@ def _wants_phone_or_code(page: Page) -> bool:
     if page.locator("input:visible, textarea:visible").count() > MAX_LOGIN_FIELDS:
         return False
     form = read_account_form(page)
-    return form is not None and form.kind in (AccountPage.PHONE, AccountPage.CODE)
+    return form is not None and form.kind in _NO_PASSWORD
 
 
 def _questions(page: Page) -> list[str]:
