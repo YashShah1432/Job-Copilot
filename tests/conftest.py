@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Browser, Page, Route, sync_playwright
 
+from job_copilot import console
 from job_copilot.automation import assistant, form_filler, job_page
 from job_copilot.core import notification, schedule
 from job_copilot.core.database import open_database
@@ -19,6 +20,7 @@ def no_real_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JOB_COPILOT_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(schedule, "_schtasks", _refuse)
     monkeypatch.setattr(notification, "_show", _refuse)
+    monkeypatch.setattr(console, "notify", lambda *_: False)  # while a question waits
 
 
 def _refuse(*_: object, **__: object) -> Any:

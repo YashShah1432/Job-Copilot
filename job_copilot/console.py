@@ -3,16 +3,21 @@
 import contextlib
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar
 from typing import Protocol
 
-from playwright.sync_api import Page
+from playwright.sync_api import Error, Page
 
 from job_copilot.automation.browser import current_page
+from job_copilot.core.notification import notify
 
 YES_NO = ("yes", "no")
 POLL_SECONDS = 0.2
+# After this long without a question, the user has probably turned to something else.
+AWAY_SECONDS = 20
+MAX_MESSAGE = 160
 
 
 class Console(Protocol):
@@ -65,6 +70,8 @@ class Terminal:
 
 
 _console: ContextVar[Console] = ContextVar("console")
+# When the user last dealt with something.
+_last_answer = deque([time.monotonic()], maxlen=1)
 _TERMINAL = Terminal()
 
 
@@ -76,6 +83,7 @@ def console() -> Console:
 def use_console(chosen: Console) -> Iterator[None]:
     """Send everything said and asked in this thread to `chosen`."""
     token = _console.set(chosen)
+    _last_answer.append(time.monotonic())
     try:
         yield
     finally:
@@ -91,19 +99,39 @@ def ask_user(
     question: str,
     choices: Sequence[str] = (),
     notice: Callable[[], str | None] | None = None,
+    *,
+    urgent: bool = False,
 ) -> str:
     """Ask while keeping the browser responsive. `page` is None if it is closed.
 
     `notice` looks at the page again and again. Once it returns an answer, nobody has to give one.
+    If the user seems to be away, or it is `urgent`, Windows shows them a message too.
     """
+    must_call = urgent or time.monotonic() - _last_answer[-1] > AWAY_SECONDS
     console().ask(question, choices)
-    while (reply := console().reply()) is None:
-        if notice and (noticed := notice()) is not None:
-            console().withdraw()
-            return noticed
-        if page is None:
-            time.sleep(POLL_SECONDS)
-        else:
-            # Ends the wait with an error if the user closes the window.
-            current_page(page.context).wait_for_timeout(POLL_SECONDS * 1000)
-    return reply
+    try:
+        while (reply := console().reply()) is None:
+            if notice and (noticed := notice()) is not None:
+                console().withdraw()
+                return noticed
+            if must_call:  # not if there was an answer at once, as at night
+                must_call = False
+                _call_user(page, question)
+            if page is None:
+                time.sleep(POLL_SECONDS)
+            else:
+                # Ends the wait with an error if the user closes the window.
+                current_page(page.context).wait_for_timeout(POLL_SECONDS * 1000)
+        return reply
+    finally:
+        _last_answer.append(time.monotonic())
+
+
+def _call_user(page: Page | None, question: str) -> None:
+    if page:
+        with contextlib.suppress(Error):
+            current_page(page.context).bring_to_front()
+    text = " ".join(question.split())[:MAX_MESSAGE]
+    # It takes a second or two, and the browser has to stay responsive.
+    message = ("JobCopilot needs you", text)
+    threading.Thread(target=notify, args=message, name="notify", daemon=True).start()
