@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from playwright.sync_api import Browser, Page
@@ -15,6 +16,7 @@ from job_copilot.automation.job_page import (
     company_page,
     is_gone,
     is_logged_out,
+    loaded_data,
     needs_login,
     page_address,
     posted_time,
@@ -133,7 +135,7 @@ def test_a_page_that_is_gone_is_noticed(browser: Browser) -> None:
     page.close()
 
 
-def test_a_company_page_is_only_looked_up_on_unstop(site: Callable[..., Page]) -> None:
+def test_only_unstop_is_asked_for_the_company_page(site: Callable[..., Page]) -> None:
     assert company_page(site({UNSTOP: job_data()}), UNSTOP) is None  # it does not answer
     page = site({LINKEDIN: job_data()})
     page.on("request", lambda request: pytest.fail(f"asked for {request.url}"))
@@ -598,3 +600,31 @@ def test_code_names_do_not_make_it_a_test_posting(site: Callable[..., Page]) -> 
 )
 def test_linkedin_links_open_the_job_itself(link: str, opened: str) -> None:
     assert page_address(link) == opened
+
+
+def test_linkedin_tells_where_a_company_takes_applications(site: Callable[..., Page]) -> None:
+    acme = "https://careers.acme.example.com/jobs/7?utm_source=LinkedIn"
+    leave = "https://www.linkedin.com/safety/go/?" + urlencode({"url": acme, "mt": "x"})
+    blog = "https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fblog.example.com"
+    other = f"<a href='{blog}'>Blog</a>"
+    page = site({LINKEDIN: f"{other}<a href='{leave}'><span>Apply</span></a>"})
+    assert company_page(page, LINKEDIN) == acme
+    easy = "<button aria-label='Easy Apply to this job'>Easy Apply</button>"
+    assert company_page(site({LINKEDIN: other + easy}), LINKEDIN) is None
+
+
+def test_naukri_tells_where_a_company_takes_applications(site: Callable[..., Page]) -> None:
+    acme = "http://careers.acme.example.com/jobs/7"
+    data = "https://www.naukri.com/jobapi/v4/job/171226930212"
+    for told, wanted in (
+        ({"jobDetails": {"applyRedirectUrl": acme}}, acme.replace("http:", "https:")),
+        ({"jobDetails": {"applyRedirectUrl": ""}}, None),
+        ({"jobDetails": {}}, None),
+        ([], None),
+    ):
+        page = site({NAUKRI: "", data: json.dumps(told)})
+        with loaded_data(page.context) as loaded:
+            page.evaluate("address => fetch(address).then(answer => answer.text())", data)
+        assert [answer.url for answer in loaded] == [data]
+        assert company_page(page, NAUKRI, loaded) == wanted
+    assert company_page(page, NAUKRI) is None

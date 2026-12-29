@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from email import message_from_bytes
 from email.policy import default
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from playwright.sync_api import Page
@@ -223,7 +224,7 @@ def test_a_login_at_an_employer_is_kept_for_the_next_time(
         tab.set_content("<label>First Name <input id=first></label>")
         return ""
 
-    world.user.replies = {"Easy Apply": go, "Log in": log_in, "submit this application": "no"}
+    world.user.replies = {"Easy Apply": go, "to log in": log_in, "submit this application": "no"}
     assert launch_app(["--apply", LINKEDIN]) == 0
     assert "acme.wd1.myworkdayjobs.com" in saved
 
@@ -453,6 +454,36 @@ def test_a_job_on_unstop_can_lead_to_the_company(
         assert page.url == UNSTOP
 
 
+@pytest.mark.parametrize("portal", [LINKEDIN, NAUKRI])
+def test_a_portal_job_leads_through_the_companys_advert_to_its_form(
+    world: World, site: Callable[..., Page], portal: str
+) -> None:
+    advert = "https://careers.acme.example.com/jobs/7"
+    leave = "https://www.linkedin.com/safety/go/?" + urlencode({"url": advert})
+    data = "https://www.naukri.com/jobapi/v4/job/171226930212"
+    on_portal = {
+        LINKEDIN: f"<a href='{leave}'>Apply</a>",
+        NAUKRI: f"<script>fetch('{data}')</script>",
+    }
+    pages = {
+        portal: job_data() + on_portal[portal],
+        data: json.dumps({"jobDetails": {"applyRedirectUrl": advert}}),
+        # The address in the footer is for other questions.
+        advert: f"<a href='{advert}/form'>Apply now</a><p>To apply, write to help@acme.example.com",
+        f"{advert}/form": "<label>Email <input id=email></label><button>Submit</button>",
+    }
+    page = site({key: pages[key] for key in (portal, data, advert, f"{advert}/form")})
+    world.user.replies = {"Choose link": "link", "submit this application": "no"}
+    assert launch_app(["--apply", portal]) == 0
+    [question] = [q for q in world.user.asked if "Choose link" in q]
+    assert advert in question
+    assert page.url == f"{advert}/form"
+    assert page.locator("#email").input_value() == "asha@example.com"
+    # Naukri's own profile and any email have nothing to do with it.
+    assert not [q for q in world.user.asked if "Replace it" in q or "Prepare the email" in q]
+    assert world.job()["status"] == JobStatus.AWAITING_REVIEW
+
+
 @pytest.mark.parametrize("answer", ["no", "yes"])
 def test_a_job_that_is_gone_at_the_company_is_noticed(
     world: World, site: Callable[..., Page], answer: str
@@ -494,3 +525,22 @@ def test_without_confirmed_points_the_job_is_only_checked(
     assert world.ai_calls == ["read"]
     assert launch_app(["--next"]) == 1
     assert "--confirm-points" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("choice", ["link", "form"])
+def test_an_email_address_does_not_hide_the_companys_page(
+    world: World, site: Callable[..., Page], choice: str
+) -> None:
+    advert = job_data(description="Python, SQL. To apply, write to jobs@acme.example.com")
+    leave = "https://www.linkedin.com/safety/go/?" + urlencode({"url": ELSEWHERE})
+    page = site(
+        {
+            LINKEDIN: advert + f"<a href='{leave}'>Apply</a>",
+            ELSEWHERE: "<label>Email <input id=email></label><button>Submit</button>",
+        }
+    )
+    world.user.replies = {"Choose email": choice, "submit this application": "no"}
+    assert launch_app(["--apply", LINKEDIN]) == 0
+    [question] = [q for q in world.user.asked if "Choose email" in q]
+    assert "jobs@acme.example.com" in question and ELSEWHERE in question
+    assert (page.url == ELSEWHERE) is (choice == "link")

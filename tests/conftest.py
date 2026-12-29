@@ -61,6 +61,7 @@ def site(browser: Browser, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable
     monkeypatch.setattr(assistant, "SETTLE_MS", 200)
     monkeypatch.setattr(form_filler, "UPLOAD_WAIT_MS", 200)
     monkeypatch.setattr(job_page, "JOB_WAIT_SECONDS", 1)
+    monkeypatch.setattr(job_page, "LINK_WAIT_MS", 300)
     context = browser.new_context()
     context.set_default_timeout(5000)
     context.set_default_navigation_timeout(20_000)  # many tests can run at once

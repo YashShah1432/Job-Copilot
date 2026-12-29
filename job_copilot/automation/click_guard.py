@@ -4,14 +4,31 @@ import contextlib
 import re
 from collections.abc import Iterator
 
-from playwright.sync_api import ElementHandle, Error, Page
+from playwright.sync_api import ElementHandle, Error, FilePayload, Page
 
-from job_copilot.core.text import normalise
+from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
+from job_copilot.core.text import contains_phrase, normalise
 
 # The full wording must match. Anything else is left to the user.
 _NEXT_STEP = frozenset(
     ("next", "next step", "continue", "save continue", "save and continue", "save next")
     + ("save and next", "review")
+)
+# These lead from a company's advert to its form. "Apply Manually" is how Workday goes on.
+_OPENS_FORM = frozenset(
+    ("apply", "apply now", "apply online", "apply here", "apply manually", "apply for job")
+    + ("apply for this job", "apply to this job", "apply for this position")
+    + ("apply for this role", "start application", "start your application", "i m interested")
+)
+_UPLOADS_RESUME = re.compile(
+    r"(?:upload|attach|add)(?: (?:a|your|new|a new))? (?:resume|cv)(?: (?:or )?cv)?(?: file)?"
+)
+_DECLINES_COOKIES = re.compile(
+    r"(?:reject|decline|refuse|deny)(?: all)?(?: (?:non|un) ?(?:essential|necessary)| optional)?"
+    r"(?: cookies)?"
+    r"|(?:use |accept |allow )?(?:only )?(?:strictly )?(?:essential|necessary)"
+    r"(?: cookies)?(?: only)?"
+    r"|continue without accepting"
 )
 _FINAL = re.compile(r"\b(?:submit|apply|send|finish|complete|confirm|pay|post)\b")
 
@@ -25,6 +42,30 @@ _IS_PLAIN_OPTION = """el => el.getAttribute('role') === 'option'
 _IS_SEARCH_BOX = """el => el.matches('input[role=combobox]')
   && ['text', 'search'].includes(el.type) && !el.closest('button, a, [role=button], [role=link]')"""
 _IS_LIST_BUTTON = "el => el.matches('button[type=button][aria-haspopup=listbox]')"
+_DESCRIBE_WAY_IN = """el => ({
+  text: el.innerText || el.value || '',
+  inForm: Boolean(el.closest('form')),
+  link: el.closest('a[href]')?.href || '',
+})"""
+# What stands around each of several buttons, up to where the next one begins.
+_AROUND_EACH = """buttons => buttons.map(button => {
+  let box = button;
+  while (box.parentElement && !buttons.some(b => b !== button && box.parentElement.contains(b)))
+    box = box.parentElement;
+  return box.innerText || '';
+})"""
+_IN_COOKIE_NOTICE = r"""el => {
+  for (let box = el; box && box !== document.body; box = box.parentElement) {
+    const text = box.innerText;
+    if (/\bcookies?\b/i.test(text) && text.length > 60)
+      return text.length < 3000 && !box.querySelector('input[type=text], input[type=email]');
+  }
+  return false;
+}"""
+_PUBLISHED_JOBS = """() => [...document.querySelectorAll('script[type="application/ld+json"]')]
+  .flatMap(script => script.textContent.match(/"JobPosting"/g) || []).length"""
+# A cookie notice may cover the button.
+CLICK_WAIT_MS = 3000
 _BLOCK = """() => {
   window.__jobCopilotBlock = e => { e.preventDefault(); e.stopImmediatePropagation(); };
   window.addEventListener('submit', window.__jobCopilotBlock, true);
@@ -38,13 +79,109 @@ class UnsafeClickError(Exception):
 
 def click_next(page: Page, *, in_dialog: bool = False) -> bool:
     """Go to the form's next step. Returns False if there is not exactly one safe button."""
-    scope = page.locator("[role=dialog], [aria-modal=true], dialog") if in_dialog else page
-    buttons = scope.locator("button, input[type=button], [role=button]:not(a)").element_handles()
+    buttons = _buttons(page, in_dialog=in_dialog)
     safe = [b for b in buttons if b.is_visible() and b.is_enabled() and _is_next_step(b)]
     if len(safe) != 1:
         return False
     safe[0].click()
     return True
+
+
+def decline_cookies(page: Page) -> None:
+    """Close cookie notices that cover the page, by refusing all that is not needed."""
+    for button in page.locator("button, [role=button]").element_handles():
+        with contextlib.suppress(Error):  # closing one notice can remove another button
+            about = button.evaluate(_DESCRIBE_BUTTON)
+            if (
+                not about["submits"]
+                and _DECLINES_COOKIES.fullmatch(normalise(about["texts"][0]))
+                and button.is_visible()
+                and button.evaluate(_IN_COOKIE_NOTICE)
+            ):
+                button.click(timeout=CLICK_WAIT_MS)
+
+
+def upload_with_button(page: Page, file: FilePayload, *, in_dialog: bool = False) -> bool:
+    """Give the resume to an "Upload resume" button that has no field of its own to fill."""
+    for button in _buttons(page, in_dialog=in_dialog):
+        about = button.evaluate(_DESCRIBE_BUTTON)
+        is_upload = _UPLOADS_RESUME.fullmatch(normalise(about["texts"][0]))
+        if about["submits"] or not is_upload or not button.is_visible() or not button.is_enabled():
+            continue
+        with contextlib.suppress(Error):  # it did not ask for a file
+            with page.expect_file_chooser(timeout=CLICK_WAIT_MS) as chooser:
+                button.click(timeout=CLICK_WAIT_MS)
+            chooser.value.set_files(file)
+            return True
+    return False
+
+
+def shows_next(page: Page, *, in_dialog: bool = False) -> bool:
+    """Whether a button leads to another step, also one that is left to the user."""
+    buttons = _buttons(page, in_dialog=in_dialog)
+    texts = [b.evaluate(_DESCRIBE_BUTTON)["texts"][0] for b in buttons if b.is_visible()]
+    return any(normalise(text) in _NEXT_STEP for text in texts)
+
+
+def _buttons(page: Page, *, in_dialog: bool) -> list[ElementHandle]:
+    scope = page.locator("[role=dialog], [aria-modal=true], dialog") if in_dialog else page
+    kinds = "button, input[type=button], input[type=submit], [role=button]:not(a)"
+    return scope.locator(kinds).element_handles()
+
+
+def open_form(page: Page, pressed: frozenset[str] = frozenset(), title: str = "") -> str | None:
+    """Go from a company's advert to its form, such as with "Apply now". Returns the button's text.
+
+    Only for a page where nothing is filled in yet. Never on a portal, where Apply can send the
+    application at once. Buttons in `pressed` are left alone, since they did not help. On a page
+    with several jobs, `title` tells which one is meant.
+    """
+    if identify_site(page.url) in PORTAL_DOMAINS:
+        return None
+    found: list[tuple[str, str, ElementHandle]] = []
+    for button in page.locator("button, input[type=button], [role=button], a").element_handles():
+        with contextlib.suppress(Error):  # the page can redraw meanwhile
+            about = button.evaluate(_DESCRIBE_WAY_IN)
+            text, link = normalise(about["text"]), about["link"]
+            if text not in _OPENS_FORM or text in pressed or about["inForm"]:
+                continue
+            if button.is_visible() and button.is_enabled() and _is_way_in(link):
+                found.append((text, link, button))
+    # Several of them may belong to different jobs, unless the page is about a single one.
+    is_same = len(found) == 1 or (len({link for _, link, _ in found}) == 1 and found[0][1])
+    if found and not is_same and page.evaluate(_PUBLISHED_JOBS) != 1:
+        around = page.evaluate(_AROUND_EACH, [button for _, _, button in found])
+        found = _named(found, around, normalise(title))
+        if len(found) != 1:
+            return None
+    if not found:
+        return None
+    text, _, button = found[0]
+    with submissions_blocked(page):
+        try:
+            button.click(timeout=CLICK_WAIT_MS)
+        except Error:
+            with contextlib.suppress(Error):  # the click worked, and the page is gone
+                button.evaluate("el => el.click()")
+    return text
+
+
+def _named[T](ways: list[T], around: list[str], title: str) -> list[T]:
+    """Those next to the job's title, or to a longer one if none has exactly this."""
+    exact = [title in map(normalise, text.splitlines()) for text in around]
+    longer = [contains_phrase(normalise(text), title) for text in around]
+    fits = exact if any(exact) else longer
+    return [way for way, is_named in zip(ways, fits, strict=True) if title and is_named]
+
+
+def _is_way_in(link: str) -> bool:
+    """Whether a link can lead to a form of the company: not an email, nor a portal's login."""
+    if not link:
+        return True
+    try:
+        return identify_site(link) not in PORTAL_DOMAINS
+    except ValueError:
+        return link.casefold().startswith("javascript:")
 
 
 def open_list(opener: ElementHandle) -> None:

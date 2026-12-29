@@ -5,7 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import FilePayload, Page
 
 from job_copilot.automation import click_guard
 from job_copilot.automation.click_guard import (
@@ -13,8 +13,11 @@ from job_copilot.automation.click_guard import (
     choose_option,
     click_next,
     close_list,
+    decline_cookies,
+    open_form,
     open_list,
     submissions_blocked,
+    upload_with_button,
 )
 
 URL = "https://jobs.example.com/apply"
@@ -151,3 +154,146 @@ def test_nothing_outside_the_guard_can_click_or_press_keys() -> None:
     for path in package.rglob("*.py"):
         if path != guard:
             assert not banned.search(path.read_text(encoding="utf-8")), path.name
+
+
+JOB = '<script type=\'application/ld+json\'>{"@type": "JobPosting"}</script>'
+
+
+@pytest.mark.parametrize(
+    "button",
+    [
+        "<button type=button {}>Apply now</button>",
+        "<button {}>Apply for this job</button>",  # outside a form, so it cannot send one
+        "<a href='https://jobs.lever.co/acme/7' {}>APPLY NOW</a>",
+        "<a href='#form' {0}>Apply</a><a href='#form' {0}>Apply</a>",
+        "<div role=button {}>I'm interested</div>",
+        # The same button at the top and the bottom of a page about one job.
+        JOB
+        + "<button type=button {0}>Apply now</button><button type=button {0}>Apply now</button>",
+    ],
+)
+def test_a_company_advert_leads_to_its_form(site: Callable[..., Page], button: str) -> None:
+    page = site({URL: button.format(COUNT) if JOB not in button else button.replace("{0}", COUNT)})
+    page.evaluate("addEventListener('click', event => event.preventDefault())")
+    assert open_form(page)
+    assert clicks(page) == 1
+
+
+@pytest.mark.parametrize(
+    "button",
+    [
+        "<button type=button {}>Submit application</button>",
+        "<button type=button {}>Easy Apply</button>",
+        "<button type=button {}>1-Click Apply</button>",
+        "<button type=button {}>Apply with LinkedIn</button>",
+        "<form><input name=email><button type=button {}>Apply</button></form>",  # this may send it
+        "<button type=button disabled {}>Apply</button>",
+        "<button type=button style='display:none' {}>Apply</button>",
+        "<a href='mailto:jobs@acme.example.com' {}>Apply</a>",
+        "<a href='https://www.linkedin.com/jobs/view/1' {}>Apply now</a>",
+        # A list of jobs: nobody can tell which one is meant.
+        "<button type=button {0}>Apply</button><button type=button {0}>Apply</button>",
+        "<a href='/jobs/1' {0}>Apply</a><a href='/jobs/2' {0}>Apply</a>",
+    ],
+)
+def test_other_ways_to_apply_are_left_to_the_user(site: Callable[..., Page], button: str) -> None:
+    page = site({URL: button.format(COUNT)})
+    assert open_form(page) is None
+    assert clicks(page) == 0
+
+
+@pytest.mark.parametrize(
+    "portal", ["https://www.naukri.com/job-1", "https://www.linkedin.com/jobs/view/1/"]
+)
+def test_apply_is_never_pressed_on_a_portal(site: Callable[..., Page], portal: str) -> None:
+    page = site({portal: f"{JOB}<button type=button {COUNT}>Apply</button>"})
+    assert open_form(page) is None
+    assert clicks(page) == 0
+
+
+def test_a_button_that_did_not_help_is_not_pressed_again(site: Callable[..., Page]) -> None:
+    later = f"<button type=button {COUNT}>Apply Manually</button>"
+    page = site({URL: f"<button type=button>Apply</button>{later}"})
+    assert open_form(page) is None  # two ways, so unclear
+    assert open_form(page, frozenset(["apply"])) == "apply manually"
+    assert clicks(page) == 1
+
+
+def test_a_cookie_notice_does_not_stop_the_way_to_the_form(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(click_guard, "CLICK_WAIT_MS", 300)
+    notice = "<div style='position:fixed; inset:0; background:white'>We use cookies</div>"
+    page = site({URL: f"<button type=button {COUNT}>Apply now</button>{notice}"})
+    assert open_form(page) == "apply now"
+    assert clicks(page) == 1
+
+
+COOKIES = "We use cookies and similar technologies to improve your experience on this website."
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["Reject All", "Decline all non-necessary cookies", "Only Necessary Cookies", "Decline"],
+)
+def test_only_needed_cookies_are_allowed(site: Callable[..., Page], label: str) -> None:
+    accept = "<button type=button onclick='window.accepted = true'>Accept All Cookies</button>"
+    refuse = f"<button type=button {COUNT}>{label}</button>"
+    page = site({URL: f"<main><input></main><div><p>{COOKIES}</p>{accept}{refuse}</div>"})
+    decline_cookies(page)
+    assert clicks(page) == 1
+    assert not page.evaluate("window.accepted")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"<p>{COOKIES}</p><button type=button {COUNT}>Accept all</button>",
+        # "Decline" can also be the answer to an offer or a question.
+        f"<div><p>Do you accept this invitation to an interview at our office?</p>"
+        f"<button type=button {COUNT}>Decline</button></div>",
+        f"<div><p>{COOKIES}</p><input type=text><button type=button {COUNT}>Reject</button></div>",
+    ],
+)
+def test_nothing_else_is_declined(site: Callable[..., Page], content: str) -> None:
+    page = site({URL: content})
+    decline_cookies(page)
+    assert clicks(page) == 0
+
+
+def test_the_job_is_found_on_a_page_with_several(site: Callable[..., Page]) -> None:
+    cards = "".join(
+        f"<div><h3>{title}</h3><p>Remote</p><button type=button onclick='window.job = {number}'>"
+        "Apply \u2192</button></div>"
+        for number, title in enumerate(("Data Analyst", "AI Engineer", "Senior AI Engineer (US)"))
+    )
+    page = site({URL: f"<h1>Careers</h1><section>{cards}</section>"})
+    assert open_form(page) is None
+    assert open_form(page, title="Tester") is None
+    assert open_form(page, title="Engineer") is None  # two of them have it in their name
+    assert page.evaluate("window.job") is None
+    for number, title in enumerate(("Data Analyst", "AI Engineer", "Senior AI Engineer")):
+        assert open_form(page, title=title) == "apply"
+        assert page.evaluate("window.job") == number
+
+
+@pytest.mark.parametrize(
+    ("button", "is_pressed"),
+    [
+        ("<button type=button {}>Upload resume</button>", True),
+        ("<button type=button {}>Upload Resume/CV</button>", True),
+        ("<form><button {}>Upload resume</button></form>", False),  # it would send the form
+        ("<button type=button {}>Upload photo</button>", False),
+        ("<button type=button {}>Upload resume and apply</button>", False),
+    ],
+)
+def test_a_button_can_take_the_resume(
+    site: Callable[..., Page], button: str, is_pressed: bool
+) -> None:
+    chooser = """onclick="window.clicks = 1; const f = document.createElement('input');
+      f.type = 'file'; f.onchange = () => window.file = f.files[0].name; f.click()\""""
+    page = site({URL: button.format(chooser)})
+    file = FilePayload(name="Asha_Resume.pdf", mimeType="application/pdf", buffer=b"%PDF-1.7")
+    assert upload_with_button(page, file) is is_pressed
+    assert clicks(page) == int(is_pressed)
+    assert page.evaluate("window.file || ''") == ("Asha_Resume.pdf" if is_pressed else "")

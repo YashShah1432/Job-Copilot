@@ -22,6 +22,7 @@ _BUTTONS = [
     (r"^PAUSED_LOGIN$", "The site asks you to log in."),
     (r"^PAUSED_BLOCKED$", "The site is limiting visits."),
     (r"^PAUSED_UNKNOWN_FIELD$", "Some answers are needed from you."),
+    (r"^PAUSED_NEXT_STEP$", "This page is ready for the next step."),
     (r"^PAUSED_REVIEW$", "The form is ready for you to check."),
     (r"^Stopped: [A-Z_]+\. ", "Stopped. "),
     (r"Run: job-copilot --login (\S+)", r"Log in to \1 on the Accounts page."),

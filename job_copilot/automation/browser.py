@@ -13,6 +13,7 @@ from job_copilot.core.vault import SessionState
 from job_copilot.packaged import NO_WINDOW
 
 TIMEOUT_MS = 15_000
+PAGE_TIMEOUT_MS = 40_000  # some companies' pages are slow
 
 
 class BrowserError(Exception):
@@ -53,6 +54,7 @@ def open_browser(session: SessionState | None = None) -> Iterator[BrowserContext
         try:
             context = browser.new_context(storage_state=state, no_viewport=True)
             context.set_default_timeout(TIMEOUT_MS)
+            context.set_default_navigation_timeout(PAGE_TIMEOUT_MS)
             # Without a listener Playwright closes a site's own "Are you sure?" boxes by itself.
             context.on("dialog", lambda _: None)
             yield context

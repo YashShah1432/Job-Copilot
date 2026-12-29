@@ -6,27 +6,39 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import BrowserContext, Error, Page
 
 from job_copilot.automation.browser import current_page
-from job_copilot.automation.click_guard import click_next, submissions_blocked
+from job_copilot.automation.click_guard import (
+    click_next,
+    decline_cookies,
+    open_form,
+    shows_next,
+    submissions_blocked,
+    upload_with_button,
+)
 from job_copilot.automation.form_filler import (
     Letter,
     fill_form,
     is_letter_field,
     is_resume_upload,
+    upload_file,
 )
 from job_copilot.automation.form_reader import Field, read_form
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import find_application_email
-from job_copilot.core.job_url import LOGIN_HOSTS
+from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
 
 MAX_STEPS = 15
+MAX_WAYS_IN = 4  # "Apply" on the company's page, then on its job system, then "Apply Manually"
 SETTLE_MS = 1000
 FORM_WAIT_MS = 5000
+UPLOAD_WAIT_MS = 10_000
+_UPLOAD_NOT_SEEN = "The site did not show the new resume. Check that the right one is selected."
 CHECK_WAIT_SECONDS = 20
 
 _BLOCKED_STATUS = (403, 429, 503)
@@ -36,6 +48,7 @@ _BLOCKED_TITLE = re.compile(
     re.IGNORECASE,
 )
 _CHECK_TITLE = re.compile(r"just a moment", re.IGNORECASE)
+_CHECK_HOST = "captcha-delivery.com"  # shows a slider in place of the page, as on SmartRecruiters
 _LOGIN_PATH = re.compile(r"/(?:log-?in|sign-?in|authwall)\b", re.IGNORECASE)
 
 
@@ -43,6 +56,7 @@ class RunState(StrEnum):
     PAUSED_LOGIN = "PAUSED_LOGIN"
     PAUSED_BLOCKED = "PAUSED_BLOCKED"
     PAUSED_UNKNOWN_FIELD = "PAUSED_UNKNOWN_FIELD"
+    PAUSED_NEXT_STEP = "PAUSED_NEXT_STEP"
     PAUSED_REVIEW = "PAUSED_REVIEW"
 
 
@@ -51,6 +65,9 @@ class Report:
     state: RunState
     filled: list[Field] = field(default_factory=list)
     left: list[Field] = field(default_factory=list)
+    # Whether the user did their part, so that nobody has to say so.
+    is_done: Callable[[], bool] = lambda: False
+    note: str = ""
 
 
 type Ask = Callable[[Page, Report], None]
@@ -95,33 +112,53 @@ def fill_open_form(
     `ask` shows a report to the user and returns once they have dealt with it.
     """
     moved_on = False
+    go_to_form(context)
     for _ in range(MAX_STEPS):
         page = current_page(context)
         _settle(page)
         _require_https(page.url)
         if problem := find_problem(page):
-            ask(page, Report(problem))
+            ask(page, Report(problem, is_done=lambda: _is_free(context)))
             if find_problem(current_page(context)):
                 return problem
             continue
 
+        _close_cookie_notice(page)
         result = fill_form(page, book, company, resume, letter)
         # Uploading once is enough, even if a step is shown again.
         if any(is_resume_upload(f) for f in result.filled):
             resume = None
         if any(f.kind == "file" and is_letter_field(f) for f in result.filled):
             letter = None
+        in_dialog = any(f.in_popup for f in read_form(page)) or _is_popup_open(page)
+        if resume and (file := _upload_with_button(page, resume, book.full_name, in_dialog)):
+            resume = None
+            if not _shows_upload(page, *file):
+                ask(page, Report(RunState.PAUSED_UNKNOWN_FIELD, note=_UPLOAD_NOT_SEEN))
         questions = _questions(page)
-        if not questions and moved_on:
+        has_next = _steady(page, partial(shows_next, in_dialog=in_dialog))
+        if not questions and moved_on and not has_next:
             break  # the last step only shows a summary
         needed = [f for f in result.left if f.required]
-        if needed or not questions:
-            ask(page, Report(RunState.PAUSED_UNKNOWN_FIELD, result.filled, needed))
-            _remember(page, result.left, book, company)
+        step = _Step(context, page, questions, Typed(page, result.left))
+        if needed or not (questions or moved_on):
+            report = Report(RunState.PAUSED_UNKNOWN_FIELD, result.filled, needed, step.is_done)
+            ask(page, report)
+            step.typed.look()
+            step.typed.remember(book, company)
             page = current_page(context)
             if _questions(page) != questions:
                 continue  # an answer revealed more questions, or the user moved on
-        moved_on = bool(questions) and _go_to_next_step(page, questions)
+        can_go_on = bool(questions) or (moved_on and has_next)
+        moved_on = can_go_on and _go_to_next_step(page, questions, in_dialog=in_dialog)
+        if not moved_on and has_next:
+            # The click guard leaves some buttons to the user, such as one that sends a code.
+            # Or the site wants an answer that it did not mark as required.
+            report = Report(RunState.PAUSED_NEXT_STEP, result.filled, result.left, step.is_done)
+            ask(page, report)
+            step.typed.look()
+            step.typed.remember(book, company)
+            moved_on = step.is_done()
         if not moved_on:
             break
 
@@ -129,6 +166,100 @@ def fill_open_form(
     ask(page, Report(RunState.PAUSED_REVIEW, result.filled, left))
     _remember(page, left, book, company)
     return RunState.PAUSED_REVIEW
+
+
+class _Step:
+    """One page of an application, while the user works on it."""
+
+    def __init__(
+        self, context: BrowserContext, page: Page, questions: list[str], typed: "Typed"
+    ) -> None:
+        self._context = context
+        self._page = page
+        self._questions = set(questions)
+        self.typed = typed
+
+    def is_done(self) -> bool:
+        """Whether the user went on to another page. Remembers what they type until then."""
+        self.typed.look()
+        try:
+            page = current_page(self._context)
+            if not self._questions:
+                return has_form(page)
+            shown = set(_questions(page))
+        except Error:  # between two pages
+            return False
+        if page == self._page and not shown and not find_problem(page):
+            return False  # still loading, or the end, which the user confirms
+        # Some questions may come and go while the user answers.
+        return len(self._questions & shown) * 2 < len(self._questions)
+
+
+def _close_cookie_notice(page: Page) -> None:
+    # On a portal the user is logged in and decides about it themselves.
+    if identify_site(page.url) not in PORTAL_DOMAINS:
+        _steady(page, decline_cookies)
+
+
+def _steady[T](page: Page, look: Callable[[Page], T]) -> T:
+    """Look at a page that may go on to another one by itself, as logins do several times."""
+    deadline = time.monotonic() + FORM_WAIT_MS / 1000
+    while True:
+        try:
+            return look(page)
+        except Error as error:
+            if "destroyed" not in error.message or time.monotonic() > deadline:
+                raise
+        page.wait_for_timeout(250)
+
+
+def _is_free(context: BrowserContext) -> bool:
+    with contextlib.suppress(Error):  # between two pages
+        page = current_page(context)
+        return find_problem(page) is None and bool(read_form(page))
+    return False
+
+
+def go_to_form(context: BrowserContext, title: str = "") -> bool:
+    """Follow a company's "Apply now" from its advert to the form, if that is not open yet.
+
+    `title` is the job's, for pages that show several. Returns whether there was a way in.
+    """
+    pressed: set[tuple[str, str]] = set()  # where, and which button
+    for _ in range(MAX_WAYS_IN):
+        page = current_page(context)
+        _settle(page)
+        _require_https(page.url)
+        _close_cookie_notice(page)
+        if find_problem(page) or has_form(page):
+            break
+        address = page.url
+        done = frozenset(text for where, text in pressed if where == address)
+        text = _steady(page, partial(open_form, pressed=done, title=title))
+        if text is None:
+            break
+        pressed.add((address, text))
+        _wait_for_change(context, page, address)
+    return bool(pressed)
+
+
+def _wait_for_change(context: BrowserContext, page: Page, address: str) -> None:
+    """A form can open in a new tab, on a new page, in a pop-up or further down."""
+    deadline = time.monotonic() + FORM_WAIT_MS / 1000
+    while time.monotonic() < deadline:
+        with contextlib.suppress(Error):  # between two pages
+            if current_page(context) != page or page.url != address or has_form(page):
+                return
+        page.wait_for_timeout(250)
+
+
+def has_form(page: Page) -> bool:
+    """Whether the page asks more than a search box or a newsletter does."""
+    fields = [f for f in read_form(page) if f.kind != "checkbox"]
+    return len(fields) > 2 or any(
+        f.in_popup or f.kind == "file" or (f.kind in ("text", "long_text") and f.value)
+        for f in fields
+    )
 
 
 def email_instead_of_form(context: BrowserContext) -> str | None:
@@ -187,27 +318,80 @@ def _settle(page: Page) -> None:
 
 def find_problem(page: Page) -> RunState | None:
     """What stands in the way on the page that is open, if anything."""
-    if _BLOCKED_TITLE.search(page.title()):
+    return _steady(page, _find_problem)
+
+
+def _find_problem(page: Page) -> RunState | None:
+    if _BLOCKED_TITLE.search(page.title()) or _shows_check(page):
         return RunState.PAUSED_BLOCKED
-    passwords = page.locator("input[type=password]").element_handles()
     address = urlsplit(page.url)
     is_login = address.hostname in LOGIN_HOSTS or _LOGIN_PATH.search(address.path)
-    if is_login or any(p.is_visible() for p in passwords):
+    if is_login or _wants_password(page):
         return RunState.PAUSED_LOGIN
     return None
+
+
+def _shows_check(page: Page) -> bool:
+    return any(
+        (urlsplit(frame.url).hostname or "").endswith(_CHECK_HOST)
+        and frame.frame_element().is_visible()
+        for frame in page.frames[1:]
+    )
+
+
+def _wants_password(page: Page) -> bool:
+    passwords = page.locator("input[type=password]").element_handles()
+    if not any(p.is_visible() for p in passwords):
+        return False
+    # Some companies show a login only beside the upload that starts an application.
+    return not any(f.kind == "file" for f in read_form(page))
 
 
 def _questions(page: Page) -> list[str]:
     return [f.question for f in read_form(page)]
 
 
-def _go_to_next_step(page: Page, questions: list[str]) -> bool:
-    in_dialog = any(f.in_popup for f in read_form(page))
+def _go_to_next_step(page: Page, questions: list[str], *, in_dialog: bool) -> bool:
+    before = _text(page)
     with submissions_blocked(page):
         if not click_next(page, in_dialog=in_dialog):
             return False
         page.wait_for_timeout(SETTLE_MS)
-    return _questions(page) != questions
+    now = _questions(page)
+    # A message about a wrong answer changes the text too, so that only counts without questions.
+    return now != questions or (not now and _text(page) != before)
+
+
+def _text(page: Page) -> str:
+    return _steady(page, lambda page: page.locator("body").inner_text())
+
+
+def _is_popup_open(page: Page) -> bool:
+    """LinkedIn's form is always a pop-up, also where it asks nothing."""
+    if identify_site(page.url) != "linkedin":
+        return False
+    popups = page.locator("[role=dialog], [aria-modal=true], dialog").element_handles()
+    return any(popup.is_visible() for popup in popups)
+
+
+def _upload_with_button(
+    page: Page, resume: Path, full_name: str, in_dialog: bool
+) -> tuple[str, int] | None:
+    """The name of the uploaded file, and how often the page showed it before."""
+    file = upload_file(resume, full_name)
+    count = _text(page).count(file["name"])
+    return (file["name"], count) if upload_with_button(page, file, in_dialog=in_dialog) else None
+
+
+def _shows_upload(page: Page, name: str, count: int) -> bool:
+    """Going on before the site has the file would leave an older one selected."""
+    deadline = time.monotonic() + UPLOAD_WAIT_MS / 1000
+    while time.monotonic() < deadline:
+        if _text(page).count(name) > count:
+            page.wait_for_timeout(SETTLE_MS)
+            return True
+        page.wait_for_timeout(250)
+    return False
 
 
 def _remember(page: Page, left: list[Field], book: AnswerBook, company: str) -> None:

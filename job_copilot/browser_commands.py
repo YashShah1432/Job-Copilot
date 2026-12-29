@@ -58,10 +58,13 @@ LOGIN_WAIT_SECONDS = 600
 LOGIN_SETTLE_SECONDS = 4
 
 _ADVICE = {
-    RunState.PAUSED_LOGIN: "This site needs you to log in. Log in in the browser window.",
+    RunState.PAUSED_LOGIN: "This site needs you to log in, or to create an account first. "
+    "Do that in the browser window.",
     RunState.PAUSED_BLOCKED: "The site is checking for robots or limiting visits. "
     "Deal with it in the browser window, if you can.",
     RunState.PAUSED_UNKNOWN_FIELD: "Your answers are needed in the browser window.",
+    RunState.PAUSED_NEXT_STEP: "Check this page and press the button for the next step yourself. "
+    "JobCopilot goes on by itself.",
     RunState.PAUSED_REVIEW: "Check every answer in the browser window. Do not submit yet.",
 }
 
@@ -295,7 +298,7 @@ def company_from_url(url: str) -> str:
 
 def show_report(page: Page, report: Report) -> None:
     describe_report(report)
-    wait_for_enter(page, _ADVICE[report.state])
+    ask_user(page, _ADVICE[report.state], (), lambda: "done" if report.is_done() else None)
 
 
 def describe_report(report: Report) -> None:
@@ -305,7 +308,9 @@ def describe_report(report: Report) -> None:
     for field in report.left:
         required = " (required)" if field.required else ""
         say(f"  left for you{required}: {field.question or 'a field without a label'}")
-    if report.state is RunState.PAUSED_UNKNOWN_FIELD and not report.left:
+    if report.note:
+        say(f"  {report.note}")
+    elif report.state is RunState.PAUSED_UNKNOWN_FIELD and not report.left:
         say("  No form found. Open the application form in the browser window.")
 
 

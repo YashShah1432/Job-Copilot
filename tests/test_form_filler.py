@@ -3,7 +3,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import Error, Page
 
 from job_copilot.automation import assistant
 from job_copilot.automation.assistant import (
@@ -11,6 +11,7 @@ from job_copilot.automation.assistant import (
     RunState,
     assist,
     fill_open_form,
+    find_problem,
     open_page,
 )
 from job_copilot.automation.form_filler import fill_form, is_resume_upload
@@ -366,6 +367,15 @@ def test_it_stops_when_the_site_blocks_it(
     assert page.locator("#e").input_value() == ""
 
 
+def test_a_slider_check_is_left_to_the_user(site: Callable[..., Page]) -> None:
+    check = "https://geo.captcha-delivery.com/captcha/"
+    frame = f"<iframe src='{check}'></iframe>"
+    page = site({check: "<p>Slide right to secure your access</p>", URL: frame})
+    assert open_page(page.context, URL) is RunState.PAUSED_BLOCKED
+    page.set_content("<style>iframe { display: none }</style>" + frame)
+    assert find_problem(page) is None
+
+
 @pytest.mark.parametrize("url", ["http://jobs.example.com/apply", "file:///C:/x.html", "apply"])
 def test_details_are_only_sent_over_a_secure_connection(
     site: Callable[..., Page], book: AnswerBook, url: str
@@ -413,6 +423,105 @@ def test_fields_built_as_components_are_read_and_filled(
     assert page.locator("x-labelled input").input_value() == CONTACT.email
 
 
+ADVERT = "https://careers.acme.example.com/jobs/7"
+STEPS = {
+    ADVERT: f"<input placeholder='Search'><h1>AI Engineer</h1><a href='{ADVERT}/apply'>Apply</a>",
+    f"{ADVERT}/apply": f"""<form action='{ADVERT}/details'><label>Email* <input required></label>
+      <button>Next</button></form>""",
+    f"{ADVERT}/details?": """<form><label>First name <input id=first></label>
+      <label>Phone <input></label><button>Submit application</button></form>""",
+}
+
+
+def test_it_goes_from_an_advert_to_the_last_step(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    page = site(STEPS)
+    seen: list[RunState] = []
+
+    def user(page: Page, report: Report) -> None:
+        seen.append(report.state)
+        if report.state is RunState.PAUSED_NEXT_STEP:
+            assert not report.is_done()
+            page.get_by_text("Next").click()  # this button sends something, so it is the user's
+            page.wait_for_url("**/details?")
+            assert report.is_done()
+
+    assert fill_open_form(page.context, book, user) is RunState.PAUSED_REVIEW
+    assert seen == [RunState.PAUSED_NEXT_STEP, RunState.PAUSED_REVIEW]
+    assert page.locator("#first").input_value() == "Asha"
+
+
+def test_an_unfinished_step_is_the_last_one(site: Callable[..., Page], book: AnswerBook) -> None:
+    page = site(STEPS)
+    seen: list[RunState] = []
+    fill_open_form(page.context, book, lambda _, report: seen.append(report.state))
+    assert seen == [RunState.PAUSED_NEXT_STEP, RunState.PAUSED_REVIEW]
+    assert page.url == f"{ADVERT}/apply"
+
+
+def test_what_the_user_types_before_moving_on_is_remembered(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    ask = "<form><label>Shoe size* <input id=size required></label><button>Next</button></form>"
+    page = site({URL: ask, f"{URL}?": "<label>Hat size <input></label>"})
+
+    def user(page: Page, report: Report) -> None:
+        if report.state is RunState.PAUSED_UNKNOWN_FIELD and page.locator("#size").count():
+            page.locator("#size").fill("42")
+            assert not report.is_done()
+            page.get_by_text("Next").click()
+            page.wait_for_url("**?")
+            assert report.is_done()
+
+    fill_open_form(page.context, book, user)
+    assert book.find("Shoe size") == ["42"]
+
+
+def test_a_finished_login_is_noticed(site: Callable[..., Page], book: AnswerBook) -> None:
+    login = (
+        "<input type=password><button type=button onclick='document.body.innerHTML = window.form'>"
+    )
+    page = site(
+        {URL: f"<script>window.form = '<label>Email <input id=mail></label>'</script>{login}"}
+    )
+
+    def user(page: Page, report: Report) -> None:
+        if report.state is RunState.PAUSED_LOGIN:
+            assert not report.is_done()
+            page.locator("button").click()
+            assert report.is_done()
+
+    assert fill_open_form(page.context, book, user) is RunState.PAUSED_REVIEW
+    assert page.locator("#mail").input_value() == "asha@example.com"
+
+
+def test_a_login_beside_the_upload_is_optional(site: Callable[..., Page]) -> None:
+    login = "<form><input type=password></form>"
+    assert find_problem(site({URL: login})) is RunState.PAUSED_LOGIN
+    assert (
+        find_problem(site({f"{URL}/2": f"{login}<label>Resume <input type=file></label>"})) is None
+    )
+
+
+def test_a_page_that_goes_on_by_itself_is_waited_for(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = site({URL: "<input type=password>"})
+    tries = iter([Error("Execution context was destroyed, most likely because of a navigation")])
+
+    def look(_: Page) -> RunState | None:
+        if error := next(tries, None):
+            raise error
+        return RunState.PAUSED_LOGIN
+
+    monkeypatch.setattr(assistant, "_find_problem", look)
+    assert find_problem(page) is RunState.PAUSED_LOGIN
+    tries = iter([Error("The browser was closed")])
+    with pytest.raises(Error):
+        find_problem(page)
+
+
 @pytest.mark.parametrize(
     ("label", "name", "is_resume"),
     [
@@ -429,6 +538,59 @@ def test_the_name_of_an_upload_can_tell_what_it_is_for(
 ) -> None:
     [field] = read_form(site({URL: f"<label>{label} <input type=file name={name}></label>"}))
     assert is_resume_upload(field) is is_resume
+
+
+EASY_APPLY = """<main><button type=button>Next</button></main>
+<div role=dialog><div id=step></div><button type=button id=go></button></div>
+<script>
+  const steps = [
+    '<label>Phone* <input required></label>',
+    '<h3>Resume</h3><p>Old.pdf</p><button type=button onclick="pick()">Upload resume</button>',
+    '<label>Expected salary* <input required></label>',
+    '<h3>Review your application</h3>',
+  ];
+  let at = 0;
+  const show = () => {
+    step.innerHTML = steps[at];
+    go.innerText = at < 3 ? 'Next' : 'Submit application';
+  };
+  const pick = () => {
+    const file = document.createElement('input');
+    file.type = 'file';
+    file.onchange = () => setTimeout(() => {
+      window.uploaded = file.files[0].name;
+      step.insertAdjacentHTML('beforeend', `<p>${window.uploaded}</p>`);
+    }, 300);
+    file.click();
+  };
+  go.onclick = () => {
+    if (at === 1) window.sentWith = window.uploaded;
+    if (at < 3) { at++; show(); } else window.submitted = true;
+  };
+  show();
+</script>"""
+
+
+def test_easy_apply_gets_the_resume_and_goes_on_where_nothing_is_asked(
+    site: Callable[..., Page], book: AnswerBook, resume: Path
+) -> None:
+    link = "https://www.linkedin.com/jobs/view/1/"
+    page = site({link: EASY_APPLY})
+    seen: list[tuple[RunState, list[str]]] = []
+
+    def user(page: Page, report: Report) -> None:
+        seen.append((report.state, [f.question for f in report.left]))
+        if report.state is RunState.PAUSED_UNKNOWN_FIELD:
+            page.locator("#step input").fill("6 LPA")
+
+    fill_open_form(page.context, book, user, resume=resume)
+    assert seen == [
+        (RunState.PAUSED_UNKNOWN_FIELD, ["Expected salary"]),
+        (RunState.PAUSED_REVIEW, []),
+    ]
+    assert page.evaluate("window.sentWith") == "_".join([*CONTACT.name.split(), "Resume.pdf"])
+    assert page.locator("#go").inner_text() == "Submit application"
+    assert page.evaluate("window.submitted") is None
 
 
 def test_choices_drawn_by_an_empty_label_are_read_and_picked(
@@ -450,3 +612,15 @@ def test_choices_drawn_by_an_empty_label_are_read_and_picked(
     fill_form(page, book, "Acme", None)
     assert page.locator("#rNo").is_checked()
     assert read_form(page)[0].value == "No"
+
+
+def test_a_resume_that_does_not_appear_is_mentioned(
+    site: Callable[..., Page], book: AnswerBook, resume: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(assistant, "UPLOAD_WAIT_MS", 300)
+    lost = EASY_APPLY.replace("insertAdjacentHTML('beforeend', `<p>${window.uploaded}</p>`)", "id")
+    page = site({"https://www.linkedin.com/jobs/view/1/": lost})
+    notes: list[str] = []
+    fill_open_form(page.context, book, lambda _, report: notes.append(report.note), resume=resume)
+    assert "did not show the new resume" in notes[0]
+    assert not any(notes[1:])

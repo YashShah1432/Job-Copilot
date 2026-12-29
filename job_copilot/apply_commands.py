@@ -3,12 +3,12 @@
 import itertools
 import sqlite3
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 
-from playwright.sync_api import BrowserContext, Error, Page
+from playwright.sync_api import BrowserContext, Error, Page, Response
 
 from job_copilot.ai.email_writer import write_email
 from job_copilot.ai.groq_client import InvalidAnswerError
@@ -20,6 +20,7 @@ from job_copilot.automation.assistant import (
     email_instead_of_form,
     fill_open_form,
     find_problem,
+    go_to_form,
     open_page,
 )
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
@@ -29,6 +30,7 @@ from job_copilot.automation.job_page import (
     JobPageError,
     company_page,
     is_gone,
+    loaded_data,
     page_address,
     read_job,
     stays_logged_out,
@@ -400,17 +402,18 @@ def _apply(
             return outcome
 
     before_visit()
-    problem = open_page(context, page_address(link))
-    if problem is RunState.PAUSED_BLOCKED and not user_passed_check(context):
-        say("The site is limiting visits or checking for robots. Try again much later.")
-        return Outcome.STOPPED
-    is_logged_out = problem is RunState.PAUSED_LOGIN or stays_logged_out(
-        current_page(context), link
-    )
-    if is_logged_out and not _logged_in_again(context, link):
-        say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
-        return Outcome.STOPPED
-    page = read_job(current_page(context), link)
+    with loaded_data(context) as loaded:
+        problem = open_page(context, page_address(link))
+        if problem is RunState.PAUSED_BLOCKED and not user_passed_check(context):
+            say("The site is limiting visits or checking for robots. Try again much later.")
+            return Outcome.STOPPED
+        is_logged_out = problem is RunState.PAUSED_LOGIN or stays_logged_out(
+            current_page(context), link
+        )
+        if is_logged_out and not _logged_in_again(context, link):
+            say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
+            return Outcome.STOPPED
+        page = read_job(current_page(context), link)
     posting = page.posting
     if not is_agreed:
         say(f"\n{posting.title}, {posting.company or 'company not shown'}, {posting.location}")
@@ -457,7 +460,7 @@ def _apply(
         resume, pdf = desk.make_resume(job_id)
     finally:
         say(f"AI cost: ${desk.budget.spent_here() - spent:.5f}")
-    _apply_with(desk, context, link, job_id, resume, pdf)
+    _apply_with(desk, context, link, job_id, resume, pdf, loaded)
     return Outcome.HANDLED
 
 
@@ -488,9 +491,18 @@ def _offer(desk: Desk, context: BrowserContext, job_id: int) -> Outcome | None:
 
 
 def _apply_with(
-    desk: Desk, context: BrowserContext, link: str, job_id: int, resume: Resume, pdf: Path
+    desk: Desk,
+    context: BrowserContext,
+    link: str,
+    job_id: int,
+    resume: Resume,
+    pdf: Path,
+    loaded: Sequence[Response],
 ) -> None:
-    """Help with the application itself, once its resume is made."""
+    """Help with the application itself, once its resume is made.
+
+    `loaded` is what the job's page loaded about it.
+    """
     store, portal = desk.store, identify_site(link)
     job = store.get(job_id)
     title: str = job["title"]
@@ -502,26 +514,34 @@ def _apply_with(
     book: AnswerBook | None = None
     try:
         address = find_application_email(job["jd_text"])
-        if portal == "naukri":
+        elsewhere = company_page(current_page(context), link, loaded)
+        if portal == "naukri" and not elsewhere:
             _offer_profile_resume(context, pdf, resume.contact.name)
         question = _PRESS_APPLY.get(portal, _OPEN_FORM)
         choices: tuple[str, ...] = ()
-        elsewhere = None
         intro, here = "The advert asks to apply on another page:", "Or use the form here: "
-        if address:
+        if address and elsewhere:
+            choices = ("email", "link", "form")
+            question = (
+                f"\nThis job takes applications by email, at {address}, and on this page:\n"
+                f"{elsewhere}\n"
+                "Choose email to have one prepared, or link to open the page and have it filled "
+                "in, if you trust that address. Choose form if you opened its form yourself."
+            )
+        elif address:
             choices = ("email", "form")
             question = (
                 f"\nThis job takes applications by email, at {address}.\n"
                 f"Choose email to have it prepared, or use the form: {question}"
             )
         elif portal in PORTAL_DOMAINS:
-            if elsewhere := company_page(current_page(context), link):
+            if elsewhere:
                 name = company or "The company"
                 intro = f"{name} takes applications for this job on its own page:"
                 here, question = "Choose form if you opened its form yourself.", ""
             else:
                 elsewhere = find_application_link(job["jd_text"], link)
-        if elsewhere:
+        if elsewhere and not address:
             choices = ("link", "form")
             question = (
                 f"\n{intro}\n{elsewhere}\n"
@@ -546,7 +566,9 @@ def _apply_with(
                     say("Left out. The job is closed at the company.")
                     return
         on_portal = identify_site(current_page(context).url) in _SENDS_PROFILE
-        if not by_email and not on_portal and (found := email_instead_of_form(context)):
+        has_way_in = not by_email and not on_portal and go_to_form(context, title)
+        no_form = not (by_email or on_portal or has_way_in)
+        if no_form and (found := email_instead_of_form(context)):
             address = found
             by_email = _yes(
                 context,
@@ -609,8 +631,7 @@ def _login_keeping_report(context: BrowserContext, vault: SessionVault) -> Ask:
 def _offer_profile_resume(context: BrowserContext, pdf: Path, full_name: str) -> None:
     question = (
         "\nNaukri sends the resume in your profile. Replace it with the one made for this job?\n"
-        "Recruiters will see it in your profile until you change it. Not needed if the button\n"
-        'says "Apply on company site".'
+        "Recruiters will see it in your profile until you change it."
     )
     if not _yes(context, question):
         return

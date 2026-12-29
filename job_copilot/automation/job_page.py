@@ -4,14 +4,14 @@ import contextlib
 import json
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import Error, Page
+from playwright.sync_api import BrowserContext, Error, Page, Response
 
 from job_copilot.core.company_boards import smartrecruiters_mode, smartrecruiters_text
 from job_copilot.core.filters import work_mode
@@ -75,6 +75,12 @@ _GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards/{}/jobs/{}"
 _SMARTRECRUITERS = "https://api.smartrecruiters.com/v1/companies/{}/postings/{}"
 # Unstop's public data about a job, at an address that its robots.txt opens to programs.
 _UNSTOP = "https://unstop.com/api/public/competition/{}"
+# LinkedIn sends its users to a company's page through an address of its own.
+_LINKEDIN_EXIT = "a[href*='/safety/go/?']"
+_LINKEDIN_EASY = "[aria-label^='Easy Apply']"
+LINK_WAIT_MS = 3000
+# What Naukri's page loads about the job it shows.
+_NAUKRI_DATA = re.compile(r"naukri\.com/jobapi/v\d+/job/(\d+)(?:\?|$)")
 _READ_DATA = """async address => {
   const answer = await fetch(address, {signal: AbortSignal.timeout(10_000)});
   return answer.ok ? answer.json() : null;
@@ -172,18 +178,50 @@ def is_gone(page: Page) -> bool:
     return status in (404, 410) or bool(_CLOSED.search(page.locator("body").inner_text()))
 
 
-def company_page(page: Page, link: str) -> str | None:
-    """Where the company itself takes applications, for a job that Unstop only passes on."""
-    number = external_id_from_url(link)
-    if identify_site(link) != "unstop" or number is None:
-        return None
+@contextlib.contextmanager
+def loaded_data(context: BrowserContext) -> Iterator[list[Response]]:
+    """Keeps what Naukri's page loads about its job, for `company_page`. Asks for nothing itself."""
+    answers: list[Response] = []
+
+    def keep(response: Response) -> None:
+        if _NAUKRI_DATA.search(response.url):
+            answers.append(response)
+
+    context.on("response", keep)
     try:
-        data = page.evaluate(_READ_DATA, _UNSTOP.format(number))
-        address = str(data["data"]["competition"]["regn_url"] or "").strip()
-        is_elsewhere = identify_site(address) != "unstop"
+        yield answers
+    finally:
+        context.remove_listener("response", keep)
+
+
+def company_page(page: Page, link: str, loaded: Sequence[Response] = ()) -> str | None:
+    """Where the company itself takes applications, for a job that a portal only passes on."""
+    portal, number = identify_site(link), external_id_from_url(link)
+    try:
+        if portal == "unstop" and number:
+            data = page.evaluate(_READ_DATA, _UNSTOP.format(number))
+            address = data["data"]["competition"]["regn_url"]
+        elif portal == "linkedin":
+            address = _linkedin_exit(page)
+        elif portal == "naukri":
+            number = urlsplit(link).path.rstrip("/").rpartition("-")[2]
+            about = {_NAUKRI_DATA.findall(answer.url)[0]: answer for answer in loaded}
+            address = about[number].json()["jobDetails"]["applyRedirectUrl"]
+        else:
+            return None
+        address = re.sub(r"^http://", "https://", str(address or "").strip(), flags=re.I)
+        is_elsewhere = identify_site(address) != portal
     except (Error, KeyError, TypeError, ValueError):  # no answer, or not a usable address
         return None
     return address if is_elsewhere else None
+
+
+def _linkedin_exit(page: Page) -> str | None:
+    """The company's address from LinkedIn's Apply button. Easy Apply has none."""
+    page.wait_for_selector(f"{_LINKEDIN_EXIT}, {_LINKEDIN_EASY}", timeout=LINK_WAIT_MS)
+    buttons = page.locator(_LINKEDIN_EXIT).filter(has_text=re.compile(r"^\s*Apply\s*$"))
+    links: list[str] = buttons.evaluate_all("links => links.map(link => link.href)")
+    return parse_qs(urlsplit(links[0]).query)["url"][0] if links else None
 
 
 def _from_job_data(page: Page, link: str) -> JobPage | None:
