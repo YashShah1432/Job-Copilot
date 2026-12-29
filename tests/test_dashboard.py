@@ -656,6 +656,37 @@ def test_answers_can_be_changed_and_forgotten(client: TestClient, data_dir: Path
     assert client.delete(f"/api/answers/{saved['id']}").json() == []
 
 
+def test_changing_an_answer_changes_all_wordings_of_the_question(
+    client: TestClient, data_dir: Path
+) -> None:
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        book = AnswerBook(conn, CONTACT, PROFILE)
+        book.remember("Notice period", "30", instead_of="0")
+        book.remember("Official notice period", "45", instead_of="30")
+        book.remember("Shifts?", "Any")
+    rows = {row["question"]: row for row in client.get("/api/answers").json()}
+    changed = client.put(f"/api/answers/{rows['Notice period']['id']}", json={"answer": "60"})
+    assert {row["question"]: row["answer"] for row in changed.json()} == {
+        "Notice period": "60",
+        "Official notice period": "60",
+        "Shifts?": "Any",
+    }
+
+
+def test_a_profile_saved_later_replaces_corrected_answers(
+    client: TestClient, data_dir: Path
+) -> None:
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        book = AnswerBook(conn, CONTACT, PROFILE)
+        book.remember("Notice period", "30", instead_of="0")
+        book.remember("Shifts?", "Any")
+    profile = client.get("/api/profile").json()
+    client.put("/api/profile", json=profile | {"skills": ["Go"]})
+    assert len(client.get("/api/answers").json()) == 2  # another part of the profile
+    client.put("/api/profile", json=profile | {"notice_period_days": 77})
+    assert [row["question"] for row in client.get("/api/answers").json()] == ["Shifts?"]
+
+
 @pytest.fixture
 def address(data_dir: Path) -> Iterator[tuple[str, Runner]]:
     app = create_app("launch")

@@ -276,7 +276,7 @@ def answer_book(
 ) -> AnswerBook:
     """What answers the questions of a form. Without the AI, more of them are left to the user."""
     if client is None:
-        return AnswerBook(conn, resume.contact, profile, resume=resume)
+        return AnswerBook(conn, resume.contact, profile, resume=resume, tell=say)
     matcher, reasoner = AnswerMatcher(client), AnswerReasoner(client)
 
     def match(new: list[str], saved: list[str]) -> dict[str, str]:
@@ -297,7 +297,7 @@ def answer_book(
         "Cities the applicant would like to work in": ", ".join(config.preferred_locations),
         "Ways of working that suit the applicant": ", ".join(config.work_modes),
     }
-    return AnswerBook(conn, resume.contact, profile, match, resume, work_out, wishes)
+    return AnswerBook(conn, resume.contact, profile, match, resume, work_out, wishes, say)
 
 
 def practise(resume_file: str | None) -> int:

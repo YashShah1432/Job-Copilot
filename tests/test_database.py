@@ -10,7 +10,7 @@ from job_copilot.core.jobs import JobPosting, JobStore
 
 def test_reopening_keeps_data(db_path: Path) -> None:
     conn = open_database(db_path)
-    conn.execute("INSERT INTO qa_memory VALUES (1, 'q', 'Q', 'A', '', 'user', 0, 'now')")
+    conn.execute("INSERT INTO qa_memory VALUES (1, 'q', 'Q', 'A', '', 'user', 0, 'now', 'q')")
     conn.close()
     conn = open_database(db_path)
     assert conn.execute("SELECT answer FROM qa_memory").fetchone()["answer"] == "A"
@@ -19,7 +19,7 @@ def test_reopening_keeps_data(db_path: Path) -> None:
 
 def test_failed_transaction_rolls_back_everything(db: sqlite3.Connection) -> None:
     with pytest.raises(RuntimeError), transaction(db), transaction(db):
-        db.execute("INSERT INTO qa_memory VALUES (1, 'q', 'Q', 'A', '', 'user', 0, 'now')")
+        db.execute("INSERT INTO qa_memory VALUES (1, 'q', 'Q', 'A', '', 'user', 0, 'now', 'q')")
         raise RuntimeError
     assert db.execute("SELECT COUNT(*) FROM qa_memory").fetchone()[0] == 0
 
@@ -49,4 +49,17 @@ def test_an_older_database_is_brought_up_to_date(
     conn = open_database(db_path)
     assert JobStore(conn).get(job_id)["posted_at"] == "2026-12-23T00:00:00+00:00"
     assert conn.execute("SELECT count(*) FROM replies").fetchone()[0] == 0
+    conn.close()
+
+
+def test_older_answers_stand_for_themselves(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as older:
+        older.setattr(database, "MIGRATIONS", database.MIGRATIONS[:6])
+        conn = open_database(db_path)
+    conn.execute(
+        "INSERT INTO qa_memory VALUES (1, 'shifts', 'Shifts?', 'Any', '', 'user', 0, 'now')"
+    )
+    conn.close()
+    conn = open_database(db_path)
+    assert conn.execute("SELECT answer, meaning FROM qa_memory").fetchone()[:] == ("Any", "shifts")
     conn.close()

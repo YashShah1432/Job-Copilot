@@ -412,6 +412,10 @@ An unknown question goes through these steps, and stays blank if none of them se
 - The AI gets the skills, city, degree, notice period and similar facts, the cities the user would work in, and earlier
   answers. Never personal ones, pay, contact details, or long texts (user decision, 2026-12-29).
 - **Learned** is what the user types into a blank field and what they correct in a filled one.
+- **A correction replaces the old answer for every wording** of the question: the one it was compared with, and all that
+  ask for the same fact, also in what the AI gets. A fact that depends on a corrected one is no longer used ("When can
+  you start?" after a new notice period). Another range that the known number also fits is only kept for that wording.
+  The same goes for a change on the Answers page. A fact that is changed later in the profile or resume wins again.
 - **Personal answers** (gender, date of birth, nationality, visas, disability and so on) are remembered on this computer.
 - Worked-out and personal answers are listed for the user to check, since visas for example depend on the country. A
   personal answer itself does not appear in messages.
@@ -479,6 +483,7 @@ CREATE TABLE qa_memory (
   question_norm TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
   company_norm TEXT NOT NULL DEFAULT '',   -- '' means reusable anywhere
   source TEXT NOT NULL, times_used INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL,
+  meaning TEXT NOT NULL DEFAULT '',        -- the same for all wordings of a question, or fact:<name>
   UNIQUE (question_norm, company_norm)
 );
 

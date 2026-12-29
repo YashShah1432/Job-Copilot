@@ -502,7 +502,9 @@ class Typed:
 
     def remember(self, book: AnswerBook, company: str) -> None:
         for f in self._seen.values():
-            book.remember(f.question, f.value, company, long_text=f.kind == "long_text")
+            before = self._before.get(f.question, "")
+            is_long = f.kind == "long_text"
+            book.remember(f.question, f.value, company, long_text=is_long, instead_of=before)
 
 
 def _is_same_value(before: str, now: str) -> bool:

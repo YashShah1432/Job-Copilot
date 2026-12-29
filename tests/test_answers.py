@@ -6,6 +6,8 @@ from job_copilot.core.answers import (
     AnswerBook,
     Known,
     Unknown,
+    facts_known,
+    forget_corrections,
     is_closed,
     is_never_kept,
     is_personal,
@@ -401,3 +403,107 @@ def test_similar_questions_about_the_company_are_left(
 )
 def test_some_large_boxes_only_need_a_short_answer(question: str, short: bool) -> None:
     assert is_closed(question) is short
+
+
+def saved(book: AnswerBook) -> dict[str, str]:
+    return dict(book._conn.execute("SELECT question, answer FROM qa_memory").fetchall())
+
+
+def test_a_corrected_fact_counts_for_every_wording(db: sqlite3.Connection) -> None:
+    said: list[str] = []
+    sent: list[dict[str, str]] = []
+
+    def work_out(_: list[Unknown], known: list[Known]) -> dict[str, str]:
+        sent.append({fact.question: fact.answer for fact in known})
+        return {}
+
+    book = AnswerBook(db, CONTACT, PROFILE, work_out=work_out, tell=said.append)
+    assert book.find("When can you start?")[0] == "Immediately"
+    book.remember("Notice Period (in days)", "30", "Acme", instead_of="0")
+    assert said == ['Learned your new answer to "Notice Period (in days)": 30']
+    for wording in ("Notice period", "What is your official notice period?"):
+        assert book.find(wording, "Other") == ["30"]
+        assert book.is_certain(wording, "Other")
+    assert book.find("When can you start?") == []  # "Immediately" may be wrong now
+    book.work_out([Unknown("Can you join within a week?", ("Yes", "No"))])
+    assert sent[0]["Notice period in days"] == "30"
+    assert "When can you start?" not in sent[0]
+
+    book.remember("Your current notice period", "45", instead_of="30")  # and once more
+    assert saved(book) == {"Notice Period (in days)": "45", "Your current notice period": "45"}
+    assert book.find("Notice period") == ["45"]
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "years"),
+    [
+        ("0-1 years", "1-3 years", "1"),  # both go with 1 year, so that is still right
+        ("0-1 years", "3-5 years", "3-5 years"),
+        ("1", "2", "2"),
+        ("", "1-3 years", "1"),  # nothing had been filled in
+    ],
+)
+def test_picking_another_range_does_not_change_the_number(
+    book: AnswerBook, before: str, now: str, years: str
+) -> None:
+    question = "Total years of experience"
+    book.remember(question, now, instead_of=before)
+    assert book.find(question) == [now]
+    assert book.find("How many years of experience do you have?")[0] == years
+
+
+def test_a_fact_that_was_missing_is_learned_for_every_wording(db: sqlite3.Connection) -> None:
+    contact = CONTACT.model_copy(update={"links": []})
+    book = AnswerBook(db, contact, PROFILE)
+    book.remember("GitHub URL", "https://github.com/asha")
+    assert book.find("Your GitHub profile link") == ["https://github.com/asha"]
+
+
+def test_a_correction_reaches_the_question_the_answer_came_from(db: sqlite3.Connection) -> None:
+    first, second, third = (
+        "Are you open to relocating?",
+        "Would you move to another city?",
+        "Can you relocate for a role?",
+    )
+
+    def match(new: list[str], known: list[str]) -> dict[str, str]:
+        return {question: known[0] for question in new}
+
+    book = AnswerBook(db, CONTACT, PROFILE, match)
+    book.remember(first, "Yes")
+    book.prepare([second])
+    assert book.find(second) == ["Yes"]
+    book.remember(second, "No", instead_of="Yes")
+    assert book.find(first) == ["No"]
+
+    later = AnswerBook(db, CONTACT, PROFILE, match)
+    later.prepare([third])
+    assert later.find(third) == ["No"]
+    later.remember(first, "Only to Pune", instead_of="No")
+    assert later.find(second) == ["Only to Pune"]
+    assert later.find(third) == ["Only to Pune"]
+
+
+def test_a_correction_for_one_company_stays_there(book: AnswerBook) -> None:
+    book.remember("Why do you want to work here?", "The team", "Acme")
+    book.remember("Why do you want to work here?", "The product", "Acme", instead_of="The team")
+    book.remember("Why do you want to work with us?", "The city", "Initech")
+    assert book.find("Why do you want to work here?", "Acme") == ["The product"]
+    assert book.find("Why do you want to work with us?", "Initech") == ["The city"]
+
+
+def test_a_personal_answer_is_not_shown_when_it_changes(db: sqlite3.Connection) -> None:
+    said: list[str] = []
+    book = AnswerBook(db, CONTACT, PROFILE, tell=said.append)
+    book.remember("Gender", "Female")
+    book.remember("Gender", "Prefer not to say", instead_of="Female")
+    assert said == ['Learned your new answer to "Gender"']
+
+
+def test_a_newer_profile_wins_over_an_older_correction(book: AnswerBook) -> None:
+    book.remember("Notice period", "30", instead_of="0")
+    book.remember("Current city", "Nashik", instead_of="Pune")
+    before = facts_known(CONTACT, PROFILE)
+    changed = facts_known(CONTACT, PROFILE.model_copy(update={"notice_period_days": 60}))
+    forget_corrections(book._conn, before, changed)
+    assert saved(book) == {"Current city": "Nashik"}

@@ -181,6 +181,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-29: **Corrected answers replace the old ones everywhere.** What the user changes in a form, or on the Answers
+  page, now counts for every wording of that question, and for facts such as the notice period too. JobCopilot says
+  what it learned. New column `meaning` in `qa_memory` (database version 7), so older programs cannot open the
+  database any more.
 - 2026-12-29: **Finds the way to more company logins and sign-ups.** Tried on seven real systems (see Known Issues).
   New: Apply buttons that open a menu, pages that load again after cookies are declined, slow empty pages in between,
   "New User" and "Start Application" beside a login, a privacy statement in a window, an email address asked twice, and

@@ -111,6 +111,11 @@ MIGRATIONS = (
       used_at TEXT NOT NULL
     );
     """,
+    # Questions with the same meaning, so that a correction reaches all of them.
+    """
+    ALTER TABLE qa_memory ADD COLUMN meaning TEXT NOT NULL DEFAULT '';
+    UPDATE qa_memory SET meaning = question_norm;
+    """,
 )
 
 

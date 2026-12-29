@@ -21,11 +21,16 @@ from job_copilot.apply_commands import apply_to_job, apply_to_next
 from job_copilot.browser_commands import log_in, practise
 from job_copilot.commands import initialise, save_gmail_login
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
-from job_copilot.core.answers import is_personal
+from job_copilot.core.answers import (
+    change_answer,
+    facts_known,
+    forget_corrections,
+    is_personal,
+)
 from job_copilot.core.application_email import EmailError, load_gmail_account
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.company_boards import SUGGESTIONS, BoardError, FoundBoard, find_boards
-from job_copilot.core.database import DATABASE_NAME, open_database, transaction, utc_text
+from job_copilot.core.database import DATABASE_NAME, open_database, transaction
 from job_copilot.core.documents import (
     CoverLetter,
     delete_document,
@@ -165,6 +170,15 @@ def _profile() -> Profile:
 def _resume() -> Resume | None:
     data_dir = get_user_data_dir()
     return load_resume(data_dir) if (data_dir / BASE_RESUME).exists() else None
+
+
+def _follow_facts(resume: Resume, profile: Profile, now: Resume, new: Profile) -> None:
+    """What the user says here is newer than what they typed into a form before."""
+    before = facts_known(resume.contact, profile, resume)
+    after = facts_known(now.contact, new, now)
+    if before != after:
+        with _database() as conn, transaction(conn):
+            forget_corrections(conn, before, after)
 
 
 def _runner(request: Request) -> Runner:
@@ -499,7 +513,10 @@ def read_profile() -> Profile:
 
 @router.put("/profile")
 def write_profile(profile: Profile) -> Profile:
+    before = _profile()
     save_settings(get_user_data_dir() / "profile.json", profile)
+    if resume := _resume():
+        _follow_facts(resume, before, resume, profile)
     return profile
 
 
@@ -515,6 +532,7 @@ def write_resume(changed: Resume) -> Resume:
     saved = load_resume(data_dir)
     changed.experience = saved.experience
     save_resume(data_dir, changed)
+    _follow_facts(saved, _profile(), changed, _profile())
     if len(saved.projects) == len(changed.projects):
         for before, after in zip(saved.projects, changed.projects, strict=True):
             follow_changes(data_dir, before.bullets, after.bullets)
@@ -576,11 +594,7 @@ def answers() -> list[dict[str, Any]]:
 @router.put("/answers/{answer_id}")
 def write_answer(answer_id: int, answer: AnswerText) -> list[dict[str, Any]]:
     with _database() as conn, transaction(conn):
-        changed = conn.execute(
-            "UPDATE qa_memory SET answer = ?, updated_at = ? WHERE id = ?",
-            (answer.answer.strip(), utc_text(), answer_id),
-        )
-        if not changed.rowcount:
+        if not change_answer(conn, answer_id, answer.answer):
             raise HTTPException(404, "That answer no longer exists.")
     return answers()
 

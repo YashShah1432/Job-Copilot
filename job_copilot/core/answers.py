@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from job_copilot.core.company_boards import is_in_india
 from job_copilot.core.database import transaction, utc_text
 from job_copilot.core.jobs import normalise_company
+from job_copilot.core.ranges import NUMBER, fits
 from job_copilot.core.resume import Contact, Resume, current_job
 from job_copilot.core.settings import Profile
 from job_copilot.core.text import contains_phrase, normalise
@@ -119,6 +120,9 @@ _FACT_NAMES = {
     "college": "College",
     "graduation": "Year of graduation",
 }
+# A corrected fact makes the other one doubtful, so that one is not used any more.
+_GOES_WITH = {"region": "city", "start": "notice", "notice": "start"}
+_FACT = "fact:"
 MAX_KNOWN_LENGTH = 200
 # Many forms only ask for the level.
 _LEVELS = (
@@ -174,10 +178,12 @@ class AnswerBook:
         resume: Resume | None = None,
         work_out: WorkOut | None = None,
         wishes: Mapping[str, str] | None = None,
+        tell: Callable[[str], None] = lambda _: None,
     ) -> None:
         self._conn = conn
-        self._facts = _facts(contact, profile, resume) | (_resume_facts(resume) if resume else {})
+        self._facts = facts_known(contact, profile, resume)
         self.full_name = contact.name
+        self._tell = tell
         self._match = match
         # New question to the saved one with the same meaning, or None if there is none.
         self._same: dict[tuple[str, str], str | None] = {}
@@ -236,9 +242,8 @@ class AnswerBook:
             " ORDER BY updated_at DESC",
             (employer,),
         )
-        facts = [
-            Known(_FACT_NAMES[f], v[0]) for f, v in self._facts.items() if v and f in _FACT_NAMES
-        ]
+        named = {fact: self._fact(fact, employer) for fact in _FACT_NAMES}
+        facts = [Known(_FACT_NAMES[fact], values[0]) for fact, values in named.items() if values]
         facts += [Known(question, answer) for question, answer in self._wishes.items() if answer]
         for row in rows:
             text = normalise(row["question"])
@@ -269,9 +274,8 @@ class AnswerBook:
             return []
         if saved := self._saved(text, employer):
             return saved
-        plain = normalise(_EXAMPLE.sub(" ", question))
-        for fact, pattern in _FACTS.items():
-            if re.fullmatch(f"{_ASKING}(?:{pattern})", plain) and (known := self._facts.get(fact)):
+        for fact in _facts_asked(question):
+            if known := self._fact(fact, employer):
                 return known
         same = self._same.get((text, employer))
         if same and (saved := self._saved(normalise(same), employer)):
@@ -285,6 +289,23 @@ class AnswerBook:
             return [was_there]
         worked_out = self._worked_out.get((text, employer))
         return [worked_out] if worked_out else []
+
+    def _fact(self, fact: str, employer: str) -> list[str]:
+        """What the user corrected it to, or else what the resume or profile says."""
+        if corrected := self._corrected(fact, employer):
+            return corrected
+        other = _GOES_WITH.get(fact)
+        if other and self._corrected(other, employer):
+            return []
+        return self._facts.get(fact, [])
+
+    def _corrected(self, fact: str, employer: str) -> list[str]:
+        row = self._conn.execute(
+            "SELECT answer FROM qa_memory WHERE meaning = ? AND company_norm IN ('', ?)"
+            " ORDER BY company_norm DESC, updated_at DESC LIMIT 1",
+            (_FACT + fact, employer),
+        ).fetchone()
+        return [row["answer"]] if row else []
 
     def _worked_at(self, text: str, employer: str) -> str | None:
         """Whether the user has worked at this company, by the jobs in their resume."""
@@ -306,9 +327,19 @@ class AnswerBook:
         return [row["answer"]] if row else []
 
     def remember(
-        self, question: str, answer: str, company: str = "", *, long_text: bool = False
+        self,
+        question: str,
+        answer: str,
+        company: str = "",
+        *,
+        long_text: bool = False,
+        instead_of: str = "",
     ) -> bool:
-        """Store the user's answer. Returns whether it was stored."""
+        """Store the user's answer. Returns whether it was stored.
+
+        `instead_of` is what was filled in, if the user changed that. The new answer then counts for
+        every wording of the question, so that the old one does not come back.
+        """
         text, employer = normalise(question), normalise_company(company)
         if not text or not answer.strip() or is_never_kept(question):
             return False
@@ -318,15 +349,103 @@ class AnswerBook:
         )
         if specific and not employer:
             return False
+        answer, scope = answer.strip(), employer if specific else ""
+        known = self.find(question, company)
+        meaning = self._meaning(question, employer)
+        is_linked = self._own_meaning(text, scope) not in (None, text)
+        is_new = bool(known) and normalise(answer) not in map(normalise, known)
+        is_correction = is_new and (is_linked or _contradicts(question, known, instead_of, answer))
+        if known and not (is_correction or is_linked):
+            meaning = text  # for this wording only: another form may offer other choices
         with transaction(self._conn):
             self._conn.execute(
                 "INSERT INTO qa_memory (question_norm, question, answer, company_norm, source,"
-                " updated_at) VALUES (?, ?, ?, ?, 'user', ?)"
-                " ON CONFLICT (question_norm, company_norm) DO UPDATE SET"
-                " answer = excluded.answer, updated_at = excluded.updated_at",
-                (text, question, answer.strip(), employer if specific else "", utc_text()),
+                " updated_at, meaning) VALUES (?, ?, ?, ?, 'user', ?, ?)"
+                " ON CONFLICT (question_norm, company_norm) DO UPDATE SET answer = excluded.answer,"
+                " updated_at = excluded.updated_at, meaning = excluded.meaning",
+                (text, question, answer, scope, utc_text(), meaning),
             )
+            if is_correction:
+                self._correct_others(meaning, scope, answer)
+        if is_correction:
+            shown = "" if is_personal(question) else f": {answer}"
+            self._tell(f'Learned your new answer to "{question}"{shown}')
         return True
+
+    def _meaning(self, question: str, employer: str) -> str:
+        """What stands for all wordings of this question."""
+        if fact := next(iter(_facts_asked(question)), None):
+            return _FACT + fact
+        text = normalise(question)
+        own = self._own_meaning(text, employer) or self._own_meaning(text, "")
+        same = normalise(self._same.get((text, employer)) or "")
+        if own in (None, text) and same:
+            own = self._own_meaning(same, employer) or self._own_meaning(same, "")
+        return own or text
+
+    def _own_meaning(self, text: str, scope: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT meaning FROM qa_memory WHERE question_norm = ? AND company_norm = ?",
+            (text, scope),
+        ).fetchone()
+        return str(row["meaning"]) if row else None
+
+    def _correct_others(self, meaning: str, scope: str, answer: str) -> None:
+        rows = self._conn.execute(
+            "SELECT id, question, meaning FROM qa_memory WHERE company_norm = ?", (scope,)
+        ).fetchall()
+        for row in rows:
+            facts = [_FACT + fact for fact in _facts_asked(row["question"])]
+            if meaning in (row["meaning"], *facts):
+                self._conn.execute(
+                    "UPDATE qa_memory SET answer = ?, updated_at = ?, meaning = ? WHERE id = ?",
+                    (answer, utc_text(), meaning, row["id"]),
+                )
+
+
+def change_answer(conn: sqlite3.Connection, answer_id: int, answer: str) -> bool:
+    """Change a saved answer and those to other wordings of its question. False if it is gone."""
+    changed = conn.execute(
+        "UPDATE qa_memory SET answer = ?, updated_at = ? WHERE id = ? OR (meaning, company_norm) ="
+        " (SELECT meaning, company_norm FROM qa_memory WHERE id = ?)",
+        (answer.strip(), utc_text(), answer_id, answer_id),
+    )
+    return bool(changed.rowcount)
+
+
+def facts_known(
+    contact: Contact, profile: Profile, resume: Resume | None = None
+) -> dict[str, list[str]]:
+    """What the resume and the profile say about the user."""
+    return _facts(contact, profile, resume) | (_resume_facts(resume) if resume else {})
+
+
+def forget_corrections(
+    conn: sqlite3.Connection, before: dict[str, list[str]], now: dict[str, list[str]]
+) -> None:
+    """The user changed these facts in the profile or resume, which is newer than a correction."""
+    changed = {fact for fact in before | now if before.get(fact) != now.get(fact)}
+    for fact in sorted(changed):
+        conn.execute("DELETE FROM qa_memory WHERE meaning = ?", (_FACT + fact,))
+
+
+def _facts_asked(question: str) -> list[str]:
+    """The facts that this question asks for, if it asks for nothing else."""
+    plain = normalise(_EXAMPLE.sub(" ", question))
+    return [
+        fact for fact, pattern in _FACTS.items() if re.fullmatch(f"{_ASKING}(?:{pattern})", plain)
+    ]
+
+
+def _contradicts(question: str, known: list[str], before: str, now: str) -> bool:
+    """Whether the user replaced what was known, and did not just pick another wording of it."""
+    if not before:
+        return False
+    if normalise(before) in map(normalise, known):
+        return True
+    number = next((answer for answer in known if NUMBER.fullmatch(answer)), None)
+    # "1-3 years" goes with 1 year, but not "3-5 years".
+    return bool(number and NUMBER.search(now)) and not fits(now, question, number or "", ())
 
 
 def _resume_facts(resume: Resume) -> dict[str, list[str]]:
