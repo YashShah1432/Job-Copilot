@@ -141,12 +141,14 @@ weekday there may be more, so count again before deciding:
 - **Emails and letters are written by the AI**, and their check compares words, not meaning. It notices a skill
   named with the wrong company, but not "3 backend services" for "3 AI features". The user reads each one.
 - **SmartRecruiters and Taleo forms were not seen**, only what comes before them: a slider check on SmartRecruiters
-  (again on 2026-12-29),
+  (again on 2026-12-30),
   a login or "Apply as Guest" on Taleo. The slider is left to the user.
 - Greenhouse jobs on its European server (`eu.greenhouse.io`) are not read; its interface was not found.
-- **Workday's form was not tried on the real site**, since it needs an account per employer. JobCopilot gets as far as
-  its "Create Account" page there. With the saved login it can go on from there, which was not tried yet. The form itself was tested with a
-  page built like it. "How did you hear about us?" and the lists of jobs and schools are left to the user.
+- **Workday:** its first page was filled in at an employer that needs no account (Clio, 2026-12-30, made-up applicant,
+  a draft that was never submitted). "How did you hear about us?", the type of phone and the lists of jobs and schools are
+  left to the user. After about ten visits in an hour Workday asked for a check for robots.
+- **Left to the user on real forms:** a cookie notice that has no way to decline and wipes the form until it is answered
+  (Channable), and forms in other languages than English.
 - A login saved for a Workday employer is used when the link itself leads there, not when Apply on LinkedIn
   or another portal opens it.
 - **Company logins were followed on the real pages up to the last button of the sign-up** (2026-12-29), with nothing
@@ -188,6 +190,17 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-30: **Tried on real postings instead of made-up pages**, with a made-up applicant, no login, no AI and
+  nothing submitted. About 150 real postings were opened, the oldest from April, and the forms of 57 companies were
+  filled in (Greenhouse, Lever, Ashby, Workable, Recruitee, Rippling, Deel, Workday, Teamtailor and companies' own).
+  No filled form was taken for a finished one. Fixed from that:
+  - Closed jobs are now noticed too when a company shows its job system inside its own page, answers with its list of
+    jobs, or words it differently ("No open roles right now", "404 | Acme").
+  - More wordings of the button to the form ("Apply for Position"), and the one beside the heading if a page has two.
+  - The country code beside a phone number was left at the employer's country. It is now the user's own.
+  - Deel's hidden application, what is already chosen in Workday's lists, "Given Name(s)", chat windows.
+  - A site that checks for robots no longer ends the whole run. After 3 minutes without an answer its jobs are left for
+    later, and the other sites go on.
 - 2026-12-30: **JobCopilot notices by itself how an application ends.** Sent ones are marked as applied. Closed jobs,
   refused applications and broken sites are marked "Closed or failed" with the reason, and the next job follows without a
   question. It also looks for the company's confirmation in Gmail. Tried read-only on ten real pages (Greenhouse, Lever,
