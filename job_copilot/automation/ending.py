@@ -192,6 +192,13 @@ _NAMED_JOB = _any(
 # How the address of a company's own page names the job that its embedded board shows.
 _EMBEDDED_JOB = _any(r"\b(?:ashby_jid|gh_jid)=([\w-]+)")
 _LOST_QUERY = _any(r"\b(?:error|not_?found)=(?:true|1)\b")
+# Naukri and Foundit lead to a search instead of the job.
+_EXPIRED_QUERY = _any(r"(?:^|&)(?:expJD|expired_job)=true\b")
+_NO_SUCH_PAGE = _any(
+    r"^(?:.{0,40}\W)?(?:page|job|opportunity|internship) not found\W*$",
+    r"^(?:.{0,30}\W)?(?:error )?404\b(?: error)?(?: found)?\W*$",
+)
+_BUSY = (403, 429, 503)
 _TRACKS = _any(r"^(?:utm_\w+|src|source|ref|referrer|campaign|date)=")
 _SENT_ADDRESS = re.compile(
     r"/(?:confirmation|thanks|thank[-_]?you|post-apply)/?$"
@@ -246,6 +253,22 @@ def page_ending(page: Page, *, by_words: bool = False) -> Ending | None:
             return None
         how = How.CLOSED if status in (404, 410) else How.BROKEN
         return Ending(how, f"The site answers with error {status}")
+    return None
+
+
+def portal_gone(page: Page) -> Ending | None:
+    """Whether a portal has no such job any more. Only for a page on which no job can be read."""
+    parts = urlsplit(page.url)
+    if not parts.scheme.startswith("http") or page.evaluate(_STATUS) in _BUSY:
+        return None  # LinkedIn says "Page not found" as well if there were too many visits
+    if _EXPIRED_QUERY.search(parts.query):
+        return Ending(How.CLOSED, "The site shows other jobs, as this one has expired")
+    for sentence in _sentences(page):
+        if _NO_SUCH_PAGE.search(sentence):
+            return Ending(How.CLOSED, sentence)
+    status = page.evaluate(_STATUS)
+    if status in (404, 410):
+        return Ending(How.CLOSED, f"The site answers with error {status}")
     return None
 
 

@@ -12,6 +12,7 @@ from playwright.sync_api import Page
 from job_copilot.automation import job_page
 from job_copilot.automation.assistant import RunState, find_problem
 from job_copilot.automation.job_page import (
+    JobClosedError,
     JobPageError,
     company_page,
     is_logged_out,
@@ -565,6 +566,67 @@ def test_pages_without_an_open_job_are_reported(
 ) -> None:
     with pytest.raises(JobPageError, match=message):
         read_job(site({LINKEDIN: html}), LINKEDIN)
+
+
+# What these sites really showed for closed jobs on 2026-12-30.
+CLOSED = {
+    "https://www.linkedin.com/jobs/view/4505511910/": "<h1>Page not found</h1>",
+    "https://www.linkedin.com/jobs/view/4505511911/": "<p>No longer accepting applications</p>"
+    f"{job_data()}",
+    "https://www.naukri.com/job-listings-x-1": "<p>Job you are looking for is expired</p>"
+    "<h2>Software Engineer Jobs In Gurugram</h2>",
+    "https://www.foundit.in/job/x-1": "<p>Job you are looking for is expired</p>",
+    "https://www.hirist.com/j/x-1200000": "<title>hirist.com - 404 Error Found</title>"
+    "<p>Page not found</p>",
+    "https://cutshort.io/job/x-1": "<h1>Error 404</h1>",
+    "https://wellfound.com/jobs/2000000-x": "<h1>Job not found</h1>",
+    "https://internshala.com/job/detail/x1": "<h1>ERROR 404</h1>",
+    "https://internshala.com/job/detail/x2": "<p>Applications are closed for this internship</p>"
+    f"{job_data()}",
+    "https://unstop.com/jobs/x-1894985": f"{job_data()}<b>Closed</b><p>Application Closed</p>",
+    "https://jobs.weekday.works/x": "<h1>Job no longer available</h1><p>This job is no longer "
+    "available</p>",
+    "https://www.workatastartup.com/jobs/40000": "<title>Y Combinator | Page not found</title>"
+    "<h1>Page not found</h1>",
+    "https://in.indeed.com/viewjob?jk=a8e233114fad765e": "<p>This job has expired on Indeed</p>",
+    "https://www.instahyre.com/job-1-x/": "<p>This opportunity is no longer available</p>",
+}
+
+
+@pytest.mark.parametrize("link", CLOSED)
+def test_each_platform_says_in_its_own_way_that_a_job_is_closed(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch, link: str
+) -> None:
+    monkeypatch.setattr(job_page, "GONE_SECONDS", 0)
+    with pytest.raises(JobClosedError):
+        read_job(site({link: CLOSED[link]}), link)
+
+
+STILL_OPEN = [
+    "We are not closed to new ideas. This position is closed to nobody.",
+    "Fix 404 errors and build a page not found view.",
+    "This role has been filled with energy since 2015.",
+    "The last application closed a big deal.",
+    "We are not accepting applications from agencies or by email.",
+    "Applications are reviewed weekly. The deadline is 12 January.",
+]
+
+
+@pytest.mark.parametrize("text", STILL_OPEN)
+def test_a_description_with_such_words_is_an_open_job(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    monkeypatch.setattr(job_page, "GONE_SECONDS", 0)
+    page = site({LINKEDIN: job_data(description=f"Python. {text}") + f"<p>{text}</p>"})
+    assert text in read_job(page, LINKEDIN).description
+
+
+def test_a_job_that_appears_after_a_not_found_page_is_open(site: Callable[..., Page]) -> None:
+    late = json.dumps(job_data())
+    script = f"setTimeout(() => {{ document.body.innerHTML = {late} }}, 400)"
+    script = script.replace("</", "<\\/")
+    page = site({LINKEDIN: f"<h1>Page not found</h1><script>{script}</script>"})
+    assert read_job(page, LINKEDIN).posting.title == "AI Engineer"
 
 
 def test_code_names_do_not_make_it_a_test_posting(site: Callable[..., Page]) -> None:

@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import BrowserContext, Error, Page, Response
 
-from job_copilot.automation.ending import How, describe, page_ending
+from job_copilot.automation.ending import How, describe, page_ending, portal_gone
 from job_copilot.core.company_boards import smartrecruiters_mode, smartrecruiters_text
 from job_copilot.core.filters import work_mode
 from job_copilot.core.job_url import (
@@ -43,14 +43,24 @@ _COUNTS_CALENDAR_DAYS = {"naukri", "hirist"}
 _PUBLISHES_MONTHS = {"hirist", "instahyre", "cutshort", "unstop"}
 # Pages often load the description after everything else.
 JOB_WAIT_SECONDS = 10
+GONE_SECONDS = 2.0
 # Hirist first shows every page as it does to visitors.
 LOGIN_CHECK_SECONDS = 5
 
+# Read on real closed jobs: LinkedIn, Naukri, Foundit, Unstop, Internshala, Weekday, Y Combinator.
+_KIND = r"(?:job|internship|opportunity|position|role|opening|vacancy|posting|listing)"
 _CLOSED = re.compile(
-    r"no longer accepting applications|this job (?:has expired|is no longer available)"
+    r"no longer accepting (?:new )?applications"
+    r"|not accepting (?:any more |new )?applications"
+    r"(?! (?:from|by|via|through|without|outside|sent|over|on)\b)"
+    rf"|this {_KIND}(?: posting| listing)? (?:has (?:expired|been (?:closed|filled(?! with)))"
+    r"|is (?:no longer (?:available|active|open)|(?:now )?(?:closed(?! to)|expired|inactive)))"
+    rf"|{_KIND} you (?:are|were) (?:looking for|trying to view) (?:is|has|was) (?:been )?expired"
+    rf"|applications? (?:are|is|have|has)(?: been| now)? closed for this {_KIND}"
     r"|the page you are looking for doesn['\u2019]t exist"
     r"|the job(?: description you are trying to view)? is no longer available"
-    r"|the job posting is not available anymore|^\s*application closed\s*$",
+    r"|the job posting is not available anymore"
+    r"|^\s*(?:applications?|registrations?|hiring) closed\s*$",
     re.I | re.M,
 )
 # Portals and employers try out their listings with made-up companies such as "Test_Flipkart".
@@ -157,8 +167,9 @@ def needs_login(page: Page, link: str) -> bool:
 
 def read_job(page: Page, link: str) -> JobPage:
     deadline = time.monotonic() + JOB_WAIT_SECONDS
+    is_portal, gone_since = identify_site(link) in PORTAL_DOMAINS, None
     while True:
-        text = page.locator("body").inner_text()
+        text = page.locator("body").inner_text().replace("\u2019", "'")
         if _CLOSED.search(text):
             raise JobClosedError("This job is closed.")
         job = _from_indeed(page, link) if identify_site(link) == "indeed" else None
@@ -169,6 +180,11 @@ def read_job(page: Page, link: str) -> JobPage:
             if _TEST_POSTING.search(job.description):
                 raise JobPageError("This is a test posting, not a real job.")
             return job
+        gone = portal_gone(page) if is_portal else None
+        # Some pages show such words for a moment, before they have loaded the job.
+        gone_since = (gone_since or time.monotonic()) if gone else None
+        if gone and gone_since and time.monotonic() - gone_since >= GONE_SECONDS:
+            raise JobClosedError(describe(gone))
         if time.monotonic() > deadline:
             if ending := page_ending(page):
                 kind = JobClosedError if ending.how is How.CLOSED else JobPageError
