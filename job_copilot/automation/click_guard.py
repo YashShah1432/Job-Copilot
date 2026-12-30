@@ -87,8 +87,9 @@ _ACCOUNT_BUTTONS = {
     rf"|(?:send|get|request|email)(?: me)? {_ACCOUNT}(?:(?:verification|security|one time|login) )?"
     + _CODE_WORD,
     "code": r"(?:verify|confirm|validate|activate|submit)"
-    rf"(?: {_ACCOUNT}(?:{_CODE_WORD}|account|e ?mail(?: address)?))?"
-    r"|continue|next|sign ?in|log ?in|create account",
+    rf"(?: {_ACCOUNT}(?:{_CODE_WORD}|account|e ?mail(?: address)?|identity))?"
+    r"(?: and (?:continue|proceed|sign ?in|log ?in))?"
+    r"|continue|next|proceed|done|sign ?in|log ?in|create account",
 }
 # On a page of a login that asks nothing itself, such as one that shows where the code will go.
 _LONE_BUTTONS = {
@@ -110,6 +111,9 @@ _ACCOUNT_LINKS = {
     "with_password": r"(?:sign ?in|log ?in|continue) with (?:e ?mail(?: address)?|(?:a )?password)"
     r"|use (?:a )?password(?: instead)?"
     r"|(?:use|try|with) (?:your |an )?e ?mail(?: address| id)?(?: instead)?",
+    "new_code": rf"(?:re ?send|send|get|request)(?: me)? {_ACCOUNT}"
+    rf"(?:(?:verification|security|one time|login) )?{_CODE_WORD}(?: again)?"
+    r"|re ?send(?: e ?mail)?|send (?:it )?again",
 }
 # SuccessFactors shows its privacy statement in a window, in place of a box to tick.
 _READ_AND_ACCEPT = re.compile(
@@ -148,6 +152,7 @@ MAX_LEVELS = 15
 WINDOW_WAIT_MS = 8000
 # A cookie notice may cover the button.
 CLICK_WAIT_MS = 3000
+KEY_PAUSE_MS = 150
 _BLOCK = """() => {
   window.__jobCopilotBlock = e => { e.preventDefault(); e.stopImmediatePropagation(); };
   window.addEventListener('submit', window.__jobCopilotBlock, true);
@@ -345,7 +350,7 @@ def press_lone_button(page: Page, kind: str) -> bool:
 
 
 def follow_account_link(page: Page, to: str, field: ElementHandle | None = None) -> bool:
-    """Change between logging in and signing up, or choose to log in with a password.
+    """Change between logging in and signing up, choose a password, or ask for a new code.
 
     Takes the one closest to `field`. Never follows a link to another site.
     """
@@ -365,6 +370,17 @@ def follow_account_link(page: Page, to: str, field: ElementHandle | None = None)
             link.click(timeout=CLICK_WAIT_MS, no_wait_after=True)
             return True
     return False
+
+
+def type_code(page: Page, first: ElementHandle, code: str) -> None:
+    """Type an emailed code key by key, for boxes whose script only listens to the keyboard.
+
+    Only letters and digits, since a key such as Enter could send a form.
+    """
+    if not (code.isascii() and code.isalnum()):
+        raise ValueError("A code has only letters and digits.")
+    first.focus()
+    page.keyboard.type(code, delay=KEY_PAUSE_MS)  # the script moves on to the next box
 
 
 def accept_terms(box: ElementHandle) -> bool:

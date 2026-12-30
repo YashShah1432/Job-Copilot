@@ -168,7 +168,7 @@ def fill_open_form(
                 return problem
             continue
 
-        _close_cookie_notice(page)
+        close_cookie_notice(page)
         result = fill_form(page, book, company, resume, letter)
         # Uploading once is enough, even if a step is shown again.
         if any(is_resume_upload(f) for f in result.filled):
@@ -282,7 +282,7 @@ class _Step:
         return len(self._questions & shown) * 2 < len(self._questions)
 
 
-def _close_cookie_notice(page: Page) -> None:
+def close_cookie_notice(page: Page) -> None:
     # On a portal the user is logged in and decides about it themselves.
     if identify_site(page.url) not in PORTAL_DOMAINS:
         with contextlib.suppress(Error):  # some sites load the page again after it
@@ -354,7 +354,7 @@ def go_to_form(context: BrowserContext, title: str = "") -> bool:
         page = current_page(context)
         _settle(page)
         _require_https(page.url)
-        _close_cookie_notice(page)
+        close_cookie_notice(page)
         address = page.url
         ending = page_ending(page, by_words=True)
         if ending and ending.how is not How.BROKEN:

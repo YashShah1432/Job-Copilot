@@ -19,6 +19,7 @@ from job_copilot.automation.click_guard import (
     press_choice,
     press_lone_button,
     submissions_blocked,
+    type_code,
     upload_with_button,
 )
 
@@ -366,3 +367,16 @@ def test_a_lone_button_of_a_login(
     page.evaluate("addEventListener('click', () => { window.pressed = true })")
     assert press_lone_button(page, kind) is is_there
     assert page.evaluate("window.pressed === true") is is_there
+
+
+@pytest.mark.parametrize("code", ["48\n", "4 8", "", "48\r", "Enter+", "٤٨"])
+def test_only_letters_and_digits_are_typed_as_a_code(site: Callable[..., Page], code: str) -> None:
+    page = site({"https://acme.example/": "<form onsubmit='window.sent = true'><input></form>"})
+    box = page.query_selector("input")
+    assert box
+    with pytest.raises(ValueError, match="letters and digits"):
+        type_code(page, box, code)
+    assert box.input_value() == ""
+    type_code(page, box, "4A8")
+    assert box.input_value() == "4A8"
+    assert page.evaluate("window.sent") is None

@@ -4,6 +4,7 @@ The password and the emailed codes are typed here and nowhere else. They are nev
 """
 
 import contextlib
+import json
 import re
 import time
 from collections.abc import Callable
@@ -16,7 +17,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import BrowserContext, ElementHandle, Error, Page
 
 from job_copilot.automation.account_page import AccountForm, AccountPage, read_account_form
-from job_copilot.automation.assistant import RunState, find_problem
+from job_copilot.automation.assistant import RunState, close_cookie_notice, find_problem
 from job_copilot.automation.browser import current_page
 from job_copilot.automation.click_guard import (
     accept_terms,
@@ -25,13 +26,20 @@ from job_copilot.automation.click_guard import (
     follow_account_link,
     press_lone_button,
     send_account_form,
+    type_code,
 )
 from job_copilot.automation.form_filler import fill_form
 from job_copilot.automation.form_reader import read_form
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import EmailError
 from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
-from job_copilot.core.mail_code import describe_other_code, find_code, find_link
+from job_copilot.core.mail_code import (
+    describe_for_log,
+    describe_other_code,
+    find_code,
+    find_doubtful_code,
+    find_link,
+)
 from job_copilot.core.mailbox import Mail
 from job_copilot.core.site_login import (
     AccountState,
@@ -46,8 +54,14 @@ MAX_CODES = 2
 ANSWER_WAIT_SECONDS = 20
 FORM_WAIT_SECONDS = 10
 BUTTON_WAIT_SECONDS = 3
-CODE_CHECK_SECONDS = 8
-MAIL_WAIT_SECONDS = 120
+CODE_CHECK_SECONDS = 15
+REFUSED_LOOKS = 6
+MAIL_WAIT_SECONDS = 240
+# When to ask the user about a code whose sender is not certain, and to say that it takes long.
+DOUBT_SECONDS = 15
+SLOW_SECONDS = 60
+# When to ask once more for a code. Oracle sends another one only a minute after the last one.
+ASK_AGAIN_SECONDS = 70
 MAIL_PAUSE_MS = 4000
 STEADY_LOOKS = 4
 LOOK_MS = 400
@@ -77,6 +91,20 @@ _CAPTCHA = re.compile(
     re.IGNORECASE,
 )
 _BY_EMAIL = re.compile(r"\be-?mail\b|@", re.IGNORECASE)
+_DIGITS = re.compile(r"\d+")
+_MENTIONS_CODE = re.compile(r"\b(?:code|passcode|otp|pin)\b", re.IGNORECASE)
+# How a page is built, without anything that is typed or shown in its fields.
+_SKELETON = """() => ({
+  fields: [...document.querySelectorAll('input, textarea, select, iframe')].slice(0, 25).map(el => {
+    const box = el.getBoundingClientRect();
+    return [el.tagName, el.type, el.id, el.name, el.maxLength, el.getAttribute('autocomplete'),
+      el.getAttribute('aria-label'), Math.round(box.width), Math.round(box.height),
+      el.checkVisibility()].map(value => String(value ?? '').slice(0, 60)).join('|');
+  }),
+  buttons: [...document.querySelectorAll('button, [role=button], input[type=submit]')]
+    .filter(el => el.checkVisibility()).slice(0, 15)
+    .map(el => (el.innerText || el.value || '').trim().slice(0, 40)),
+})"""
 
 
 class NewMail(Protocol):
@@ -114,6 +142,11 @@ class SignIn:
     # Raises if the user pressed Stop.
     check: Callable[[], None] = lambda: None
     company: str = ""
+    # Whether to use the code of this email, whose sender is not certain, as the user says.
+    may_use_mail: Callable[[str], bool] = lambda _: False
+    # Keeps what the pages and emails looked like, to find out why a login failed. Never a code,
+    # a password or anything that was typed.
+    note: Callable[[str], None] = lambda _: None
     _sites: dict[str, _Site] = field(default_factory=dict)
     _used_mails: set[str] = field(default_factory=set)
 
@@ -128,6 +161,9 @@ class SignIn:
             needs_login = is_login(page)
             wait = FORM_WAIT_SECONDS if needs_login else STEADY_LOOKS * LOOK_MS / 1000 * went_on
             form = _form_within(page, wait)
+            if form or needs_login:
+                close_cookie_notice(page)
+            self._note_page(page, form, needs_login=needs_login)
             if find_problem(page) is RunState.PAUSED_BLOCKED:
                 return False
             # On a portal, only its login is meant and not a form that asks for an email.
@@ -230,13 +266,25 @@ class SignIn:
             self.say("Your saved login is filled in. Do the check for robots, then go on.")
             return False
         site.asked_at = datetime.now(UTC)
-        deadline = time.monotonic() + BUTTON_WAIT_SECONDS
-        while time.monotonic() < deadline:  # some show it only once everything is filled in
-            if send_account_form(form.kind, form.fields):
-                return True
-            page.wait_for_timeout(LOOK_MS)
+        if self._press_button(page, form):
+            return True
         self.say("Your saved login is filled in, but its button has to be pressed by you.")
         return False
+
+    def _press_button(self, page: Page, form: AccountForm) -> str:
+        """Returns what it says, or nothing if it could not be pressed."""
+        deadline = time.monotonic() + BUTTON_WAIT_SECONDS
+        while True:  # some show it only once everything is filled in
+            is_late = time.monotonic() > deadline
+            button = account_button(form.kind, form.fields)
+            if button and send_account_form(form.kind, form.fields):
+                self.note(f"pressed: {button}")
+                return button
+            if is_late:
+                self.note(f"could not press: {button or 'no button found'}")
+                return ""
+            close_cookie_notice(page)  # it can come late, and lie over the button
+            page.wait_for_timeout(LOOK_MS)
 
     def _goes_to_phone(self, page: Page) -> bool:
         text = _text(page)
@@ -252,7 +300,7 @@ class SignIn:
         return press_lone_button(page, "send_code")
 
     def _enter_code(self, page: Page, form: AccountForm, site: _Site) -> bool:
-        if site.codes >= MAX_CODES:
+        if site.codes >= MAX_CODES or (site.codes and not self._ask_again(page, form, site)):
             self.say("The site did not accept the code from your email.")
             return False
         site.codes += 1
@@ -264,23 +312,40 @@ class SignIn:
             page,
             site,
             lambda mails: find_code(mails, address, self.company, form.length),
-            lambda: _is_empty(form.code),
+            lambda: _waits_for_code(page),
+            lambda mails: find_doubtful_code(mails, address, self.company, form.length),
+            lambda: follow_account_link(page, "new_code", form.code[0]),
         )
         if not code:
-            return not _is_shown(form.code)  # the user may have typed it meanwhile
-        if len(form.code) > 1:
-            for box, character in zip(form.code, code, strict=True):
-                _type(box, character, leave=False)
-        else:
-            _type(form.code[0], code, leave=False)
+            return not _waits_for_code(page)  # the user may have typed it meanwhile
+        form = read_account_form(page) or form  # asking again can draw new boxes
         before = _state(page)
+        if not _type_code(page, form.code, code):
+            self.note("the boxes did not take the code")
+            self.say("The code is in your Gmail. Type it yourself, this page does not take it.")
+            return False
         page.wait_for_timeout(LOOK_MS * 2)  # some pages go on as soon as the code is complete
         self.say("Entered the code from your email.")
-        if _state(page) == before and "code" in account_button(form.kind, form.fields):
-            send_account_form(form.kind, form.fields)
-            _go_on_after(page, form.code)
-        elif _state(page) == before:
-            send_account_form(form.kind, form.fields)
+        if page.url == before[0] and _still_hold(form.code, code):
+            button = self._press_button(page, form)
+            if "code" in button:
+                _go_on_after(page, form.code)
+            if not button and _still_hold(form.code, code):
+                self.say("Its button has to be pressed by you.")
+                return False
+        _wait_for_check(page, before)
+        return True
+
+    def _ask_again(self, page: Page, form: AccountForm, site: _Site) -> bool:
+        """After a code was refused. The next email counts then."""
+        asked_at = datetime.now(UTC)
+        if not follow_account_link(page, "new_code", form.code[0]):
+            return False
+        self.note("asked for a new code")
+        site.asked_at = asked_at
+        for box in form.code:
+            with contextlib.suppress(Error):  # the site may have drawn new ones
+                box.fill("", timeout=TYPING_TIMEOUT_MS)
         return True
 
     def _waits_for_link(self, page: Page, form: AccountForm | None) -> bool:
@@ -315,14 +380,17 @@ class SignIn:
         site: _Site,
         find: Callable[[list[Mail]], str | None],
         is_needed: Callable[[], bool] = lambda: True,
+        find_doubtful: Callable[[list[Mail]], tuple[str, str] | None] = lambda _: None,
+        ask_again: Callable[[], bool] = lambda: False,
     ) -> str | None:
         """What `find` finds in the emails that came since the site was asked."""
         if self.open_mail is None:
             self.say(f"The Gmail of {self.login.email} is not connected, so its codes stay unread.")
             return None
         since = (site.asked_at or datetime.now(UTC) - RECENT) - CLOCK_DIFFERENCE
-        deadline = time.monotonic() + MAIL_WAIT_SECONDS
-        address, other = page.url, ""
+        started = time.monotonic()
+        address, other, is_slow, has_asked, is_repeated = page.url, "", False, False, False
+        mails: list[Mail] = []
         try:
             with self.open_mail() as inbox:
                 while True:
@@ -333,17 +401,43 @@ class SignIn:
                     other = describe_other_code(mails, address, self.company)
                     if not is_needed():
                         return None
-                    if time.monotonic() > deadline:
+                    waited = time.monotonic() - started
+                    can_ask = not has_asked and waited >= min(DOUBT_SECONDS, MAIL_WAIT_SECONDS)
+                    if can_ask and (doubtful := find_doubtful(mails)):
+                        has_asked = True
+                        if self.may_use_mail(doubtful[0]) and is_needed():
+                            self._used_mails |= {mail.message_id for mail in mails}
+                            return doubtful[1]
+                    if waited > MAIL_WAIT_SECONDS:
                         break
+                    if waited > ASK_AGAIN_SECONDS and not is_repeated:
+                        is_repeated = True
+                        if ask_again():
+                            self.note("asked once more, as no email had come")
+                    if waited > SLOW_SECONDS and not is_slow:
+                        is_slow = True
+                        self.say("Still waiting. You can also type the code yourself.")
                     self.check()
                     page.wait_for_timeout(MAIL_PAUSE_MS)
         except EmailError as error:
             self.say(str(error))
             return None
+        finally:
+            for mail in mails:
+                self.note(f"email: {describe_for_log(mail, address, self.company)}")
+            self.note(f"{len(mails)} new emails after {time.monotonic() - started:.0f} s")
         self.say("No email with it arrived that is certain to be from this site.")
         if other:
             self.say(f"It may be this one, which you can check yourself: {other}")
         return None
+
+    def _note_page(self, page: Page, form: AccountForm | None, *, needs_login: bool) -> None:
+        with contextlib.suppress(Error, ValueError):
+            parts = urlsplit(page.url)
+            what = f"{form.kind}, {len(form.code)} code boxes" if form else "no form recognised"
+            self.note(f"{parts.hostname}{parts.path}: {what}, needs a login: {needs_login}")
+            if form is None and _MENTIONS_CODE.search(_text(page)):
+                self.note(f"unknown page about a code: {json.dumps(page.evaluate(_SKELETON))}")
 
     def _may_use(self, url: str, host: str, site: _Site) -> bool:
         if site.is_refused:
@@ -379,6 +473,68 @@ class SignIn:
         return True
 
 
+def _type_code(page: Page, boxes: list[ElementHandle], code: str) -> bool:
+    """Into one field, or a character into each box. Some scripts only listen to the keyboard.
+
+    Returns whether the page took it.
+    """
+    characters = [code] if len(boxes) == 1 else list(code)
+    with contextlib.suppress(Error):  # the script may draw the boxes again after each character
+        for box, text in zip(boxes, characters, strict=True):
+            _type(box, text, leave=False)
+    page.wait_for_timeout(LOOK_MS)
+    try:
+        if not _is_shown(boxes) or _typed(boxes) == code:
+            return True
+        form = read_account_form(page)
+        boxes = form.code if form and form.code else boxes
+        for box in boxes:
+            box.fill("", timeout=TYPING_TIMEOUT_MS)
+        type_code(page, boxes[0], code)
+        page.wait_for_timeout(LOOK_MS)
+        return not _is_shown(boxes) or _typed(boxes) == code
+    except Error as error:  # its message could repeat the code
+        what = "closed" if "closed" in error.message else "changed"
+        raise Error(f"The page was {what} while the code was typed") from None
+
+
+def _still_hold(boxes: list[ElementHandle], code: str) -> bool:
+    """Whether the page has done nothing yet with the code in its boxes."""
+    with contextlib.suppress(Error):
+        return all(box.is_visible() and box.is_enabled() for box in boxes) and _typed(boxes) == code
+    return False
+
+
+def _typed(boxes: list[ElementHandle]) -> str:
+    return "".join(box.input_value() for box in boxes)
+
+
+def _waits_for_code(page: Page) -> bool:
+    """Whether the page still wants a code, and nobody has begun to type there."""
+    with contextlib.suppress(Error):
+        form = read_account_form(page)
+        return form is not None and form.kind is AccountPage.CODE and not _typed(form.code)
+    return False
+
+
+def _wait_for_check(page: Page, before: tuple[str, int, str]) -> None:
+    """Until the site has accepted or refused the code.
+
+    Oracle shows a progress bar, then the boxes once more for a moment, and only then goes on.
+    So only boxes that stay there with a message mean a refusal.
+    """
+    deadline, looks = time.monotonic() + CODE_CHECK_SECONDS, 0
+    while time.monotonic() < deadline and page.url == before[0]:
+        with contextlib.suppress(Error):  # between two pages
+            form = read_account_form(page)
+            if form.kind is not AccountPage.CODE if form else read_form(page, everywhere=True):
+                return
+            looks = looks + 1 if form and _has_changed(page, before) else 0
+            if looks > REFUSED_LOOKS:
+                return
+        page.wait_for_timeout(LOOK_MS)
+
+
 def _go_on_after(page: Page, code: list[ElementHandle]) -> None:
     """Microsoft's pages check the code first, and then have another button to go on."""
     address, deadline = page.url, time.monotonic() + CODE_CHECK_SECONDS
@@ -394,13 +550,6 @@ def _is_shown(boxes: list[ElementHandle]) -> bool:
     return False
 
 
-def _is_empty(boxes: list[ElementHandle]) -> bool:
-    """Whether the page still waits, and nobody has begun to type there."""
-    with contextlib.suppress(Error):
-        return all(box.is_visible() and not box.input_value() for box in boxes)
-    return False
-
-
 def _type(element: ElementHandle, text: str, *, leave: bool = True) -> None:
     try:
         element.fill(text, timeout=TYPING_TIMEOUT_MS)
@@ -412,14 +561,23 @@ def _type(element: ElementHandle, text: str, *, leave: bool = True) -> None:
 
 
 def _form_within(page: Page, seconds: float) -> AccountForm | None:
-    """The form, once the page has drawn it."""
+    """The form, once the page has drawn it.
+
+    A page that is drawn during a look can seem to have a password but no email. So only what
+    two looks find alike counts.
+    """
     deadline = time.monotonic() + seconds
+    last: tuple[str, int] | None = None
     while True:
+        form = None
         with contextlib.suppress(Error):  # between two pages
-            if form := read_account_form(page):
-                return form
-        if time.monotonic() >= deadline:
+            form = read_account_form(page)
+        found = (form.kind.value, len(form.fields)) if form else None
+        if form and found == last:
+            return form
+        if form is None and time.monotonic() >= deadline:
             return None
+        last = found
         page.wait_for_timeout(LOOK_MS)
 
 
@@ -446,6 +604,13 @@ def _state(page: Page) -> tuple[str, int, str]:
     with contextlib.suppress(Error):
         passwords = page.locator("input[type=password]").count()
     return page.url, passwords, _text(page)
+
+
+def _has_changed(page: Page, before: tuple[str, int, str]) -> bool:
+    """Whether there is something new, other than a countdown to the next code."""
+    address, passwords, text = _state(page)
+    is_same = _DIGITS.sub("", text) == _DIGITS.sub("", before[2])
+    return (address, passwords) != before[:2] or not is_same
 
 
 def _wait_for_answer(context: BrowserContext, page: Page, before: tuple[str, int, str]) -> None:

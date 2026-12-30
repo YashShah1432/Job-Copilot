@@ -4,10 +4,10 @@ import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from playwright.sync_api import ElementHandle, Page
+from playwright.sync_api import ElementHandle, Frame, Page
 
 from job_copilot.automation.click_guard import account_button, lone_button
-from job_copilot.automation.form_reader import Field, read_form
+from job_copilot.automation.form_reader import Field, is_own_frame, read_form
 from job_copilot.core.text import normalise
 
 
@@ -25,6 +25,9 @@ _CODE = re.compile(
     r"\b(?:(?:verification|security|one time|confirmation|access|login|authentication)"
     r" (?:code|pin|passcode|password)|otp|passcode|enter (?:the )?(?:\w+ )?code|\d digit code)\b"
 )
+_SENT_CODE = re.compile(
+    r"\b(?:the|a|your|this) (?:\w+ ){0,2}code\b|\bcode (?:we|was) (?:just )?sent\b"
+)
 _PHONE = re.compile(r"\b(?:mobile|phone|cell|whats ?app)\b")
 _FOR_LOGIN = re.compile(
     r"\b(?:(?:sign|log) ?in|sign ?up|register|otp|one time|verif(?:y|ication)"
@@ -41,6 +44,7 @@ _ADVERTS = re.compile(
 )
 _ABOUT = """el => ({
   type: el.type, auto: el.autocomplete || '', max: el.maxLength,
+  top: el.getBoundingClientRect().top, width: el.getBoundingClientRect().width,
   name: `${el.name} ${el.id}`.replace(/([a-z])([A-Z])/g, '$1 $2'),
   form: [...document.forms].indexOf(el.form),
 })"""
@@ -52,6 +56,15 @@ _IS_SHOWN = """el => {
 }"""
 _OLD_PASSWORD = re.compile(r"\b(?:current|old|existing) password\b")
 MIN_CODE_BOXES = 4
+MAX_CODE_BOXES = 10
+MAX_BOX_WIDTH = 110
+# Some sites draw boxes over a single field that cannot be seen itself.
+_COVERED_CODE = "input[autocomplete=one-time-code], input[inputmode=numeric][maxlength]"
+_HAS_SIZE = """el => {
+  const box = el.getBoundingClientRect();
+  return box.width > 20 && box.height > 10 && !el.disabled && !el.readOnly && el.maxLength !== 1
+    && !el.closest('[inert]') && el.checkVisibility({visibilityProperty: true});
+}"""
 
 
 @dataclass
@@ -85,6 +98,8 @@ def read_account_form(page: Page) -> AccountForm | None:
     ]
     about = {id(f): f.element.evaluate(_ABOUT) for f in fields}
     typed = [f for f in fields if f.kind == "text"]
+    if len(passwords) >= MIN_CODE_BOXES and not typed and _asks_for_code(page):
+        return AccountForm(AccountPage.CODE, code=passwords)  # boxes that show dots
     if len(passwords) != 1 and (stage := _stage(typed, about)):
         return stage
     if passwords:
@@ -92,12 +107,15 @@ def read_account_form(page: Page) -> AccountForm | None:
         near = [f for f in fields if about[id(f)]["form"] == first["form"]]
         return _with_password(page, near, about, passwords)
 
+    if not typed and (covered := _covered_code(page)):
+        return AccountForm(AccountPage.CODE, code=[covered])
     if not fields:
         return AccountForm(AccountPage.SEND_CODE) if lone_button(page, "send_code") else None
 
-    boxes = [f for f in typed if about[id(f)]["max"] == 1]
-    code = boxes if len(boxes) >= MIN_CODE_BOXES else [f for f in typed if _is_code(f, about)]
-    others = [f for f in typed if f not in code]
+    boxes = _code_boxes(page, typed, about)
+    code = boxes or [f for f in typed if _is_code(f, about)]
+    # An address that is there already is the one that the code went to.
+    others = [f for f in typed if f not in code and not (_is_email(f, about) and "@" in f.value)]
     if code and not others and (len(code) == 1 or code is boxes):
         return AccountForm(AccountPage.CODE, code=[f.element for f in code])
     questions = [f for f in fields if f.kind != "checkbox"]
@@ -114,6 +132,39 @@ def read_account_form(page: Page) -> AccountForm | None:
         if any(_FOR_LOGIN.search(normalise(text)) for text in shown):
             return AccountForm(AccountPage.PHONE, others=typed)
     return None
+
+
+def _code_boxes(page: Page, typed: list[Field], about: dict[int, dict[str, object]]) -> list[Field]:
+    """Boxes for one character each.
+
+    Some sites do not say so, or let the first box take a whole code. Then their looks count.
+    """
+    single = [f for f in typed if about[id(f)]["max"] == 1]
+    if len(single) >= MIN_CODE_BOXES and len(single) == len(typed):
+        return single
+    places = [(float(str(about[id(f)]["top"])), float(str(about[id(f)]["width"]))) for f in typed]
+    if not MIN_CODE_BOXES <= len(typed) <= MAX_CODE_BOXES:
+        return single if len(single) >= MIN_CODE_BOXES else []
+    is_row = all(
+        abs(top - places[0][0]) < 5 and abs(width - places[0][1]) < 3 and width <= MAX_BOX_WIDTH
+        for top, width in places
+    )
+    return typed if is_row and _asks_for_code(page) else single * (len(single) >= MIN_CODE_BOXES)
+
+
+def _covered_code(page: Page) -> ElementHandle | None:
+    found = page.locator(_COVERED_CODE).element_handles()
+    shown = [element for element in found if element.evaluate(_HAS_SIZE)]
+    return shown[0] if len(shown) == 1 and _asks_for_code(page) else None
+
+
+def _asks_for_code(page: Page) -> bool:
+    text = normalise(" ".join(frame.locator("body").inner_text() for frame in _frames(page)))
+    return bool(_CODE.search(text) or _SENT_CODE.search(text))
+
+
+def _frames(page: Page) -> list[Frame]:
+    return [frame for frame in page.frames if is_own_frame(frame, page)]
 
 
 def _stage(typed: list[Field], about: dict[int, dict[str, object]]) -> AccountForm | None:

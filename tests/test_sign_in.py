@@ -1,8 +1,10 @@
 """Logging in and signing up with the saved login, on pages built like the real ones."""
 
 import contextlib
+import itertools
 import sqlite3
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -10,7 +12,7 @@ from playwright.sync_api import Page
 
 from job_copilot.automation import click_guard
 from job_copilot.automation import sign_in as module
-from job_copilot.automation.account_page import AccountPage, read_account_form
+from job_copilot.automation.account_page import AccountForm, AccountPage, read_account_form
 from job_copilot.automation.assistant import RunState, find_problem
 from job_copilot.automation.click_guard import (
     UnsafeClickError,
@@ -121,6 +123,8 @@ def make(db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> Make:
         allowed: Callable[[str], bool] = lambda _: False,
         said: list[str] | None = None,
         email: str = "asha@example.com",
+        may_use_mail: Callable[[str], bool] = lambda _: False,
+        noted: list[str] | None = None,
     ) -> SignIn:
         @contextlib.contextmanager
         def open_mail() -> Iterator[Inbox]:
@@ -135,6 +139,8 @@ def make(db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> Make:
             open_mail if inbox else None,
             (said if said is not None else []).append,
             company="Acme",
+            may_use_mail=may_use_mail,
+            note=(noted if noted is not None else []).append,
         )
 
     return build
@@ -333,6 +339,187 @@ def test_the_code_comes_from_the_email(
     # Only emails that came after the page was asked for one.
     assert 0 < (datetime.now(UTC) - inbox.asked[0]).total_seconds() < 90
     assert "482913" not in " ".join(said)
+
+
+# As Oracle draws them since 2026: nothing says that each box takes one character only.
+ORACLE_BOXES = """<style>.pin { width: 58px; height: 58px; border-radius: 50%%; }</style>
+<script>
+  function trim(box) {
+    box.value = box.value.replace(/[^0-9]/g, '').slice(0, 1);
+    if (box.value) document.getElementById('pin-code-' + (+box.id.slice(9) + 1))?.focus();
+  }
+</script><fieldset>""" + "".join(
+    f"<span><input class=pin type=text inputmode=numeric autocomplete=off pattern='[0-9]*'"
+    f" id=pin-code-{n} aria-label='Enter verification code digit {n} of six.' oninput=trim(this)>"
+    "</span>"
+    for n in range(1, 7)
+)
+ORACLE_BOXES = ORACLE_BOXES.replace("%%", "%") + "</fieldset>"
+SQUARE = "style='width:40px;height:44px'"
+# Each box only takes what is typed on the keyboard, as some scripts do.
+KEYS_ONLY = "".join(
+    f"<input {SQUARE} maxlength=1 oninput=\"if (!window.typing) this.value = '';"
+    " this.nextElementSibling?.focus?.()\" onkeydown='window.typing = true'>"
+    for _ in range(6)
+)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        ORACLE_BOXES,
+        "".join(f"<input {SQUARE} name=otp{n}>" for n in range(6)),
+        # The first one takes a pasted code.
+        f"<input {SQUARE} maxlength=6>" + f"<input {SQUARE} maxlength=1>" * 5,
+        f"<input {SQUARE} type=number>" * 6,
+        f"<input {SQUARE} type=password maxlength=1>" * 6,
+        KEYS_ONLY,
+        # One field that is not to be seen, with drawn boxes over it.
+        "<div style='position:relative;width:300px;height:44px'><input inputmode=numeric"
+        " autocomplete=one-time-code maxlength=6 style='position:absolute;inset:0;opacity:0'>"
+        "<span>_ _ _ _ _ _</span></div>",
+        ORACLE_BOXES + "<label><input type=checkbox> Keep me signed in</label>",
+    ],
+)
+def test_every_kind_of_code_box_is_filled(
+    site: Callable[..., Page], make: Make, fields: str
+) -> None:
+    code = CODE.replace(
+        "querySelectorAll('input')", "querySelectorAll('input:not([type=checkbox])')"
+    )
+    page = site({ORACLE: code % (fields, "Verify", FORM)})
+    form = read_account_form(page)
+    assert form and form.kind is AccountPage.CODE
+    assert find_problem(page) is RunState.PAUSED_LOGIN
+    inbox = Inbox(mail("Your code is 482913", "no-reply@mail.cloud.oracle.com"))
+    said, noted = list[str](), list[str]()
+    assert make(inbox, said=said, noted=noted)(page.context), said
+    assert page.locator("#first").is_visible()
+    assert "482913" not in " ".join(said + noted)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        # Small boxes of an application that ask for something else.
+        "<h1>Apply</h1><p>Hours per day</p>" + f"<input {SQUARE}>" * 5 + "<button>Next</button>",
+        "<h1>Your code</h1>" + f"<input {SQUARE}>" * 6 + "<label>Resume <input type=file></label>",
+        "<p>Enter the code</p>" + f"<input {SQUARE}>" * 6 + "<label>First name <input></label>",
+    ],
+)
+def test_other_small_boxes_are_no_code(site: Callable[..., Page], page: str) -> None:
+    assert read_account_form(site({ORACLE: page})) is None
+
+
+@pytest.mark.parametrize("delay", [0, 700])
+def test_a_cookie_notice_over_the_button_is_declined(
+    site: Callable[..., Page], make: Make, delay: int
+) -> None:
+    """As at American Express, where it comes two seconds after the page."""
+    notice = (
+        "<div style='position:fixed;inset:0;background:white'><p>We use cookies to remember your"
+        " preferences and to understand how you use this website.</p>"
+        "<button onclick='window.all = true'>Accept All</button>"
+        "<button onclick='this.parentElement.remove()'>Reject All</button></div>"
+    )
+    late = f"setTimeout(() => document.body.insertAdjacentHTML('beforeend', `{notice}`), {delay})"
+    page = site({ORACLE: START % ("<p>Done</p>", FORM) + f"<script>{late}</script>"})
+    assert make()(page.context)
+    assert page.locator("body").inner_text().startswith("Done")  # a late one may lie over it
+    assert page.evaluate("window.all") is None
+
+
+def test_a_new_code_is_asked_for_after_a_wrong_one(site: Callable[..., Page], make: Make) -> None:
+    again = "<a href='#' onclick='window.asked = true'>Send New Code</a>"
+    page = site({ORACLE: CODE % (BOXES, "Verify", FORM) + again})
+    oracle = "no-reply@mail.cloud.oracle.com"
+
+    class Answers(Inbox):
+        def since(self, moment: datetime) -> list[Mail]:
+            if page.evaluate("window.asked"):
+                self.mails.append(mail("Your code is 482913", oracle))
+            return super().since(moment)
+
+    assert make(Answers(mail("Your code is 111111", oracle)))(page.context)
+    assert page.locator("#first").is_visible()
+
+
+def test_boxes_that_come_back_for_a_moment_are_no_refusal(
+    site: Callable[..., Page], make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Oracle shows them again between its progress bar and the next page."""
+    monkeypatch.setattr(module, "CODE_CHECK_SECONDS", 5)
+    slowly = """event.preventDefault(); const next = window.form, form = event.target;
+      form.style.display = 'none'; setTimeout(() => { form.style.display = '';
+      setTimeout(() => document.body.innerHTML = next, 200); }, 1200);"""
+    page = site(
+        {
+            ORACLE: f'<h1>Confirm</h1><p>We sent a code to you</p><form onsubmit="{slowly}">{BOXES}'
+            f"<button>Verify</button></form><a href='#' onclick='window.asked = true'>Send New Code"
+            f"</a><script>window.form = `{FORM}`</script>"
+        }
+    )
+    assert make(Inbox(mail("Your code is 482913", "no-reply@oracle.com")))(page.context)
+    assert page.locator("#first").is_visible()
+    assert page.evaluate("window.asked") is None
+
+
+def test_a_new_code_is_asked_for_once_more_after_the_pause(
+    site: Callable[..., Page], make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Oracle sends another one only after a minute. Until then its link just says so."""
+    monkeypatch.setattr(module, "MAIL_WAIT_SECONDS", 6)
+    monkeypatch.setattr(module, "ASK_AGAIN_SECONDS", 1)
+    again = """<span id=again></span><script>
+      let ready = false; const place = document.querySelector('#again');
+      const show = () => { place.innerHTML = '<button type=button>Send New Code</button>';
+        place.firstChild.onclick = () => { if (ready) window.asked = true;
+          let left = 59; clearInterval(window.clock);
+          window.clock = setInterval(() => window.asked || left > 47 ?
+            place.innerText = `New code in 00:${left--} ${left % 2 ? 'Please wait' : ''}` : 0, 50);
+          if (!window.asked) setTimeout(() => { clearInterval(window.clock); ready = true; show();
+          }, 600); }; };
+      show();</script>"""
+    page = site({ORACLE: CODE % (BOXES, "Verify", FORM) + again})
+    oracle = "no-reply@mail.cloud.oracle.com"
+
+    class Answers(Inbox):
+        def since(self, moment: datetime) -> list[Mail]:
+            if page.evaluate("window.asked"):
+                self.mails.append(mail("Your code is 482913", oracle))
+            return super().since(moment)
+
+    assert make(Answers(mail("Your code is 111111", oracle)))(page.context)
+    assert page.locator("#first").is_visible()
+
+
+@pytest.mark.parametrize("allows", [True, False])
+def test_the_user_decides_about_a_code_from_an_unknown_sender(
+    site: Callable[..., Page], make: Make, allows: bool
+) -> None:
+    page = site({ORACLE: CODE % (BOXES, "Verify", FORM)})
+    asked: list[str] = []
+
+    def may_use(description: str) -> bool:
+        asked.append(description)
+        return allows
+
+    code = mail("Use the passcode 482913", "jobs@hiring-post.example")
+    bank = mail("Your code is 771204", "no-reply@accounts.google.com")
+    assert make(Inbox(code, bank), may_use_mail=may_use)(page.context) is allows
+    assert len(asked) == 1  # and never about the user's own accounts
+    assert "hiring-post.example" in asked[0]
+    assert "482913" not in asked[0]
+
+
+def test_what_was_not_understood_is_written_down_without_what_is_typed(
+    site: Callable[..., Page], make: Make
+) -> None:
+    odd = "<p>Enter the code we sent</p><input id=odd value=secret-text><input id=more>"
+    page, noted = site({ORACLE: odd}), list[str]()
+    make(Inbox(), noted=noted)(page.context)
+    assert "odd" in " ".join(noted)
+    assert "secret-text" not in " ".join(noted)
 
 
 # Like Microsoft's sign-up, which Accenture uses. The password only appears after the code.
@@ -702,6 +889,26 @@ def test_a_login_that_appears_late_is_waited_for(
         {address: f"<script>setTimeout(() => document.body.innerHTML = `{form}`, 900)</script>"}
     )
     make()(page.context)
+    assert page.evaluate("window.sent")
+
+
+def test_a_form_that_is_drawn_during_a_look_is_read_again(
+    site: Callable[..., Page], make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = site(
+        {
+            OWN: "<form onsubmit='window.sent = true; return false'><label>Email <input type=email>"
+            "</label><label>Password <input type=password></label><button>Log in</button></form>"
+        }
+    )
+    read, looks = read_account_form, itertools.count()
+
+    def half_drawn(page: Page) -> AccountForm | None:
+        form = read(page)
+        return replace(form, email=None) if form and next(looks) == 0 else form
+
+    monkeypatch.setattr(module, "read_account_form", half_drawn)
+    make(allowed=lambda _: True)(page.context)
     assert page.evaluate("window.sent")
 
 
