@@ -27,8 +27,10 @@ from job_copilot.automation.ending import (
     Ending,
     How,
     Watch,
+    boards,
     lost_job,
     page_ending,
+    shows_embedded_job,
     steady_ending,
 )
 from job_copilot.automation.form_filler import (
@@ -56,6 +58,7 @@ _UPLOAD_NOT_SEEN = "The site did not show the new resume. Check that the right o
 CHECK_WAIT_SECONDS = 20
 _NO_PASSWORD = (AccountPage.PHONE, AccountPage.SEND_CODE, AccountPage.CODE)
 RETRY_MS = 3000
+_REDRAWN = re.compile(r"destroyed|detached|DOM\.describeNode|not attached")
 _NOT_REACHED = re.compile(r"net::ERR_(?!ABORTED)|Timeout \d+ms exceeded")
 
 _BLOCKED_STATUS = (403, 429, 503)
@@ -293,7 +296,7 @@ def _steady[T](page: Page, look: Callable[[Page], T]) -> T:
         try:
             return look(page)
         except Error as error:
-            if "destroyed" not in error.message or time.monotonic() > deadline:
+            if not _REDRAWN.search(error.message) or time.monotonic() > deadline:
                 raise
         page.wait_for_timeout(250)
 
@@ -318,6 +321,8 @@ def open_company_page(context: BrowserContext, url: str) -> RunState | None:
             _wait_until_shown(context)
             page = current_page(context)
             if problem is None:
+                if shows_embedded_job(url):
+                    _wait_for_board(page)
                 ending = lost_job(page, url) or steady_ending(page, by_words=True)
                 if ending and ending.how is not How.BROKEN:  # that can be gone after a moment
                     raise ApplicationEndedError(ending)
@@ -329,6 +334,13 @@ def open_company_page(context: BrowserContext, url: str) -> RunState | None:
                 raise ApplicationEndedError(Ending(How.BROKEN, "It does not answer")) from error
         current_page(context).wait_for_timeout(RETRY_MS)
     return None
+
+
+def _wait_for_board(page: Page) -> None:
+    """A script adds the job system to the company's page, once that is shown."""
+    deadline = time.monotonic() + FORM_WAIT_MS / 1000
+    while not boards(page) and time.monotonic() < deadline:
+        page.wait_for_timeout(250)
 
 
 def go_to_form(context: BrowserContext, title: str = "") -> bool:

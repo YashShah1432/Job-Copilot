@@ -13,11 +13,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Error, Page, Response
+from playwright.sync_api import Error, Frame, Page, Response
 
-from job_copilot.automation.form_reader import has_form, is_own_frame, read_form, site_of
-from job_copilot.core.job_url import PORTAL_DOMAINS, main_domain
-from job_copilot.core.text import plain
+from job_copilot.automation.form_reader import Field, has_form, is_own_frame, read_form, site_of
+from job_copilot.core.job_url import ATS_DOMAINS, PORTAL_DOMAINS, main_domain
+from job_copilot.core.text import normalise, plain
 
 
 class How(StrEnum):
@@ -114,9 +114,13 @@ _CLOSED = _any(
     r"|taken down|deleted|cancell?ed|withdrawn|unavailable|inactive|not (?:available|active)$)",
     rf"\b{_JOB}\b[^,;]{{0,90}}{_MISSING}",
     rf"\b(?:could not|couldn't|can't|cannot|unable to) find (?:the|this|that|your)"
-    rf" (?:\w+ ){{0,2}}{_JOB}\b",
+    rf" (?:\w+ ){{0,2}}(?:{_JOB}|page)\b",
+    r"\bno (?:job )?(?:listings|openings|vacancies|(?:open|available|current) (?:jobs|roles"
+    r"|positions|openings|vacancies))\b.{0,20}\b(?:at (?:the|this) (?:moment|time)|right now"
+    r"|available|currently)\b",
+    r"\bcurrently (?:have )?no (?:job )?(?:openings|vacancies|open (?:jobs|roles|positions))\b",
     rf"\bpage\b[^,;]{{0,90}}(?:{_MISSING}|no longer available|been removed)",
-    r"^\W?(?:error )?404\W*(?:$|error|not|page)",
+    r"^\W?(?:error )?404(?:\W*(?:$|error|not|page)| [|\u2013\u2014-] )",
 )
 _REFUSED = _any(
     r"\b(?:application|submission) (?:could not|couldn't|cannot|can't|was not|wasn't|has not been"
@@ -148,12 +152,19 @@ _IF_AT_ALL = _any(r"\b(?:once|when|if|until|unless|how|whether|may|might|in case
 
 _FILTERS = _any(
     r"\b(?:search|keywords?|locations?|departments?|offices?|categor(?:y|ies)|teams?|countr(?:y|ies)"
-    r"|cit(?:y|ies)|sort|filters?|radius|distance|functions?|job types?|brands?)\b"
+    r"|cit(?:y|ies)|sort|filters?|radius|distance|functions?|(?:job|work) types?|employment"
+    r"|brands?)\b"
 )
 _LIST_ADDRESS = _any(
     r"^/?$|/(?:(?:job|career)?[-_]?search(?:[-_]?(?:jobs?|results?))?|(?:all[-_]?)?jobs?|careers?"
     r"|(?:current[-_]?)?openings?|vacancies|job[-_]?list(?:ings?)?|positions?)/?$"
 )
+# "/jobs/rust-engineer", for links that have no number.
+_NAMED_JOB = _any(
+    r"/(?:jobs?|careers?|positions?|openings?|vacanc(?:y|ies)|roles?)/((?:[a-z0-9]+[-_])+[a-z0-9]+)/?$"
+)
+# How the address of a company's own page names the job that its embedded board shows.
+_EMBEDDED_JOB = _any(r"\b(?:ashby_jid|gh_jid)=([\w-]+)")
 _LOST_QUERY = _any(r"\b(?:error|not_?found)=(?:true|1)\b")
 _TRACKS = _any(r"^(?:utm_\w+|src|source|ref|referrer|campaign|date)=")
 _SENT_ADDRESS = re.compile(
@@ -195,8 +206,13 @@ def page_ending(page: Page, *, by_words: bool = False) -> Ending | None:
     for how, words in _signs(_sentences(page)):
         if how in (How.REFUSED, How.BROKEN) and _has_inputs(page):
             continue  # a message above a login or a form that can be tried again
-        if not has_form(page) or _only_searches(page):
+        if not has_form(page) or _only_searches(read_form(page)):
             return Ending(how, words)
+    for frame in boards(page):
+        for how, words in _signs(_said(frame)):
+            fields = [f for f in read_form(page, everywhere=True) if f.frame == frame]
+            if how is How.CLOSED and _only_searches(fields):
+                return Ending(how, words)
     if status in (400, 404, 410) or status >= 500:
         if has_form(page) or _has_inputs(page):
             return None
@@ -205,19 +221,36 @@ def page_ending(page: Page, *, by_words: bool = False) -> Ending | None:
     return None
 
 
+def shows_embedded_job(asked: str) -> bool:
+    return bool(_EMBEDDED_JOB.search(urlsplit(asked).query))
+
+
 def lost_job(page: Page, asked: str) -> Ending | None:
     """Whether a site answers with its list of jobs, as some do without a word for closed ones.
 
     `asked` is the address of the job that was opened.
     """
+    lost = Ending(How.CLOSED, "The site shows its other jobs instead of this one")
     then, now = urlsplit(asked), urlsplit(page.url)
-    query = "&".join(part for part in then.query.split("&") if not _TRACKS.match(part))
-    numbers = re.findall(r"\d{2,}", f"{then.path}?{query}")
-    if not numbers or now.path == then.path or any(number in page.url for number in numbers):
+    if embedded := _EMBEDDED_JOB.search(then.query):
+        shown = [frame.url for frame in boards(page)]
+        return lost if shown and not any(embedded[1] in url for url in shown) else None
+    if now.path == then.path:
         return None
-    if _LIST_ADDRESS.search(now.path) or _LOST_QUERY.search(now.query):
-        return Ending(How.CLOSED, "The site shows its other jobs instead of this one")
-    return None
+    is_board = site_of(page.url) in ATS_DOMAINS and now.path.strip("/").count("/") == 0
+    is_list = is_board or _LIST_ADDRESS.search(now.path) or _LOST_QUERY.search(now.query)
+    query = "&".join(part for part in then.query.split("&") if not _TRACKS.match(part))
+    if numbers := re.findall(r"\d{2,}", f"{then.path}?{query}"):
+        return lost if is_list and not any(number in page.url for number in numbers) else None
+    named = _NAMED_JOB.search(then.path)
+    if not (named and is_list) or named[1] in page.url:
+        return None
+    if main_domain(now.hostname or "") != main_domain(then.hostname or ""):
+        return None
+    # The link can be old while the job is still in the list.
+    words = set(re.split(r"[-_]", named[1].casefold()))
+    lines = page.locator("body").inner_text().splitlines()
+    return None if any(words <= set(normalise(line).split()) for line in lines) else lost
 
 
 def steady_ending(page: Page, *, by_words: bool = False) -> Ending | None:
@@ -358,10 +391,19 @@ def _questions(page: Page) -> set[str]:
     return set()
 
 
-def _only_searches(page: Page) -> bool:
+def boards(page: Page) -> list[Frame]:
+    """The job systems that a company shows on its own page."""
+    frames = [frame for frame in page.frames[1:] if site_of(frame.url) in ATS_DOMAINS]
+    return [frame for frame in frames if is_own_frame(frame, page)]
+
+
+def _only_searches(fields: list[Field]) -> bool:
     """Lists of jobs have a search with several filters, which is no application."""
-    asked = [f for f in read_form(page) if f.kind != "checkbox"]
-    return not any(f.in_popup or not _FILTERS.search(f.question) for f in asked)
+    asked = [f for f in fields if f.kind != "checkbox"]
+    others = [f for f in asked if f.in_popup or not _FILTERS.search(f.question)]
+    # One more can be a newsletter.
+    is_newsletter = len(others) == 1 and len(asked) > 2 and "mail" in others[0].question.casefold()
+    return not others or (is_newsletter and not others[0].in_popup)
 
 
 def _has_inputs(page: Page) -> bool:
@@ -398,14 +440,18 @@ def _first(sentences: list[str], pattern: re.Pattern[str]) -> str | None:
 
 
 def _sentences(page: Page) -> list[str]:
+    frames = [frame for frame in page.frames if is_own_frame(frame, page)]
+    return [sentence for frame in frames for sentence in _said(frame)]
+
+
+def _said(frame: Frame) -> list[str]:
     said: list[str] = []
-    for frame in [frame for frame in page.frames if is_own_frame(frame, page)]:
-        with contextlib.suppress(Error):
-            text = frame.evaluate(
-                "max => `${document.title}\\n${document.body?.innerText ?? ''}`.slice(0, max)",
-                _MAX_TEXT,
-            )
-            said += [plain(part.replace("\u2019", "'")) for part in re.split(r"[.!?\n]+", text)]
+    with contextlib.suppress(Error):
+        text = frame.evaluate(
+            "max => `${document.title}\\n${document.body?.innerText ?? ''}`.slice(0, max)",
+            _MAX_TEXT,
+        )
+        said = [plain(part.replace("\u2019", "'")) for part in re.split(r"[.!?\n]+", text)]
     # Page text is untrusted: no control characters for the terminal.
     said = ["".join(c for c in sentence if c.isprintable()) for sentence in said]
     return [sentence for sentence in said if 0 < len(sentence) <= MAX_WORDS]

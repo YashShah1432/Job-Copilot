@@ -510,7 +510,12 @@ def test_a_page_that_goes_on_by_itself_is_waited_for(
     site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     page = site({URL: "<input type=password>"})
-    tries = iter([Error("Execution context was destroyed, most likely because of a navigation")])
+    tries = iter(
+        [
+            Error("Execution context was destroyed, most likely because of a navigation"),
+            Error("Protocol error (DOM.describeNode): Cannot find context with specified id"),
+        ]
+    )
 
     def look(_: Page) -> RunState | None:
         if error := next(tries, None):

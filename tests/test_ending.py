@@ -8,8 +8,15 @@ import pytest
 from playwright.sync_api import Browser, Error, Page
 
 from job_copilot.automation import ending
-from job_copilot.automation.assistant import go_to_form
-from job_copilot.automation.ending import Ending, How, Watch, lost_job, page_ending
+from job_copilot.automation.assistant import go_to_form, open_company_page
+from job_copilot.automation.ending import (
+    ApplicationEndedError,
+    Ending,
+    How,
+    Watch,
+    lost_job,
+    page_ending,
+)
 from job_copilot.automation.form_reader import read_form
 
 URL = "https://jobs.lever.co/acme/1/apply"
@@ -154,6 +161,11 @@ CLOSED = [
     "The page you are looking for doesn\u2019t exist.",
     "404",
     "404 - Page not found",
+    "404 | Acme",
+    "Oops! We can't find the page you were looking for",
+    "No job listings open at the moment",
+    "There are currently no open roles. Come back later!",
+    "We have no open positions right now",
 ]
 
 
@@ -174,6 +186,9 @@ OPEN = [
     "This job may have been filled",
     "You will work on 404 pages and on a role model",
     "Some pages may not be found",
+    "If there are no open roles for you at the moment, write to us",
+    "There are no similar jobs at the moment",
+    "There are no fixed positions in our team",
     "Apply before the application window closes",
     "Your role is filled with exciting challenges",
     "Room 404 is on the fourth floor",
@@ -282,6 +297,71 @@ def test_filters_of_a_list_are_no_application(site: Callable[..., Page]) -> None
     assert page_ending(page) == Ending(How.CLOSED, "The job you are looking for is no longer open")
     page.set_content(f"<p>This job is closed.</p>{filters}<label>Your name <input></label>")
     assert page_ending(page) is None
+    newsletter = "<label>Work email <input></label>"
+    page.set_content(f"<p>This job is closed.</p>{newsletter}{filters}")
+    assert page_ending(page) == Ending(How.CLOSED, "This job is closed")
+
+
+BOARD = "https://job-boards.greenhouse.io/embed/job_board?for=acme&error=true"
+
+
+def test_an_embedded_board_can_say_that_the_job_is_closed(site: Callable[..., Page]) -> None:
+    """Whatever the company's own page asks around it, such as a resume for later."""
+    page = site(
+        {
+            URL: f"<label>Resume <input type=file></label><iframe src='{BOARD}'></iframe>",
+            BOARD: f"<p>The job you are looking for is no longer open.</p>{FILTERS}",
+        }
+    )
+    page.wait_for_timeout(200)
+    assert page_ending(page) == Ending(How.CLOSED, "The job you are looking for is no longer open")
+
+
+@pytest.mark.parametrize(
+    ("frame", "is_lost"),
+    [
+        ("https://jobs.ashbyhq.com/acme?embed=js", True),
+        ("https://jobs.ashbyhq.com/acme/7b9852d3-9aaf?embed=js", False),
+        ("https://ads.example/acme", False),
+    ],
+)
+def test_an_embedded_list_in_place_of_the_job_means_that_it_is_gone(
+    site: Callable[..., Page], frame: str, is_lost: bool
+) -> None:
+    asked = "https://acme.example/careers?ashby_jid=7b9852d3-9aaf"
+    page = site({asked: f"<h1>Careers</h1><iframe src='{frame}'></iframe>", frame: FILTERS})
+    page.wait_for_timeout(200)
+    assert (lost_job(page, asked) is not None) is is_lost
+
+
+def test_an_embedded_list_can_appear_late(site: Callable[..., Page]) -> None:
+    asked = "https://acme.example/careers?ashby_jid=7b9852d3-9aaf"
+    board = "https://jobs.ashbyhq.com/acme?embed=js"
+    show = f"document.body.innerHTML += `<iframe src='{board}'></iframe>`"
+    late = f"<h1>Careers</h1><script>setTimeout(() => {{ {show} }}, 150)</script>"
+    page = site({asked: late, board: FILTERS})
+    with pytest.raises(ApplicationEndedError, match="other jobs"):
+        open_company_page(page.context, asked)
+
+
+@pytest.mark.parametrize(
+    ("shown", "text", "is_lost"),
+    [
+        ("https://acme.example/jobs", "Open positions", True),
+        ("https://careers.acme.example/", "Data Analyst", True),
+        ("https://acme.example/jobs", "Team Data<br>Senior Rust Engineer - Data<br>Pune", False),
+        ("https://acme.example/jobs/open?role=rust-engineer", "Open positions", False),
+        ("https://other.example/", "Open positions", False),
+        ("https://acme.example/login", "Open positions", False),
+    ],
+)
+def test_a_list_counts_for_links_without_a_number_too(
+    site: Callable[..., Page], shown: str, text: str, is_lost: bool
+) -> None:
+    page = site({shown: f"<p>{text}</p>"})
+    found = lost_job(page, "https://acme.example/jobs/rust-engineer")
+    assert (found is not None) is is_lost
+    assert lost_job(page, "https://acme.example/about/our-team") is None
 
 
 @pytest.mark.parametrize(
@@ -295,6 +375,9 @@ def test_filters_of_a_list_are_no_application(site: Callable[..., Page]) -> None
         ),
         ("https://acme.example/careers/job/77", "https://acme.example/careers/", True),
         ("https://acme.example/job/77", "https://acme.example/", True),
+        ("https://acme.example/careers/5f2b1267-f692", "https://jobs.ashbyhq.com/Acme", True),
+        ("https://acme.example/careers/5f2b1267-f692", "https://jobs.ashbyhq.com/Acme/9a", False),
+        ("https://grnh.se/0572f98b", "https://job-boards.greenhouse.io/a?gh_src=0572f98b", False),
         (JOB, JOB, False),
         (JOB, "https://www.acme.example/login", False),
         (JOB, "https://www.acme.example/careers?job=5988856", False),
