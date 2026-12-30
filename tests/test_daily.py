@@ -225,7 +225,7 @@ def test_a_broken_task_counts_as_off(tasks: Tasks) -> None:
 def test_missing_ai_key_is_reported(
     world: World, messages: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from job_copilot.ai.groq_client import AiError
+    from job_copilot.ai.client import AiError
 
     def no_key(_: Path) -> None:
         raise AiError("Add your Groq key first.")

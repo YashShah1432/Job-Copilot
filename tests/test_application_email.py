@@ -9,8 +9,8 @@ from typing import Any, Self, cast
 import pytest
 
 from job_copilot import commands
+from job_copilot.ai.client import AiClient, AiError
 from job_copilot.ai.email_writer import EmailDraft, write_email
-from job_copilot.ai.groq_client import AiError, GroqClient
 from job_copilot.core.application_email import (
     GMAIL_FILE,
     EmailError,
@@ -113,7 +113,7 @@ def written(answer: list[str] | None) -> str:
             raise AiError("no answer")
         return EmailDraft(paragraphs=answer)
 
-    client = cast(GroqClient, SimpleNamespace(ask=ask, settings=SimpleNamespace(tailor_model="m")))
+    client = cast(AiClient, SimpleNamespace(ask=ask))
     needs = Requirements(required_skills=[AnyOfSkills(any_of=["kubernetes"])])
     return write_email(client, RESUME, "JD", needs, "Senior Kubernetes Engineer", "Globex")
 
@@ -161,7 +161,7 @@ def test_the_ai_gets_one_more_try_and_hears_what_was_wrong() -> None:
         asked.append(request)
         return EmailDraft(paragraphs=answers[len(asked) - 1])
 
-    client = cast(GroqClient, SimpleNamespace(ask=ask, settings=SimpleNamespace(tailor_model="m")))
+    client = cast(AiClient, SimpleNamespace(ask=ask))
     needs = Requirements(required_skills=[AnyOfSkills(any_of=["kubernetes"])])
     text = write_email(client, RESUME, "JD", needs, "Engineer", "Globex")
     assert "I cleaned records using Python." in text

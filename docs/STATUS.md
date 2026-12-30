@@ -46,6 +46,7 @@ weekday there may be more, so count again before deciding:
 | 2026-12-22 | Dedupe on company + title + location, with dates telling reposts apart | Dates differ between portals |
 | 2026-12-22 | Sessions encrypted; ATS sessions keyed by exact host | Tenants have separate accounts |
 | 2026-12-22 | `openai/gpt-oss-20b` for matching, `gpt-oss-120b` for tailoring | Cheap, strict JSON output |
+| 2026-12-30 | Four AI providers with a model per kind of work; expensive models only if the user picks them | User request; they pay for it, so cost comes first |
 | 2026-12-24 | 13 portals, with Indeed; Hirect dropped | User decision |
 | 2026-12-22 | AI spend capped at $1/day by reserving worst-case cost first | User requirement; safe with parallel calls and crashes |
 | 2026-12-22 | AI must quote the JD; code drops unsupported claims and makes the decision | An AI mistake must not skip a good job |
@@ -111,7 +112,9 @@ weekday there may be more, so count again before deciding:
 - Not confirmed: that Groq counts reasoning tokens within `max_completion_tokens`. If it does not, one
   request could pass the daily limit by a fraction of a cent.
 - Groq's docs conflict on limits for paid accounts (one table: 100 requests/day, 8K tokens/minute).
-- The $1 limit cannot see spending by other apps on the same Groq key.
+- The $1 limit cannot see spending by other apps on the same keys.
+- OpenAI, Anthropic and Gemini are built from their documentation and tested with made-up replies, not yet with a
+  real key. Saving a key makes a tiny real request, which shows at once whether it works.
 - Title matching is by words only; there is no AI check for equivalent titles.
 - Pay is found by wording, so an unusual way of writing it is missed. Such jobs are kept.
 - Existing data in `~/.job-copilot` predates this repo. Import only reads it.
@@ -184,12 +187,17 @@ weekday there may be more, so count again before deciding:
 - On Indeed and the sites without a search, the user says when they are logged in. FoundIt and Glassdoor
   refused a background browser on 2026-12-25, but open in a visible window.
 - Saved logins work on Windows only.
-- Model prices are fixed in `core/budget.py`; update them if Groq changes its prices.
+- Model prices are fixed in `core/ai_models.py`; update them if a provider changes its prices. Google may end
+  `gemini-3.1-flash-lite` from 2027-05-07 on.
 - Portal terms restrict automation, so accounts carry some risk of restriction.
 - `.env` deny rules cover Claude's file tools, not every script that could open the file.
 
 ## Latest Changes
 
+- 2026-12-30: **More AI providers.** OpenAI, Anthropic and Google Gemini can be used besides Groq. Each kind of work
+  has its own model: automatically the cheapest one that was tried for it, or the one the user picks on the Accounts
+  page, where prices are shown. If a provider does not work, a cheap model of another one steps in. All share the
+  daily limit. With only a Groq key nothing changes; two real runs with made-up data cost $0.0009 together.
 - 2026-12-30: **Jobs are judged by what the company itself asks for.** The user found jobs in the lists that ask for
   far more years and skills than they have. Reasons: a search listed jobs whose description nobody had read (all 160),
   only the portal's text was checked if a company takes applications itself, and "To confirm" did not say that a job

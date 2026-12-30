@@ -5,7 +5,8 @@ import re
 
 from pydantic import BaseModel, ConfigDict
 
-from job_copilot.ai.groq_client import GroqClient
+from job_copilot.ai.client import AiClient
+from job_copilot.core.ai_models import AiTask
 from job_copilot.core.text import normalise
 
 MIN_CONFIDENCE = 0.85
@@ -75,7 +76,7 @@ class _Matches(BaseModel):
 
 
 class AnswerMatcher:
-    def __init__(self, client: GroqClient) -> None:
+    def __init__(self, client: AiClient) -> None:
         self._client = client
 
     def __call__(self, new: list[str], saved: list[str]) -> dict[str, str]:
@@ -86,7 +87,7 @@ class AnswerMatcher:
             for name, questions in (("new", new), ("saved", saved))
         }
         answer = self._client.ask(
-            self._client.settings.model,
+            AiTask.ANSWER,
             INSTRUCTIONS,
             json.dumps(lists, ensure_ascii=False),
             _Matches,

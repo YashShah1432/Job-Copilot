@@ -51,7 +51,7 @@ def test_verify_explains_what_is_missing(jd_file: Path, capsys: pytest.CaptureFi
     assert "--init" in capsys.readouterr().out
     main.launch_app(["--init"])
     assert main.launch_app(["--verify", str(jd_file)]) == 1
-    assert "GROQ_API_KEY is missing" in capsys.readouterr().out
+    assert "No AI key is saved yet" in capsys.readouterr().out
     assert main.launch_app(["--verify", str(jd_file.parent / "none.txt")]) == 1
     assert "none.txt" in capsys.readouterr().out
 

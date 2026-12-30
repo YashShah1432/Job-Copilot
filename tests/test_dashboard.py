@@ -20,9 +20,10 @@ import uvicorn
 from fastapi.testclient import TestClient
 from playwright.sync_api import Browser, Page, Route, expect
 
-from job_copilot.ai.groq_client import load_ai_settings
+from job_copilot.ai.client import load_ai_settings
 from job_copilot.console import ask_user, say
 from job_copilot.core import health
+from job_copilot.core.ai_models import AiTask, load_choices
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.company_boards import BoardError, FoundBoard
 from job_copilot.core.database import DATABASE_NAME, open_database
@@ -555,28 +556,69 @@ def test_wordings_follow_a_rewritten_project_too(client: TestClient, data_dir: P
     assert load_versions(data_dir).unconfirmed == ["Built an AI search tool."]
 
 
-def test_a_groq_key_is_tested_saved_encrypted_and_never_returned(
+def test_an_ai_key_is_tested_saved_encrypted_and_never_returned(
     client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    status = 401
+    works = False
     real = httpx2.Client
 
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if not works:
+            return httpx2.Response(401)
+        if request.method == "GET":
+            return httpx2.Response(200, json={"data": [{"id": "gpt-6-luna"}]})
+        choice = {"message": {"content": '{"word": "ready"}'}, "finish_reason": "stop"}
+        usage = {"prompt_tokens": 100, "completion_tokens": 20}
+        return httpx2.Response(200, json={"choices": [choice], "usage": usage})
+
     def fake(**_: object) -> httpx2.Client:
-        return real(transport=httpx2.MockTransport(lambda _: httpx2.Response(status)))
+        return real(transport=httpx2.MockTransport(reply))
 
     monkeypatch.setattr(httpx2, "Client", fake)
-    key = "gsk_" + "a1" * 15
+    key = "sk-proj-" + "a1" * 15
     for wrong in ("hello", key):
-        response = client.post("/api/groq", json={"key": wrong})
+        response = client.post("/api/ai/keys/openai", json={"key": wrong})
         assert response.status_code == 422
         assert wrong not in response.text
+    assert client.post("/api/ai/keys/unknown", json={"key": key}).status_code == 404
     assert not client.get("/api/overview").json()["ai_ready"]
 
-    status = 200
-    response = client.post("/api/groq", json={"key": f" GROQ_API_KEY={key} "})
-    assert response.json() == {"ai_ready": True}
-    assert load_ai_settings(data_dir).api_key.get_secret_value() == key
-    assert key.encode() not in (data_dir / "groq.secret").read_bytes()
+    works = True
+    response = client.post("/api/ai/keys/openai", json={"key": f" OPENAI_API_KEY={key} "})
+    assert response.json() == {"cost": 0.00002}
+    assert client.get("/api/overview").json()["ai_spent"] == 0.00002
+    assert load_ai_settings(data_dir).keys["openai"].get_secret_value() == key
+    assert key.encode() not in (data_dir / "openai.secret").read_bytes()
+    assert key not in response.text + client.get("/api/ai").text
+
+    assert client.delete("/api/ai/keys/openai").json() == {"has_key": False}
+    assert not client.get("/api/overview").json()["ai_ready"]
+
+
+def test_the_model_for_each_kind_of_work_can_be_chosen(
+    client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_" + "a1" * 15)
+
+    def writing(ai: Any) -> Any:
+        return next(task for task in ai["tasks"] if task["key"] == "write")
+
+    ai = client.get("/api/ai").json()
+    assert [p["key"] for p in ai["providers"] if p["has_key"]] == ["groq"]
+    assert not any(p["can_forget"] for p in ai["providers"])  # it was not saved here
+    work = writing(ai)
+    assert (work["chosen"], work["automatic"][0]["id"]) == (None, "openai/gpt-oss-120b")
+    assert {m["id"] for m in work["models"] if m["has_key"]} == {
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+    }
+
+    choice = {"task": "write", "model": "openai/gpt-oss-20b"}
+    assert writing(client.post("/api/ai/models", json=choice).json())["chosen"] == choice["model"]
+    assert load_choices(data_dir) == {AiTask.WRITE: "openai/gpt-oss-20b"}
+    assert client.post("/api/ai/models", json=choice | {"model": "x"}).status_code == 422
+    assert client.post("/api/ai/models", json=choice | {"task": "sing"}).status_code == 422
+    assert writing(client.post("/api/ai/models", json={"task": "write"}).json())["chosen"] is None
 
 
 def test_the_login_for_company_sites_is_never_returned(client: TestClient, data_dir: Path) -> None:
@@ -784,7 +826,7 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
     texts = {
         "insights": "What leads to answers",
         "answers": "No answers yet",
-        "accounts": "Groq (AI)",
+        "accounts": "Which model does what",
         "settings": "Jobs you want",
     }
     for name, text in ({"resume": "Please check"} | texts).items():

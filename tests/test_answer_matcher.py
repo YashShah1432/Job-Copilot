@@ -6,7 +6,7 @@ import httpx2
 import pytest
 
 from job_copilot.ai.answer_matcher import AnswerMatcher, same_details
-from tests.test_groq import Groq, success
+from tests.test_ai_client import Groq, success
 
 SAVED = ["Are you open to relocating?", "Current CTC", "Years of experience in Python"]
 

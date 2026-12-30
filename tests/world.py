@@ -9,8 +9,10 @@ from typing import Any
 
 import pytest
 from playwright.sync_api import BrowserContext, Page
+from pydantic import SecretStr
 
 from job_copilot import apply_commands, browser_commands, prepare_commands, search_commands
+from job_copilot.ai.client import AiSettings
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.requirements import AnyOfSkills, Requirements
 from job_copilot.core.settings import Config, save_settings
@@ -18,6 +20,7 @@ from job_copilot.core.vault import SessionVault
 from tests.resume_data import RESUME
 from tests.test_answers import CONTACT, PROFILE
 
+AI_SETTINGS = AiSettings(keys={"groq": SecretStr("test")})
 # None means that nobody answers, or that the user only did something in the browser, which has to
 # be noticed.
 Reply = str | Callable[[Page], str | None] | None
@@ -112,7 +115,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: Callable[..., P
     monkeypatch.setattr(browser_commands, "ask_user", world.user)
     work_out = lambda _: lambda *_: world.worked_out  # noqa: E731
     monkeypatch.setattr(browser_commands, "AnswerReasoner", work_out)
-    monkeypatch.setattr(prepare_commands, "load_ai_settings", lambda _: _Settings())
+    monkeypatch.setattr(prepare_commands, "load_ai_settings", lambda _: AI_SETTINGS)
     monkeypatch.setattr(prepare_commands, "JobReader", lambda _: read)
     monkeypatch.setattr(prepare_commands, "tailor", lambda *_: resume)
     monkeypatch.setattr(prepare_commands, "write_resume_pdf", make_pdf)
@@ -122,7 +125,3 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: Callable[..., P
     monkeypatch.setattr(SessionVault, "load", lambda *_: {} if world.logged_in else None)
     monkeypatch.setattr(SessionVault, "save", lambda *_: None)
     return world
-
-
-class _Settings:
-    model = tailor_model = "test-model"

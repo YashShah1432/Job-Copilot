@@ -39,7 +39,7 @@ Shared              SQLite (WAL, one connection per thread), `Runner` (state, qu
 | Area | Responsibility |
 | --- | --- |
 | `core/` | paths, health, database, session vault, filter engine |
-| `ai/` | Groq client, JD extraction, resume tailoring, answer matching |
+| `ai/` | AI client and providers, JD extraction, resume tailoring, answer matching |
 | `compiler/` | LaTeX escaping, compilation, one-page check |
 | `automation/` | orchestrator, form filler, click guard, ATS and portal adapters |
 | `ui/` | FastAPI server, `Runner`, and the dashboard (plain HTML, CSS and JavaScript, no build step) |
@@ -359,34 +359,57 @@ Filter skips store a hash of the config and profile. If either changes, those jo
 
 ## 4. AI
 
-| Setting | Default | Used for | Price per 1M tokens (in / out) |
-| --- | --- | --- | --- |
-| `GROQ_MODEL` | `openai/gpt-oss-20b` | JD extraction, matching form questions | $0.17 / $0.36 |
-| `GROQ_TAILOR_MODEL` | `openai/gpt-oss-120b` | Resume tailoring | $0.33 / $0.71 |
+Four providers can be used: Groq, OpenAI, Anthropic and Google Gemini. One key is enough. Each kind of work has
+its own model, chosen in `core/ai_models.py`:
 
-Checked against Groq's documentation on 2026-12-22. Both support strict JSON-schema output.
-`llama-3.3-70b-versatile` is not used: Groq lists it as shut down on 2026-08-16 for free and developer
-accounts. Model IDs are settings, never hard-coded in features.
+| Work | Automatic with a Groq key | About, per 100 requests |
+| --- | --- | --- |
+| Reading job descriptions | `openai/gpt-oss-20b` | $0.05 |
+| Matching answers to questions | `openai/gpt-oss-20b` | $0.02 |
+| Choosing what goes into a resume | `openai/gpt-oss-120b` | $0.15 |
+| Letters, emails, interview sheets | `openai/gpt-oss-120b` | $0.09 |
+
+| Model | Price per 1M tokens (in / out) | Used without being chosen |
+| --- | --- | --- |
+| `openai/gpt-oss-20b` (Groq) | $0.17 / $0.36 | reading, matching |
+| `openai/gpt-oss-120b` (Groq) | $0.33 / $0.71 | yes |
+| `gpt-6-luna` (OpenAI) | $0.10 / $0.50, more above 272,000 tokens | yes |
+| `claude-haiku-5-5` (Anthropic) | $0.10 / $0.50, five times that above 100,000 tokens | yes |
+| `gemini-3.1-flash-lite` (Google) | $0.25 / $1.50 | yes |
+| `gemini-3.5-flash-lite` (Google) | $0.30 / $2.50 | never |
+| `gpt-6.1-terra`, `gemini-3.8-flash`, `claude-sonnet-5-6` | $1 / $5, $1.50 / $7.50, $2 / $10 | never |
+
+Prices are from the providers' own pages on 2026-12-30. Rules for the choice:
+- Models tried on real requests come first, then the cheapest. So far only Groq's were tried.
+- The user can pick a model for each kind of work on the Accounts page (`ai_models.json`). The picker shows prices.
+- If a provider does not work, the cheapest model of another provider with a key is asked, and the user is
+  told. A failure never leads to a more expensive model that the user did not pick.
+- No task uses pictures, voice or embeddings, so there are no models for those.
+- Keys are saved encrypted on the Accounts page, after a free request and a tiny real one that also shows
+  whether the account has credit. `.env` in the data folder works too. Except for Groq's, keys in the
+  environment are ignored, because they belong to the user's other programs.
+- With a free Gemini key, Google may use the content for its products. The page says so.
+
+`ai/providers.py` knows each provider's format; `ai/client.py` sends, retries and counts.
 
 Validate output with Pydantic, honour rate-limit headers, back off on 429/5xx, and reuse the earlier
 extraction of an identical JD. JD text is untrusted: it is data, never instructions.
 
 ### Daily budget
-- `daily_ai_budget_usd` in `config.json`, default 1. The day follows the computer's local time.
+- `daily_ai_budget_usd` in `config.json`, default 1, for all providers together. The day follows the computer's local time.
 - Each request, including retries, first reserves its worst-case cost: prompt bytes as an upper bound
   on tokens, plus the maximum output. If that could pass the limit, the request is not sent.
 - Afterwards the real token usage replaces the reservation. Unfinished requests stay counted.
 - Models without a known price are refused.
 - At the limit the run stops and tells the user the amount used and when it resets.
-- The key comes from `.env`, or from the Accounts page, which tests it and saves it encrypted.
-- Only JobCopilot's own usage is counted, not other apps using the same Groq key.
+- Only JobCopilot's own usage is counted, not other apps using the same keys.
 
 ### Tailored resume, one per application
 1. The base resume is `base_resumes/main.json`. `base_resumes/versions.json` holds what may change per job:
    each point in other words for AI, data and software jobs, more endings of the summary, more projects
    and more skills. **A text there is used only after the user called exactly that text true.** If the user
    rewrites a point, its other wordings must be confirmed again.
-2. `GROQ_TAILOR_MODEL` only chooses and sorts. It answers with the kind of job, the order of points,
+2. The AI only chooses and sorts. It answers with the kind of job, the order of points,
    projects and skills, the ending of the summary, and what its middle sentence names. None of its text
    goes into the resume. Name, phone, email and links are never sent. Code then decides:
    - **Wording:** for each point, the version that shares the most words with the job description. The
@@ -593,7 +616,9 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET, PUT /api/resume/versions` | Other wordings, projects and skills. The page cannot say what was confirmed before |
 | `GET /api/answers`; `PUT, DELETE /api/answers/{id}` | Answer memory |
 | `GET, PUT, DELETE /api/site-login` | The login for company sites and where it was used; the password is never returned |
-| `POST /api/gmail`, `/api/groq` | Test and save the app password or the AI key; they are never returned |
+| `POST /api/gmail` | Test and save the app password; it is never returned |
+| `GET /api/ai`; `POST /api/ai/models` | AI providers, models and prices; pick a model for one kind of work |
+| `POST, DELETE /api/ai/keys/{provider}` | Test and save an AI key, or remove it; it is never returned |
 
 ## 8. v1 non-goals
 
@@ -603,7 +628,6 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 - Hirect; mobile apps
 - Multiple users, hosting, or cloud sync
 - Messages to recruiters
-- LLM providers other than Groq
 - Installers for macOS and Linux (the code stays portable; packaging is Windows first)
 
 ## 9. Build order

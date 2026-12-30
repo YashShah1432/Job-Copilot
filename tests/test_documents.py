@@ -13,7 +13,7 @@ from pypdf import PdfReader
 
 from job_copilot import document_commands
 from job_copilot.ai import interview_writer
-from job_copilot.ai.groq_client import AiError, GroqClient
+from job_copilot.ai.client import AiClient, AiError
 from job_copilot.ai.interview_writer import DraftQuestion, QuestionDraft, write_interview_sheet
 from job_copilot.automation.assistant import fill_open_form
 from job_copilot.automation.form_filler import fill_form
@@ -47,9 +47,6 @@ NEEDS = Requirements(
 
 class Ai:
     """Gives a prepared answer, or fails."""
-
-    class settings:  # noqa: N801 - like the attribute of the real client
-        tailor_model = "test-model"
 
     def __init__(self, answer: Any) -> None:
         self.answer = answer
@@ -153,7 +150,7 @@ def test_both_are_shown_in_the_terminal(
     monkeypatch.setattr(document_commands, "build_letter_pdf", lambda *_: b"%PDF-1.4 letter")
     assert launch_app(["--letter", link]) == 0
     assert "Dear Hiring Team" in capsys.readouterr().out
-    monkeypatch.setattr(GroqClient, "ask", Ai(AiError("not available")).ask)
+    monkeypatch.setattr(AiClient, "ask", Ai(AiError("not available")).ask)
     assert launch_app(["--interview", link]) == 0
     output = capsys.readouterr().out
     assert "What have you built with Python?\n  - " in output

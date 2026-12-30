@@ -9,14 +9,15 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
-from job_copilot.ai.groq_client import (
+from job_copilot.ai.client import (
+    AiClient,
     AiError,
     AiSettings,
-    GroqClient,
     InvalidAnswerError,
     load_ai_settings,
 )
 from job_copilot.ai.job_reader import JobReader
+from job_copilot.core.ai_models import AiTask, save_choice
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.requirements import Requirements
 
@@ -49,9 +50,9 @@ class Groq:
         self.requests: list[httpx2.Request] = []
         self.waits: list[float] = []
         self.budget = AiBudget(db, Decimal(1))
-        settings = AiSettings(api_key=SecretStr(KEY))
+        settings = AiSettings(keys={"groq": SecretStr(KEY)})
         http = httpx2.Client(transport=httpx2.MockTransport(self._reply))
-        self.client = GroqClient(settings, self.budget, http, self.waits.append)
+        self.client = AiClient(settings, self.budget, http, self.waits.append)
         self.read = JobReader(self.client)
 
     def _reply(self, request: httpx2.Request) -> httpx2.Response:
@@ -180,12 +181,14 @@ def test_no_request_is_sent_over_budget(db: sqlite3.Connection) -> None:
 def test_settings_come_from_the_data_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in ("GROQ_API_KEY", "GROQ_MODEL", "GROQ_TAILOR_MODEL"):
-        monkeypatch.delenv(name, raising=False)
-    with pytest.raises(AiError, match="GROQ_API_KEY"):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(AiError, match="No AI key"):
         load_ai_settings(tmp_path)
-    (tmp_path / ".env").write_text(f"GROQ_API_KEY={KEY}\nGROQ_MODEL=\n", encoding="utf-8")
+    (tmp_path / ".env").write_text(f"GROQ_API_KEY={KEY}\nGEMINI_API_KEY=\n", encoding="utf-8")
     settings = load_ai_settings(tmp_path)
-    assert settings.api_key.get_secret_value() == KEY
-    assert settings.model == "openai/gpt-oss-20b"
+    assert settings.keys["groq"].get_secret_value() == KEY
+    assert settings.models(AiTask.READ)[0].id == "openai/gpt-oss-20b"
     assert KEY not in repr(settings)
+    assert list(settings.keys) == ["groq"]
+    save_choice(tmp_path, AiTask.READ, "openai/gpt-oss-120b")
+    assert load_ai_settings(tmp_path).models(AiTask.READ)[0].id == "openai/gpt-oss-120b"

@@ -5,9 +5,10 @@ import re
 
 from pydantic import BaseModel, ConfigDict
 
-from job_copilot.ai.groq_client import AiError, GroqClient
+from job_copilot.ai.client import AiClient, AiError
 from job_copilot.ai.job_reader import MAX_JD_CHARACTERS, without_markers
 from job_copilot.ai.resume_tailor import resume_for_ai
+from job_copilot.core.ai_models import AiTask
 from job_copilot.core.budget import DailyBudgetReachedError
 from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import Resume
@@ -53,7 +54,7 @@ class EmailDraft(BaseModel):
 
 
 def write_email(
-    client: GroqClient, resume: Resume, jd_text: str, needs: Requirements, title: str, company: str
+    client: AiClient, resume: Resume, jd_text: str, needs: Requirements, title: str, company: str
 ) -> str:
     """The complete text of the email."""
     middle = _plain_paragraphs(resume)
@@ -66,7 +67,7 @@ def write_email(
     with contextlib.suppress(AiError, DailyBudgetReachedError):  # the plain version will do
         for _ in range(MAX_ATTEMPTS):
             draft = client.ask(
-                client.settings.tailor_model,
+                AiTask.WRITE,
                 INSTRUCTIONS,
                 request + correction,
                 EmailDraft,

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import httpx2
 
-from job_copilot.ai.groq_client import AiError, GroqClient, load_ai_settings
+from job_copilot.ai.client import AiClient, AiError, load_ai_settings
 from job_copilot.ai.job_reader import JobReader
 from job_copilot.ai.resume_tailor import MAX_PROJECTS, shows_city, tailor
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
@@ -185,7 +185,7 @@ def check_job(source: str, listing: Listing, *, make_resume: bool = False) -> in
         try:
             raw = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
             text = raw.decode("utf-8-sig", errors="replace")
-            client = GroqClient(load_ai_settings(data_dir), budget, http)
+            client = AiClient(load_ai_settings(data_dir), budget, http)
             reader = JobReader(client)
             verdict = assess(listing, text, config, profile, read_and_print)
 

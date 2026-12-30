@@ -15,10 +15,9 @@ from urllib.parse import urlsplit
 import httpx2
 from playwright.sync_api import BrowserContext, Error, Response
 
-from job_copilot.ai.groq_client import (
+from job_copilot.ai.client import (
+    AiClient,
     AiError,
-    AiSettings,
-    GroqClient,
     InvalidAnswerError,
     load_ai_settings,
 )
@@ -47,6 +46,7 @@ from job_copilot.browser_commands import (
 from job_copilot.commands import write_resume_pdf
 from job_copilot.compiler.latex import LatexError
 from job_copilot.console import console, say
+from job_copilot.core.ai_models import AiTask
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing
@@ -91,8 +91,7 @@ class Desk:
     conn: sqlite3.Connection
     store: JobStore
     budget: AiBudget
-    settings: AiSettings
-    client: GroqClient
+    client: AiClient
     verifier: JobVerifier
 
     def is_checked(self, job: sqlite3.Row) -> bool:
@@ -150,7 +149,7 @@ class Desk:
         pdf = write_resume_pdf(resume, job["company"], job["title"], show_city=city)
         content = resume.model_dump_json()
         self.store.add_resume(
-            job_id, BASE_RESUME.name, content, str(pdf), self.settings.tailor_model
+            job_id, BASE_RESUME.name, content, str(pdf), self.client.model_for(AiTask.RESUME)
         )
         return resume, pdf
 
@@ -201,11 +200,10 @@ def open_desk() -> Iterator[Desk]:
         httpx2.Client(timeout=60) as http,
     ):
         budget = AiBudget(conn, config.daily_ai_budget_usd)
-        settings = load_ai_settings(data_dir)
-        client = GroqClient(settings, budget, http)
+        client = AiClient(load_ai_settings(data_dir), budget, http, tell=say)
         verifier = JobVerifier(conn, config, profile, JobReader(client))
         store = JobStore(conn, config.repost_window_days)
-        yield Desk(data_dir, config, profile, conn, store, budget, settings, client, verifier)
+        yield Desk(data_dir, config, profile, conn, store, budget, client, verifier)
 
 
 @contextlib.contextmanager

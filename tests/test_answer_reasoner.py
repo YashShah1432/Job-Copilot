@@ -6,7 +6,7 @@ import pytest
 
 from job_copilot.ai.answer_reasoner import AnswerReasoner, proven
 from job_copilot.core.answers import Known, Unknown
-from tests.test_groq import Groq, success
+from tests.test_ai_client import Groq, success
 
 SKILLS = Known("Skills the applicant has used", "Python, FastAPI, Docker, REST APIs, SQL")
 YEARS = Known("Total years of experience", "1")

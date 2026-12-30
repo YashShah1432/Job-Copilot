@@ -10,7 +10,7 @@ import pytest
 from playwright.sync_api import Page
 
 from job_copilot import prepare_commands
-from job_copilot.ai.groq_client import InvalidAnswerError
+from job_copilot.ai.client import InvalidAnswerError
 from job_copilot.core.budget import DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore

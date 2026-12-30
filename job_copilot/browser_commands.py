@@ -12,7 +12,7 @@ from playwright.sync_api import BrowserContext, Error, Page
 
 from job_copilot.ai.answer_matcher import AnswerMatcher
 from job_copilot.ai.answer_reasoner import AnswerReasoner
-from job_copilot.ai.groq_client import AiError, GroqClient, load_ai_settings
+from job_copilot.ai.client import AiClient, AiError, load_ai_settings
 from job_copilot.automation.account_page import AccountPage, read_account_form
 from job_copilot.automation.assistant import Report, RunState, assist, find_problem
 from job_copilot.automation.browser import (
@@ -247,7 +247,7 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
             client = None
             with contextlib.suppress(AiError):  # works without a key, but only word for word
                 budget = AiBudget(conn, config.daily_ai_budget_usd)
-                client = GroqClient(load_ai_settings(data_dir), budget, http)
+                client = AiClient(load_ai_settings(data_dir), budget, http, tell=say)
             book = answer_book(conn, resume, profile, config, client)
             company = company or company_from_url(url)
             state = assist(
@@ -288,7 +288,7 @@ def answer_book(
     resume: Resume,
     profile: Profile,
     config: Config,
-    client: GroqClient | None,
+    client: AiClient | None,
 ) -> AnswerBook:
     """What answers the questions of a form. Without the AI, more of them are left to the user."""
     if client is None:

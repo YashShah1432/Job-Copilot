@@ -4,8 +4,9 @@ import re
 
 from pydantic import BaseModel, ConfigDict
 
-from job_copilot.ai.groq_client import AiError, GroqClient
+from job_copilot.ai.client import AiClient, AiError
 from job_copilot.ai.job_reader import MAX_JD_CHARACTERS, without_markers
+from job_copilot.core.ai_models import AiTask
 from job_copilot.core.budget import DailyBudgetReachedError
 from job_copilot.core.documents import (
     InterviewQuestion,
@@ -61,12 +62,12 @@ class QuestionDraft(BaseModel):
 
 
 def write_interview_sheet(
-    client: GroqClient, resume: Resume, jd_text: str, needs: Requirements, title: str
+    client: AiClient, resume: Resume, jd_text: str, needs: Requirements, title: str
 ) -> InterviewSheet:
     points = resume_points(resume)
     try:
         draft = client.ask(
-            client.settings.tailor_model,
+            AiTask.WRITE,
             INSTRUCTIONS,
             "RESUME POINTS\n"
             + "\n".join(f"{n}: {point}" for n, point in enumerate(points))

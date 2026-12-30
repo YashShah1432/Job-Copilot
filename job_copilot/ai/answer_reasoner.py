@@ -9,7 +9,8 @@ import re
 from pydantic import BaseModel, ConfigDict
 
 from job_copilot.ai.answer_matcher import FILLER, details, is_about_experience
-from job_copilot.ai.groq_client import GroqClient
+from job_copilot.ai.client import AiClient
+from job_copilot.core.ai_models import AiTask
 from job_copilot.core.answers import Known, Unknown
 from job_copilot.core.ranges import NUMBER, fits
 from job_copilot.core.text import normalise
@@ -64,7 +65,7 @@ class _Answers(BaseModel):
 
 
 class AnswerReasoner:
-    def __init__(self, client: GroqClient) -> None:
+    def __init__(self, client: AiClient) -> None:
         self._client = client
 
     def __call__(self, questions: list[Unknown], facts: list[Known]) -> dict[str, str]:
@@ -82,7 +83,7 @@ class AnswerReasoner:
             ],
         }
         reply = self._client.ask(
-            self._client.settings.model,
+            AiTask.ANSWER,
             INSTRUCTIONS,
             json.dumps(data, ensure_ascii=False),
             _Answers,

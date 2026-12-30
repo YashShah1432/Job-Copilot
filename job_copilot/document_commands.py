@@ -3,8 +3,8 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from job_copilot.ai.client import AiError
 from job_copilot.ai.email_writer import write_email
-from job_copilot.ai.groq_client import AiError
 from job_copilot.ai.interview_writer import write_interview_sheet
 from job_copilot.compiler.latex import LatexError, build_letter_pdf
 from job_copilot.console import say

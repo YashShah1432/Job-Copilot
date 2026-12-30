@@ -13,7 +13,7 @@ import pytest
 from playwright.sync_api import BrowserContext, Page
 
 from job_copilot import browser_commands, prepare_commands, search_commands
-from job_copilot.ai.groq_client import InvalidAnswerError
+from job_copilot.ai.client import InvalidAnswerError
 from job_copilot.automation import assistant, job_search
 from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.job_page import JobPage, read_job

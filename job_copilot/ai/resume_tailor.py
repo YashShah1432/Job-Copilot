@@ -6,8 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from job_copilot.ai.groq_client import GroqClient
+from job_copilot.ai.client import AiClient
 from job_copilot.ai.job_reader import MAX_JD_CHARACTERS, without_markers
+from job_copilot.core.ai_models import AiTask
 from job_copilot.core.filters import Listing, asks_for, place_words, work_mode
 from job_copilot.core.jobs import normalise_location
 from job_copilot.core.requirements import Requirements
@@ -110,13 +111,13 @@ class Draft(_Part):
 
 
 def tailor(
-    client: GroqClient, resume: Resume, versions: Versions, title: str, jd_text: str
+    client: AiClient, resume: Resume, versions: Versions, title: str, jd_text: str
 ) -> Resume:
     versions = versions.confirmed_only()
     everything = _with_everything(resume, versions)
     jd = f"{title}\n{without_markers(jd_text)}"[:MAX_JD_CHARACTERS]
     draft = client.ask(
-        client.settings.tailor_model,
+        AiTask.RESUME,
         INSTRUCTIONS,
         f"{resume_for_ai(everything)}\n\n"
         f"THINGS BUILT\n{_numbered(things_built(everything))}\n\n"

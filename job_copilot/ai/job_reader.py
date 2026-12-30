@@ -2,7 +2,8 @@
 
 import re
 
-from job_copilot.ai.groq_client import GroqClient
+from job_copilot.ai.client import AiClient
+from job_copilot.core.ai_models import AiTask
 from job_copilot.core.requirements import Requirements, drop_unsupported
 
 MAX_JD_CHARACTERS = 30_000
@@ -49,13 +50,13 @@ def without_markers(jd_text: str) -> str:
 
 
 class JobReader:
-    def __init__(self, client: GroqClient) -> None:
+    def __init__(self, client: AiClient) -> None:
         self._client = client
 
     def __call__(self, jd_text: str) -> Requirements:
         text = without_markers(jd_text)
         answer = self._client.ask(
-            self._client.settings.model,
+            AiTask.READ,
             INSTRUCTIONS,
             f"<job_description>\n{text[:MAX_JD_CHARACTERS]}\n</job_description>",
             Requirements,

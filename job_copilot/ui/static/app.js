@@ -267,7 +267,7 @@ async function todayPage() {
     const steps = [
       !info.has_resume && todo("Add your resume", "Without it, no application can be made.", "Show how", "#resume"),
       !info.has_titles && todo("Choose the roles you want", "The search needs at least one job title.", "Choose", "#settings"),
-      !info.ai_ready && todo("Add your Groq key", "It is needed to read job descriptions.", "Add it", "#accounts"),
+      !info.ai_ready && todo("Add an AI key", "It is needed to read job descriptions.", "Add it", "#accounts"),
       info.unconfirmed.length > 0 && todo("Check your resume points",
         `Some points for ${info.unconfirmed.join(" and ")} were drafted for you. Applying starts once you confirm them.`, "Check them", "#resume"),
       info.new_versions > 0 && todo("Check the texts for different jobs",
@@ -700,9 +700,8 @@ function siteLoginCard(login, info) {
 }
 
 async function accountsPage() {
-  const [info, login] = await Promise.all([api("GET", "/overview"), api("GET", "/site-login")]);
+  const [info, login, ai] = await Promise.all([api("GET", "/overview"), api("GET", "/site-login"), api("GET", "/ai")]);
   const password = h("input", { type: "password", autocomplete: "off", "aria-label": "Gmail app password", required: true });
-  const groqKey = h("input", { type: "password", autocomplete: "off", "aria-label": "Groq API key", required: true });
   const site = (p) => h("section", { class: "card stack" },
     h("div", { class: "row spread" }, h("h2", {}, portal(p.key)),
       h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, p.logged_in ? "Logged in" : "Not logged in")),
@@ -723,17 +722,56 @@ async function accountsPage() {
       }) },
       h("label", {}, h("b", {}, "App password for ", info.email), password),
       h("p", { class: "hint" }, "16 letters from ", h("a", { href: "https://myaccount.google.com/apppasswords", target: "_blank", rel: "noopener noreferrer" }, "Google's app password page"), ". Not your normal password."),
-      h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect")))),
-      h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Groq (AI)"),
-        h("span", { class: `badge ${info.ai_ready ? "" : "wait"}` }, info.ai_ready ? "Key saved" : "Needed")),
-      h("p", { class: "soft small" }, "Reads job descriptions and picks what suits them from your resume, within your daily limit."),
+      h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect"))))),
+    aiCard(ai, info));
+}
+
+const AI_TASKS = {
+  read: "Read job descriptions", answer: "Match answers to questions in forms", resume: "Choose what goes into a resume",
+  write: "Write letters, emails and interview sheets",
+};
+
+/** Keys of the AI providers, and which model does which work. */
+function aiCard(ai, info) {
+  const price = (model) => `$${(model.cost * 100).toFixed(2)} per 100`;
+  const provider = (p) => {
+    const key = h("input", { type: "password", autocomplete: "off", "aria-label": `${p.label} API key`, required: true });
+    return h("div", { class: "stack" },
+      h("div", { class: "row spread" }, h("h3", {}, p.label),
+        h("span", { class: `badge ${p.has_key ? "" : "no"}` }, p.has_key ? "Key saved" : "No key")),
       h("form", { class: "stack", onsubmit: press(async () => {
-        await api("POST", "/groq", { key: groqKey.value });
-        toast("The key works."); await accountsPage();
+        const { cost } = await api("POST", `/ai/keys/${p.key}`, { key: key.value });
+        toast(`The key works. Trying it cost $${cost.toFixed(5)}.`); await accountsPage();
       }) },
-      h("label", {}, h("b", {}, info.ai_ready ? "New API key" : "API key"), groqKey),
-      h("p", { class: "hint" }, "Starts with gsk_. Make one on ", h("a", { href: "https://console.groq.com/keys", target: "_blank", rel: "noopener noreferrer" }, "Groq's key page"), "."),
-      h("div", {}, h("button", {}, info.ai_ready ? "Replace" : "Save"))))));
+      h("label", {}, h("b", {}, p.has_key ? "New API key" : "API key"), key),
+      h("p", { class: "hint" }, p.key_start && `Starts with ${p.key_start}. `, "Make one on ",
+        h("a", { href: p.key_page, target: "_blank", rel: "noopener noreferrer" }, `${p.label}'s key page`), "."),
+      p.note && h("p", { class: "hint" }, p.note),
+      h("div", { class: "row" }, h("button", {}, p.has_key ? "Replace" : "Save"),
+        p.can_forget && button("Remove", async () => {
+          if (!confirm(`Remove the ${p.label} key from JobCopilot?`)) return;
+          await api("DELETE", `/ai/keys/${p.key}`); toast("Removed."); await accountsPage();
+        }, "quiet"))));
+  };
+  const work = (task) => {
+    const [automatic] = task.automatic;
+    const option = (model) => h("option", { value: model.id, disabled: !model.has_key },
+      `${model.label}, ${price(model)}${model.has_key ? "" : " (no key)"}`);
+    const choice = h("select", { onchange: press(async () => {
+      await api("POST", "/ai/models", { task: task.key, model: choice.value || null });
+      toast("Saved.");
+    }) },
+    h("option", { value: "" }, automatic ? `Automatic: ${automatic.label}, ${price(automatic)}` : "Automatic"),
+    task.models.map(option));
+    choice.value = task.chosen ?? "";
+    return h("label", {}, h("b", {}, AI_TASKS[task.key]), choice);
+  };
+  return h("section", { class: "card stack" }, h("h2", {}, "AI"),
+    h("p", { class: "soft small" }, `One key is enough. Each kind of work gets the cheapest model that was tested for it. If you save more keys, another cheap model steps in when a provider does not work. Together they stay within your limit of $${info.ai_limit.toFixed(2)} a day.`),
+    h("div", { class: "pairs" }, ai.providers.map(provider)),
+    h("h3", {}, "Which model does what"),
+    h("p", { class: "soft small" }, "The prices are for 100 usual requests, such as reading 100 job descriptions."),
+    h("div", { class: "pairs" }, ai.tasks.map(work)));
 }
 
 function tagEditor(values, label) {

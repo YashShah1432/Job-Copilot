@@ -149,6 +149,8 @@ summary .badge { margin-left: .6rem; }
 .item > .quiet { margin-top: .6rem; }
 .item > p + .fields { margin-top: .9rem; }
 .accounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 1.25rem; }
+.pairs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 1.5rem 2rem; }
+.pairs select { width: 100%; }
 .answer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 1rem; align-items: start; }
 .answer + .answer { padding-top: 1rem; border-top: 1px solid var(--line); }
 .save { position: sticky; bottom: 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem;

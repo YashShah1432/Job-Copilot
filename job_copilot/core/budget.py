@@ -8,27 +8,13 @@ import sqlite3
 from collections.abc import Callable
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
-from typing import NamedTuple
 
+from job_copilot.core.ai_models import MODELS
 from job_copilot.core.database import transaction, utc_text
 
 MICRO = 1_000_000
 # Allowance for tokens the provider adds around the prompt.
 PROMPT_OVERHEAD_TOKENS = 1_000
-
-
-class Price(NamedTuple):
-    """US dollars per million tokens."""
-
-    input: Decimal
-    output: Decimal
-
-
-# From https://console.groq.com/docs/models on 2026-12-22.
-PRICES = {
-    "openai/gpt-oss-20b": Price(Decimal("0.17"), Decimal("0.36")),
-    "openai/gpt-oss-120b": Price(Decimal("0.33"), Decimal("0.71")),
-}
 
 
 class DailyBudgetReachedError(Exception):
@@ -40,11 +26,14 @@ def _local_now() -> datetime:
 
 
 def _cost_micro_usd(model: str, input_tokens: int, output_tokens: int) -> int:
-    price = PRICES.get(model)
-    if price is None:
+    known = MODELS.get(model)
+    if known is None:
         raise ValueError(f"No price is set for {model!r}, so its cost cannot be limited.")
+    price = known.price
     # Dollars per million tokens equals micro-dollars per token.
     cost = input_tokens * price.input + output_tokens * price.output
+    if price.long_from is not None and input_tokens > price.long_from:
+        cost *= price.long_factor
     return int(cost.to_integral_value(ROUND_CEILING))
 
 

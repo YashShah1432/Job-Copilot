@@ -15,12 +15,28 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, SecretStr
 
-from job_copilot.ai.groq_client import AiError, load_ai_settings, save_api_key
+from job_copilot.ai.client import (
+    AiError,
+    forget_api_key,
+    key_file,
+    load_ai_settings,
+    save_api_key,
+    saved_keys,
+)
+from job_copilot.ai.providers import PROVIDERS
 from job_copilot.ai.resume_tailor import MAX_PROJECTS
 from job_copilot.apply_commands import apply_to_job, apply_to_next
 from job_copilot.browser_commands import log_in, practise
 from job_copilot.commands import initialise, save_gmail_login
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
+from job_copilot.core.ai_models import (
+    MODELS,
+    AiModel,
+    AiTask,
+    candidates,
+    load_choices,
+    save_choice,
+)
 from job_copilot.core.answers import (
     change_answer,
     facts_known,
@@ -131,8 +147,13 @@ class DailyTime(BaseModel):
     time: clock | None
 
 
-class GroqKey(BaseModel):
+class AiKey(BaseModel):
     key: SecretStr
+
+
+class ModelChoice(BaseModel):
+    task: AiTask
+    model: str | None = None  # none means the automatic choice
 
 
 class GmailPassword(BaseModel):
@@ -661,11 +682,68 @@ def connect_gmail(gmail: GmailPassword) -> dict[str, bool]:
     return {"gmail": True}
 
 
-@router.post("/groq")
-def connect_groq(groq: GroqKey) -> dict[str, bool]:
-    with httpx2.Client(timeout=30) as http:
-        save_api_key(get_user_data_dir(), groq.key.get_secret_value(), http)
-    return {"ai_ready": True}
+@router.get("/ai")
+def read_ai() -> dict[str, Any]:
+    """Which AI providers have a key, and which model does which work. Never returns a key."""
+    data_dir = get_user_data_dir()
+    keys, choices = saved_keys(data_dir), load_choices(data_dir)
+
+    def told(model: AiModel, task: AiTask) -> dict[str, Any]:
+        return {
+            "id": model.id,
+            "label": model.label,
+            "cost": float(model.usual_cost(task)),
+            "has_key": model.provider in keys,
+        }
+
+    return {
+        "providers": [
+            {
+                "key": provider.key,
+                "label": provider.label,
+                "has_key": provider.key in keys,
+                "can_forget": (data_dir / key_file(provider.key)).exists(),
+                "key_start": provider.key_start,
+                "key_page": provider.key_page,
+                "note": provider.note,
+            }
+            for provider in PROVIDERS.values()
+        ],
+        "tasks": [
+            {
+                "key": task,
+                "chosen": choices.get(task),
+                "automatic": [told(model, task) for model in candidates(task, keys)[:1]],
+                "models": [told(model, task) for model in MODELS.values()],
+            }
+            for task in AiTask
+        ],
+    }
+
+
+@router.post("/ai/keys/{provider}")
+def connect_ai(provider: str, typed: AiKey) -> dict[str, Any]:
+    if provider not in PROVIDERS:
+        raise HTTPException(404, "Unknown AI provider.")
+    data_dir = get_user_data_dir()
+    with _database() as conn, httpx2.Client(timeout=60) as http:
+        budget = AiBudget(conn, _config().daily_ai_budget_usd)
+        save_api_key(data_dir, provider, typed.key.get_secret_value(), budget, http)
+        return {"cost": float(budget.spent_here())}
+
+
+@router.delete("/ai/keys/{provider}")
+def disconnect_ai(provider: str) -> dict[str, bool]:
+    if provider not in PROVIDERS:
+        raise HTTPException(404, "Unknown AI provider.")
+    forget_api_key(get_user_data_dir(), provider)
+    return {"has_key": False}
+
+
+@router.post("/ai/models")
+def choose_model(choice: ModelChoice) -> dict[str, Any]:
+    save_choice(get_user_data_dir(), choice.task, choice.model)
+    return read_ai()
 
 
 @router.get("/site-login")

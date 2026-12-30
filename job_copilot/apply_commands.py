@@ -12,8 +12,8 @@ from pathlib import Path
 
 from playwright.sync_api import BrowserContext, Error, Page, Response
 
+from job_copilot.ai.client import InvalidAnswerError
 from job_copilot.ai.email_writer import write_email
-from job_copilot.ai.groq_client import InvalidAnswerError
 from job_copilot.automation.assistant import (
     Ask,
     Report,
