@@ -10,7 +10,13 @@ from pathlib import Path
 import pytest
 
 from job_copilot.core.job_url import main_domain
-from job_copilot.core.mail_code import describe_other_code, find_code, find_link, is_from_site
+from job_copilot.core.mail_code import (
+    describe_for_log,
+    describe_other_code,
+    find_code,
+    find_link,
+    is_from_site,
+)
 from job_copilot.core.mailbox import Mail, read_mail
 from job_copilot.core.site_login import (
     LOGIN_FILE,
@@ -117,6 +123,28 @@ def test_the_code_is_found_in_an_email(text: str, code: str | None) -> None:
     assert find_code([mail(text)], WORKDAY, "Acme") == code
 
 
+# The layout of American Express's email, with another name and code.
+AMEX = b"""From: Amex Careers <careers@recruitment.amexjobs.example>\r
+Subject: Please confirm your identity\r
+Date: Wed, 30 Dec 2026 06:53:33 +0000\r
+Content-Type: text/html; charset=utf-8\r
+\r
+<table><tr><td><img src="https://acme.wd1.myworkdayjobs.com/images?imageId=7"> <br><br><table><tr>
+<td>Hello Asha,<br><br>Before you get started with your application, please confirm your identity
+using the one-time passcode below:<br><br>
+             481592<br>
+             This code will expire in 10 minutes.<br><br>
+<a href="https://www.amex.example/careers/">Careers</a></td></tr></table></td></tr></table>"""
+
+
+def test_an_email_that_names_the_very_page_is_from_there() -> None:
+    found = read_mail(AMEX)
+    assert found
+    assert find_code([found], WORKDAY, "Somebody Else", 6) == "481592"
+    other = "https://bolt.wd1.myworkdayjobs.com/Careers/login"
+    assert find_code([found], other, "Somebody Else", 6) is None
+
+
 def test_the_newest_code_with_the_right_length_counts() -> None:
     mails = [mail("Your code is 111111", minutes=1), mail("Your code is 222222", minutes=2)]
     assert find_code(mails, WORKDAY, "Acme") == "222222"
@@ -137,6 +165,12 @@ def test_the_newest_code_with_the_right_length_counts() -> None:
         ("careers@acme.com", "https://evil.example/login", "Acme", False),
         ("no-reply@acme.com.evil.example", WORKDAY, "Acme", False),
         ("security-noreply@linkedin.com", "https://www.linkedin.com/checkpoint", "", True),
+        # Companies seldom write their name just like the address of their emails.
+        ("careers@recruitment.americanexpress.com", WORKDAY, "American Express India", True),
+        ("jobs@acmecareers.com", WORKDAY, "Acme", True),
+        ("jobs@tata.com", WORKDAY, "Tata Consultancy Services", True),
+        ("jobs@ta.com", WORKDAY, "Tata Consultancy Services", False),
+        ("careers@acme.com", WORKDAY, "Ac", False),
     ],
 )
 def test_only_emails_from_the_same_site_count(
@@ -219,3 +253,15 @@ def test_links_are_read_from_both_kinds_of_text() -> None:
     found = read_mail(message.as_bytes())
     assert found
     assert found.links == ("https://b.co/verify?a=1&b=2",)
+
+
+def test_the_record_of_a_login_leaves_out_other_emails_and_codes() -> None:
+    found = read_mail(AMEX)
+    assert found
+    record = describe_for_log(found, WORKDAY, "Acme")
+    assert "from this site: yes, one code: yes" in record
+    assert "481592" not in record
+    private = replace(
+        found, subject="Your blood test", text="See you", sender_address="a@clinic.in"
+    )
+    assert describe_for_log(private, WORKDAY, "Acme") == "from clinic.in, not about a code"

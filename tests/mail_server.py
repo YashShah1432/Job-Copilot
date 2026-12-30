@@ -14,6 +14,7 @@ class MailServer(socketserver.ThreadingTCPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Session)
         self.mails: list[bytes] = []
+        self.spam: list[bytes] = []
         self.commands: list[str] = []
         self.searches: list[str] = []
         self.drafts: list[bytes] = []
@@ -60,20 +61,22 @@ class _Session(socketserver.StreamRequestHandler):
             case ["LIST", *_]:
                 self._send(r'* LIST (\HasNoChildren) "/" "INBOX"')
                 self._send(r'* LIST (\All \HasNoChildren) "/" "[Gmail]/Alle Nachrichten"')
+                self._send(r'* LIST (\Junk \HasNoChildren) "/" "[Gmail]/Spam"')
                 self._send(r'* LIST (\Drafts \HasNoChildren) "/" "[Gmail]/Entw&APw-rfe"')
-            case ["EXAMINE", *_]:
-                self._send(f"* {len(server.mails)} EXISTS")
+            case ["EXAMINE", *folder]:
+                self.mails = server.spam if "Spam" in folder[-1] else server.mails
+                self._send(f"* {len(self.mails)} EXISTS")
                 return "OK [READ-ONLY] done"
             case ["UID", "SEARCH", *_]:
                 query = literal.decode()
                 server.searches.append(query)
                 phrase = query.split('"')[1].casefold() if '"' in query else ""
                 found = [
-                    str(n) for n, m in enumerate(server.mails, 1) if phrase in m.decode().casefold()
+                    str(n) for n, m in enumerate(self.mails, 1) if phrase in m.decode().casefold()
                 ]
                 self._send(" ".join(["* SEARCH", *found]))
             case ["UID", "FETCH", number, *_]:
-                raw = server.mails[int(number) - 1]
+                raw = self.mails[int(number) - 1]
                 self._send(
                     f'* {number} FETCH (UID {number} INTERNALDATE "{server.arrived}"'
                     f" BODY[]<0> {{{len(raw)}}}"

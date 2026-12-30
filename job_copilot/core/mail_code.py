@@ -4,10 +4,16 @@ import re
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
-from job_copilot.core.job_url import PORTAL_DOMAINS, belongs_to, employer_host, main_domain
+from job_copilot.core.job_url import (
+    PORTAL_DOMAINS,
+    belongs_to,
+    employer_host,
+    identify_site,
+    main_domain,
+)
 from job_copilot.core.jobs import normalise_company
 from job_copilot.core.mailbox import Mail
-from job_copilot.core.site_login import ACCOUNT_SYSTEMS
+from job_copilot.core.site_login import ACCOUNT_SYSTEMS, is_for_other_account
 from job_copilot.core.text import contains_phrase, normalise
 
 _CODE = r"(?=[A-Z0-9]*\d)[A-Z0-9]{4,10}|\d{3}[ -]\d{3}|\d{4}[ -]\d{4}"
@@ -38,25 +44,61 @@ def find_code(mails: Iterable[Mail], url: str, company: str, length: int = 0) ->
 
     `length` is how many characters the page has room for, or 0 if it does not say.
     """
-    for mail in _from_site(mails, url, company):
-        text = f"{mail.subject}\n{mail.text}"
-        if not _ABOUT_CODE.search(text):
+    codes = (_code_in(mail, length) for mail in _from_site(mails, url, company))
+    return next((code for code in codes if code), None)
+
+
+def find_doubtful_code(
+    mails: Iterable[Mail], url: str, company: str, length: int = 0
+) -> tuple[str, str] | None:
+    """The newest email with a code whose sender may not be this site, and that code.
+
+    Only the user can tell. Never one that opens an account the user has somewhere else.
+    """
+    for mail in sorted(mails, key=lambda mail: mail.received_at, reverse=True):
+        domain = mail.sender_address.rpartition("@")[2].casefold()
+        address = f"https://{domain}/"
+        is_other = is_for_other_account(address) or identify_site(address) in PORTAL_DOMAINS
+        if mail.is_bulk or is_other or _is_from_site(mail, url, company):
             continue
-        for pattern in _CODES:
-            found = {re.sub(r"[ -]", "", code) for code in pattern.findall(text)}
-            fits = {code for code in found if not length or len(code) == length}
-            if len(fits) == 1:
-                return fits.pop()
-            if fits:  # several, so none is certain
-                break
+        if code := _code_in(mail, length):
+            return f"{_without_codes(mail)} ({domain})", code
     return None
+
+
+def describe_for_log(mail: Mail, url: str, company: str) -> str:
+    """Why an email counted or not. Says nothing of those that are not about a code."""
+    domain = mail.sender_address.rpartition("@")[2]
+    if not _ABOUT_CODE.search(f"{mail.subject}\n{mail.text}"):
+        return f"from {domain}, not about a code"
+    is_from_site = "yes" if _is_from_site(mail, url, company) else "no"
+    has_code = "yes" if _code_in(mail, 0) else "no"
+    return (
+        f"{_without_codes(mail)} ({domain}), from this site: {is_from_site}, one code: {has_code}"
+    )
+
+
+def _code_in(mail: Mail, length: int) -> str | None:
+    text = f"{mail.subject}\n{mail.text}"
+    if not _ABOUT_CODE.search(text):
+        return None
+    for pattern in _CODES:
+        found = {re.sub(r"[ -]", "", code) for code in pattern.findall(text)}
+        fits = {code for code in found if not length or len(code) == length}
+        if fits:  # if there are several, none is certain
+            return fits.pop() if len(fits) == 1 else None
+    return None
+
+
+def _without_codes(mail: Mail) -> str:
+    return re.sub(r"\w*\d\w*", "\u2026", f'"{mail.subject}" from {mail.sender}')[:150]
 
 
 def find_link(mails: Iterable[Mail], url: str, company: str) -> str | None:
     """The link that confirms an account. Only one that leads back to the very same site."""
     host = employer_host(url)
     for mail in _from_site(mails, url, company):
-        if not _CONFIRMS.search(f"{mail.subject}\n{mail.text}"):
+        if mail.is_spam or not _CONFIRMS.search(f"{mail.subject}\n{mail.text}"):
             continue
         for link in mail.links:
             parts = urlsplit(link)
@@ -71,7 +113,7 @@ def describe_other_code(mails: Iterable[Mail], url: str, company: str) -> str:
     for mail in sorted(mails, key=lambda mail: mail.received_at, reverse=True):
         is_code = _ABOUT_CODE.search(mail.subject) and not _is_from_site(mail, url, company)
         if is_code:
-            return re.sub(r"\w*\d\w*", "…", f'"{mail.subject}" from {mail.sender}')[:150]
+            return _without_codes(mail)
     return ""
 
 
@@ -81,7 +123,21 @@ def _from_site(mails: Iterable[Mail], url: str, company: str) -> list[Mail]:
 
 
 def _is_from_site(mail: Mail, url: str, company: str) -> bool:
-    return is_from_site(mail.sender_address, url, company) or _is_on_behalf(mail, url, company)
+    return (
+        is_from_site(mail.sender_address, url, company)
+        or _is_on_behalf(mail, url, company)
+        or _shows_address(mail, url)
+    )
+
+
+def _shows_address(mail: Mail, url: str) -> bool:
+    """Whether the email has a link or picture of the very site, such as the company's logo.
+
+    An email with the code for another account of the user would not have that.
+    """
+    domain = mail.sender_address.rpartition("@")[2].casefold()
+    is_other = is_for_other_account(f"https://{domain}/")
+    return employer_host(url) in mail.hosts and not is_other
 
 
 def _is_on_behalf(mail: Mail, url: str, company: str) -> bool:
@@ -122,5 +178,9 @@ def is_from_site(sender: str, url: str, company: str) -> bool:
     if any(belongs_to(domain, name) for name in ACCOUNT_SYSTEMS[system]):
         return True
     # Employers on a shared system may send their own emails.
-    name = normalise_company(company).replace(" ", "")
-    return len(name) >= 3 and main_domain(domain).split(".")[0] == name
+    name, sent_by = normalise_company(company).replace(" ", ""), main_domain(domain).split(".")[0]
+    if min(len(name), len(sent_by)) < 3:
+        return False
+    # "Tata Consultancy Services" at tata.com, or "Acme" at acmecareers.com.
+    is_part = name.startswith(sent_by) or sent_by.startswith(name)
+    return name == sent_by or (is_part and min(len(name), len(sent_by)) >= 4)

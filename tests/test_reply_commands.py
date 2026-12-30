@@ -93,6 +93,11 @@ def test_new_mail_is_waited_for_without_changing_anything(server: MailServer) ->
         [mail] = inbox.since(asked)
         assert mail.text == "Your code is 482913."
         assert inbox.since(asked + timedelta(minutes=5)) == []  # Gmail may be less exact
+        server.spam.append(raw_mail("Bolt", "Your code is 771204."))
+        assert [(m.text[13:19], m.is_spam) for m in inbox.since(asked)] == [
+            ("482913", False),
+            ("771204", True),
+        ]
     assert server.searches[0] == f"after:{int(asked.timestamp())} -in:sent -in:drafts -in:chats"
     assert server.commands.count("LOGIN secret") <= 1
     assert "EXAMINE" in server.commands

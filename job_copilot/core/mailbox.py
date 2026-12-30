@@ -8,7 +8,7 @@ import imaplib
 import re
 import time
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from email.message import EmailMessage
 from email.utils import parseaddr
@@ -39,6 +39,8 @@ class Mail:
     # A newsletter or another mail that went to many people.
     is_bulk: bool = False
     links: tuple[str, ...] = ()
+    hosts: frozenset[str] = frozenset()  # of all its links and pictures
+    is_spam: bool = False
 
     @property
     def sender(self) -> str:
@@ -71,21 +73,31 @@ class Inbox:
 
     def __init__(self, server: imaplib.IMAP4) -> None:
         self._server = server
-        self._seen: dict[bytes, Mail | None] = {}
+        self._seen: dict[tuple[bool, bytes], Mail | None] = {}
 
     def since(self, moment: datetime) -> list[Mail]:
-        """The newest emails that came after this moment, whatever they are about."""
+        """The newest emails that came after this moment, whatever they are about.
+
+        Those in the spam folder too, where the codes of unknown companies can end up.
+        """
+        query = f"after:{int(moment.timestamp())} -in:sent -in:drafts -in:chats"
+        found = []
         try:
             _open_all_mail(self._server)  # opening it again shows what is new
-            query = f"after:{int(moment.timestamp())} -in:sent -in:drafts -in:chats"
-            numbers = _search(self._server, query)[-MAX_NEWEST:]
-            for number in numbers:
-                if number not in self._seen:
-                    self._seen[number] = _fetch(self._server, number)
+            found += self._newest(query, is_spam=False)
+            if _open_folder(self._server, r"\Junk"):
+                found += self._newest(query, is_spam=True)
         except (imaplib.IMAP4.error, OSError) as error:
             raise _unreadable() from error
-        found = [mail for number in numbers if (mail := self._seen[number])]
         return [mail for mail in found if mail.received_at >= moment.replace(microsecond=0)]
+
+    def _newest(self, query: str, *, is_spam: bool) -> list[Mail]:
+        numbers = _search(self._server, query)[-MAX_NEWEST:]
+        for number in numbers:
+            if (is_spam, number) not in self._seen:
+                mail = _fetch(self._server, number)
+                self._seen[is_spam, number] = replace(mail, is_spam=is_spam) if mail else None
+        return [mail for number in numbers if (mail := self._seen[is_spam, number])]
 
 
 @contextlib.contextmanager
@@ -111,13 +123,19 @@ def _unreadable() -> EmailError:
 
 def _open_all_mail(server: imaplib.IMAP4) -> None:
     """Archived mail counts too. Some accounts hide that folder, so the inbox has to do."""
+    if not _open_folder(server, r"\All"):
+        server.select("INBOX", readonly=True)
+
+
+def _open_folder(server: imaplib.IMAP4, kind: str) -> bool:
+    """Folders have other names in each language, but Gmail marks what they are for."""
     _, folders = server.list()
     for folder in folders:
         line = folder.decode(errors="replace") if isinstance(folder, bytes) else ""
         name = re.search(r'"[^"]*"\s*$', line)
-        if r"\All" in line and name and server.select(name[0].strip(), readonly=True)[0] == "OK":
-            return
-    server.select("INBOX", readonly=True)
+        if kind in line and name and server.select(name[0].strip(), readonly=True)[0] == "OK":
+            return True
+    return False
 
 
 def _search(server: imaplib.IMAP4, query: str) -> list[bytes]:
@@ -156,6 +174,7 @@ def read_mail(raw: bytes, arrived: datetime | None = None) -> Mail | None:
             subject=" ".join(str(message["Subject"] or "").split()),
             text=_text(message)[:MAX_TEXT],
             links=_links(message),
+            hosts=_hosts(message),
             received_at=received if received.tzinfo else received.replace(tzinfo=UTC),
             is_bulk=bool(bulk),
         )
@@ -169,6 +188,12 @@ def _text(message: EmailMessage) -> str:
         return ""
     content = str(body.get_content())
     return html_to_text(content) if body.get_content_subtype() == "html" else content
+
+
+def _hosts(message: EmailMessage) -> frozenset[str]:
+    body = message.get_body(("html", "plain"))
+    content = html.unescape(str(body.get_content())) if body else ""
+    return frozenset(host.casefold() for host in re.findall(r"https?://([\w.-]+\w)", content))
 
 
 def _links(message: EmailMessage) -> tuple[str, ...]:
