@@ -194,6 +194,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-30: **Emailed code confirmed with the user's real login** at American Express (Oracle). The email was found 6
+  seconds after the search began, the code was accepted, the user submitted, and the sent application was recognised by
+  its page. Still to try the same way: other login systems. Asking 22 Workday job lists at once led to error 429 for this
+  network, so read them one at a time.
 - 2026-12-30: **An email with a login code no longer counts as a confirmation.** American Express's code email starts
   with "Thank you for your interest in working at", so the job was marked as applied when the window was closed.
   Emails that ask who the user is are now ignored, and thanks for the interest alone prove nothing.
