@@ -62,6 +62,7 @@ LOGIN_WAIT_SECONDS = 600
 LOGIN_SETTLE_SECONDS = 4
 # A page stays open this long before a check for robots counts as passed.
 FREE_SECONDS = 2.0
+CHECK_PATIENCE_SECONDS = 180.0  # until a site whose check nobody does is left for later
 GO_ON = "go on"  # the answer when the user went to the next step instead of giving one
 
 _ADVICE = {
@@ -100,13 +101,18 @@ def login_advice(page: Page) -> str:
     )
 
 
-def user_passed_check(context: BrowserContext) -> bool:
-    """Let the user do a site's check for robots themselves. Returns whether the way is free."""
+def ask_about_check(context: BrowserContext) -> str:
+    """Let the user do a site's check for robots themselves.
+
+    Returns "continue" once the way is free, "skip" to leave the site for later, or "stop".
+    """
     question = (
         "\nThe site is checking for robots or limiting visits. If the browser window shows a\n"
-        "check, do it there, and JobCopilot goes on by itself. Otherwise stop here."
+        "check, do it there, and JobCopilot goes on by itself. Otherwise it leaves this site for\n"
+        f"later after {CHECK_PATIENCE_SECONDS / 60:.0f} minutes."
     )
     free_since: float | None = None
+    asked_at = time.monotonic()
 
     def is_free() -> str | None:
         """Whether the site let us in, and not only shows an empty page in between."""
@@ -122,12 +128,16 @@ def user_passed_check(context: BrowserContext) -> bool:
         elif free_since is None:
             free_since = time.monotonic()
         is_steady = free_since is not None and time.monotonic() - free_since >= FREE_SECONDS
-        return "continue" if is_steady else None
+        if is_steady:
+            return "continue"
+        is_over = free_since is None and time.monotonic() - asked_at >= CHECK_PATIENCE_SECONDS
+        return "skip" if is_over else None
 
-    choices = ("continue", "stop")
-    answer = ask_user(current_page(context), question, choices, is_free, urgent=True)
-    is_blocked = find_problem(current_page(context)) is RunState.PAUSED_BLOCKED
-    return answer.casefold() == "continue" and not is_blocked
+    choices = ("continue", "skip", "stop")
+    answer = ask_user(current_page(context), question, choices, is_free, urgent=True).casefold()
+    if answer == "continue" and find_problem(current_page(context)) is RunState.PAUSED_BLOCKED:
+        return "skip"
+    return answer if answer in choices else "stop"
 
 
 def log_in(site: str) -> int:

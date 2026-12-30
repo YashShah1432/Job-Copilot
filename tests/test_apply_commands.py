@@ -14,7 +14,7 @@ import pytest
 from playwright.sync_api import Page
 
 from job_copilot import apply_commands, browser_commands, reply_commands
-from job_copilot.automation import naukri
+from job_copilot.automation import assistant, naukri
 from job_copilot.automation.browser import WindowClosedError
 from job_copilot.browser_commands import PORTAL_LOGINS
 from job_copilot.core.application_email import GmailAccount
@@ -584,6 +584,37 @@ def test_ended_applications_lead_to_the_next_job_without_a_question(
         'The site does not work: "It does not answer"',
     ):
         assert words in output
+
+
+@pytest.mark.parametrize("answer", ["skip", None, "stop"])
+def test_a_site_that_lets_nobody_in_does_not_hold_up_the_others(
+    world: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: str | None,
+) -> None:
+    """Also if nobody answers, which is None here."""
+    monkeypatch.setattr(browser_commands, "CHECK_PATIENCE_SECONDS", 0)
+    other = "https://jobs.ashbyhq.com/other/0c1d2e3f-1111-2222-3333-444455556667"
+    check = "<title>Just a moment...</title>"
+    monkeypatch.setattr(assistant, "CHECK_WAIT_SECONDS", 0)
+    site({LEVER % 0: check, LEVER % 1: check, other: "<p>This job is no longer available.</p>"})
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        older = datetime.now(UTC) - timedelta(hours=2)  # so it is visited last
+        JobStore(conn).record(
+            JobPosting(
+                portal="ashby", url=other, title="AI Engineer 2", company="B", posted_at=older
+            )
+        )
+    found(world, 2)
+    world.user.replies = {"checking for robots": answer}
+    assert launch_app(["--next"]) == (1 if answer == "stop" else 0)
+    waiting = JobStatus.DISCOVERED
+    last = waiting if answer == "stop" else JobStatus.FAILED
+    assert results(world) == [last, waiting, waiting]
+    assert len(world.user.asked) == 1  # not once more for the same site
+    assert ("left for later" in capsys.readouterr().out) == (answer != "stop")
 
 
 def test_a_lost_connection_does_not_close_jobs(world: World, site: Callable[..., Page]) -> None:

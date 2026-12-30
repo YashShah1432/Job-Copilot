@@ -92,7 +92,8 @@ cannot be automated, hand it to the user and carry on with the run.
   seconds apart.
 - If a site checks for robots, the app waits up to 20 seconds, since some checks end by themselves. Then the
   user can do the check in the window. The app never tries to pass one. Windows shows a message, and the app goes
-  on by itself once the site has let the browser in for 2 seconds.
+  on by itself once the site has let the browser in for 2 seconds. If nobody does the check within 3 minutes, or
+  the user says so, the site's jobs are left for later and the other sites go on.
 - Cutshort's robots.txt rules out its text search, so the app reads the public page that lists all jobs,
   newest first. One visit serves every title. The site can show an old copy of that page; the user is told.
 - Title, seniority, company, age, location and any experience shown are checked on the card. Jobs that fail are only counted,

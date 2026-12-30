@@ -26,7 +26,7 @@ const TASKS = {
   search: "Looking for new jobs", prepare: "Checking jobs and making resumes", replies: "Looking for answers in your Gmail", next: "Going through your jobs", apply: "Working on your link",
   login: "Waiting for you to log in", practice: "Practice form",
 };
-const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form", continue: "Continue" };
+const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form", continue: "Continue", skip: "Leave this site for later" };
 
 function h(tag, props = {}, ...children) {
   const element = document.createElement(tag);

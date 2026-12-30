@@ -14,10 +14,10 @@ from job_copilot.automation.browser import BrowserError, current_page, open_brow
 from job_copilot.automation.job_page import JobPageError, read_job, stays_logged_out
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
 from job_copilot.browser_commands import (
+    ask_about_check,
     browser_problem,
     let_user_log_in,
     logs_in_by_itself,
-    user_passed_check,
 )
 from job_copilot.console import console, say
 from job_copilot.core.company_boards import (
@@ -141,7 +141,7 @@ def _search(
             current_page(context).wait_for_timeout(pause)
         visited.add(address)
         problem = open_page(context, address)
-        if problem is RunState.PAUSED_BLOCKED and not user_passed_check(context):
+        if problem is RunState.PAUSED_BLOCKED and ask_about_check(context) != "continue":
             say("  The site is limiting visits or checking for robots. Try again much later.")
             return False
         is_out = _is_logged_out(context, problem, address, is_public=search.is_public)

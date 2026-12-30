@@ -51,11 +51,11 @@ from job_copilot.automation.naukri import replace_profile_resume
 from job_copilot.browser_commands import (
     GO_ON,
     answer_book,
+    ask_about_check,
     browser_problem,
     describe_report,
     let_user_log_in,
     show_report,
-    user_passed_check,
     wants_to_log_in,
 )
 from job_copilot.commands import print_requirements
@@ -135,6 +135,7 @@ class Outcome(Enum):
     SENT = auto()  # JobCopilot saw that it was sent
     OVER = auto()  # it cannot be sent any more, such as for a closed job
     SKIPPED = auto()
+    BLOCKED = auto()  # the site lets nobody in now, but others may
     STOPPED = auto()  # nothing more can or should be done now
 
 
@@ -165,7 +166,7 @@ def _run(work: Callable[[Desk], Outcome]) -> int:
         return 1
     try:
         with open_desk() as desk:
-            return 1 if work(desk) is Outcome.STOPPED else 0
+            return 1 if work(desk) in (Outcome.STOPPED, Outcome.BLOCKED) else 0
     except Error as error:
         say(browser_problem(error))
     except KNOWN_ERRORS as error:
@@ -430,6 +431,8 @@ def _go_through_window(
         unanswered = 0
         if outcome is Outcome.STOPPED:
             return False
+        if outcome is Outcome.BLOCKED:
+            break
         if outcome is Outcome.SKIPPED:
             continue
         if not context.pages:
@@ -469,9 +472,14 @@ def _apply(
     before_visit()
     with loaded_data(context) as loaded:
         problem = open_page(context, page_address(link))
-        if problem is RunState.PAUSED_BLOCKED and not user_passed_check(context):
-            say("The site is limiting visits or checking for robots. Try again much later.")
-            return Outcome.STOPPED
+        if problem is RunState.PAUSED_BLOCKED:
+            answer = ask_about_check(context)
+            if answer == "skip":
+                say(f"\n{link}\nThe site lets nobody in now, so its jobs are left for later.")
+                return Outcome.BLOCKED
+            if answer != "continue":
+                say("The site is limiting visits or checking for robots. Try again much later.")
+                return Outcome.STOPPED
         is_logged_out = problem is RunState.PAUSED_LOGIN or stays_logged_out(
             current_page(context), link
         )
