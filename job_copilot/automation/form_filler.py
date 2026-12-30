@@ -4,6 +4,8 @@ import contextlib
 import re
 import time
 from dataclasses import dataclass
+from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from typing import Protocol
 
@@ -31,6 +33,13 @@ _READING = re.compile(
     r"\b(?:analy[sz]ing|parsing|reading|scanning|processing) (?:your |the )?(?:resume|cv)\b", re.I
 )
 SETTLE_MS = 300
+_DIAL_CODE = re.compile(r"\+\d{1,4}\b")
+# The code that a phone field has already, or the country that stands beside it.
+_SHOWN_COUNTRY = """el => {
+  const flag = el.closest('.iti')?.querySelector('[class*=iti__selected]');
+  return `${el.value} ${flag ? [flag.title, flag.ariaLabel, flag.innerText].join(' ') : ''}`;
+}"""
+_PHONE = re.compile(r"\b(?:phone|mobile|telephone|contact number|whatsapp)\b", re.I)
 
 
 @dataclass
@@ -66,6 +75,14 @@ def fill_form(
         left: list[Field] = []
         done = {field.question for field in filled}
         fields = read_form(page)
+        for field in fields:
+            if field.kind == "text" and _DIAL_CODE.fullmatch(field.value.strip()):
+                field.value = ""  # "+31" is where a site expects its users, and no number yet
+        dial_codes = _wrong_dial_codes(fields, book.dial_code)
+        for field in dial_codes:
+            is_right = _answer(field, [book.dial_code])
+            field.value = book.dial_code if is_right else ""
+            (filled if is_right else left).append(field)
         typed = [f for f in fields if not f.value and f.kind not in ("file", "checkbox")]
         book.prepare([f.question for f in typed], company)
         # Longer texts are in the user's own words, so there is nothing to work out. But some
@@ -73,7 +90,7 @@ def fill_form(
         short = [f for f in typed if f.kind != "long_text" or is_closed(f.question)]
         book.work_out([Unknown(f.question, tuple(f.options)) for f in short], company)
         for field in fields:
-            if field.value or (field.kind == "file" and field.question in done):
+            if field.value or field in left or (field.kind == "file" and field.question in done):
                 continue
             answers = book.find(field.question, company)
             if not answers and letter and is_letter_field(field):
@@ -83,7 +100,9 @@ def fill_form(
                     (filled if uploaded else left).append(field)
                     continue
                 answers = [text] if (text := letter.text()) else []
-            if answers and _answer(field, answers):
+            is_phone = field.kind == "text" and _PHONE.search(field.question)
+            enter = partial(_enter_phone, dial_code=book.dial_code) if is_phone else _answer
+            if answers and enter(field, answers):
                 if not book.is_certain(field.question, company):
                     # A personal answer is not repeated in messages.
                     shown = "" if is_personal(field.question) else f": {answers[0]}"
@@ -132,6 +151,40 @@ def _upload(field: Field, pdf: Path, full_name: str, kind: str = "Resume") -> bo
         field.element.set_input_files(payload, timeout=ACTION_TIMEOUT_MS)
         return True
     return False
+
+
+def _wrong_dial_codes(fields: list[Field], own: str) -> list[Field]:
+    """Lists beside an empty phone number that show the code of another country."""
+    lists = [
+        field
+        for field, following in pairwise(fields)
+        if field.kind in ("select", "combobox", "list")
+        and _PHONE.search(following.question)
+        and not following.value
+    ]
+    shown = [(field, _DIAL_CODE.search(field.value)) for field in lists]
+    return [field for field, code in shown if own and code and code[0] != own]
+
+
+def _enter_phone(field: Field, answers: list[str], dial_code: str) -> bool:
+    """In the way the field takes it: with the country code, or without where a list has that."""
+    number = answers[0].removeprefix(dial_code).strip(" -")
+    international = f"{dial_code} {number}"
+    shown = ""
+    with contextlib.suppress(Error):
+        shown = field.element.evaluate(_SHOWN_COUNTRY)
+    code = _DIAL_CODE.search(shown)
+    if dial_code and code and (code[0] != dial_code or shown.strip() == dial_code):
+        return _answer(field, [international])
+    if not _answer(field, answers):
+        return number != answers[0] and _answer(field, [number])
+    with contextlib.suppress(Error):
+        taken = field.element.input_value()
+        if number != answers[0] and "+" not in taken:  # the code would now be there twice
+            return _answer(field, [number])
+        if dial_code and taken.startswith("+") and not taken.startswith(dial_code):
+            return _answer(field, [international])  # Teamtailor adds the employer's code
+    return True
 
 
 def _answer(field: Field, answers: list[str]) -> bool:
@@ -198,6 +251,9 @@ def _match(answers: list[str], options: list[str], question: str = "") -> int | 
         alike = [n for n, name in enumerate(names) if _is_same_choice(answer, name)]
         if len(alike) == 1:
             return alike[0]
+    if codes := [answer for answer in wanted if _DIAL_CODE.fullmatch(answer)]:
+        same = [n for n, name in enumerate(names) if codes[0] in name.split()]
+        return same[0] if len(same) == 1 else None
     if len(options) > 1 and all(NUMBER.search(option) for option in options):
         ranges = tuple(options)
         for answer in answers:
@@ -261,8 +317,8 @@ def _pick_from_list(field: Field, answer: str) -> bool:
                 without_accents(t) for t in texts if without_accents(t.split(",")[0]) == wanted
             }
             close = [name for name in close if name in exact] or close
-        if wanted.startswith("+"):  # a country remembered by its phone code
-            close = [name for name in options if name.endswith(f" {wanted}")]
+        if wanted.startswith("+"):  # a country, by its phone code
+            close = [name for name in options if wanted in name.split()]
         if not close and (index := _match([answer], texts, field.question)) is not None:
             close = [without_accents(texts[index])]
         if name := wanted if wanted in options else close[0] if len(close) == 1 else None:

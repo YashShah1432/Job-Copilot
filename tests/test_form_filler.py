@@ -337,6 +337,72 @@ def test_a_keka_form_leaves_the_captcha_to_the_user(
     assert page.evaluate("window.sent") is None
 
 
+CODES = "<option>US (+1)</option><option>India (+91)</option><option>Fiji (+679)</option>"
+# As on Rippling: a list that shows another country, and a number that loses its plus sign.
+RIPPLING = """
+<input role=combobox aria-label=Search aria-controls=codes value="+1 US"
+  onfocus="codes.hidden = false">
+<ul id=codes role=listbox hidden>
+  <li role=option onclick="document.querySelector('[role=combobox]').value = '+1 US'">
+    +1 US - United States</li>
+  <li role=option onclick="document.querySelector('[role=combobox]').value = '+91 IN'">
+    +91 IN - India</li></ul>
+<label>Phone number
+  <input id=phone oninput="this.value = this.value.replace(/\\D/g, '')"></label>"""
+
+
+@pytest.mark.parametrize("phone", ["98765 43210", "+91 98765 43210"])
+@pytest.mark.parametrize(
+    ("form", "code", "number"),
+    [
+        (
+            f"<select id=code>{CODES}</select><label>Mobile <input id=phone></label>",
+            "India (+91)",
+            "",
+        ),
+        (RIPPLING, "+91 IN", "9876543210"),
+        ("<label>Phone <input id=phone type=tel value='+31'></label>", "", "+91 98765 43210"),
+        (
+            "<div class=iti><button class=iti__selected-country title='United States: +1'></button>"
+            "<input id=phone placeholder=Phone></div>",
+            "",
+            "+91 98765 43210",
+        ),
+        (  # as on Teamtailor
+            "<label>Phone <input id=phone oninput='if (this.value[0] != `+`)"
+            " this.value = `+48` + this.value'></label>",
+            "",
+            "+91 98765 43210",
+        ),
+        ("<label>Phone <input id=phone></label>", "", ""),
+    ],
+)
+def test_a_phone_number_gets_the_code_of_its_own_country(
+    db: sqlite3.Connection,
+    site: Callable[..., Page],
+    phone: str,
+    form: str,
+    code: str,
+    number: str,
+) -> None:
+    book = AnswerBook(db, CONTACT.model_copy(update={"phone": phone}), PROFILE)
+    page = site({URL: form})
+    result = fill_form(page, book, "Acme", None)
+    assert result.left == []
+    assert page.locator("#phone").input_value() == (number or phone)
+    shown = "els => els.map(e => e.selectedOptions?.[0].text || e.value).join()"
+    assert page.locator("#code, [role=combobox]").evaluate_all(shown) == code
+
+
+def test_a_phone_number_that_is_there_keeps_its_code(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    typed = "<label>Phone <input value='415 555 0100'></label>"
+    page = site({URL: f"<select id=code>{CODES}</select>{typed}"})
+    fill_form(page, book, "Acme", None)
+    assert page.locator("#code").input_value() == "US (+1)"
+
+
 @pytest.mark.parametrize(
     "page",
     [

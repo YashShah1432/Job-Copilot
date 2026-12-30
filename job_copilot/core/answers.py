@@ -69,15 +69,18 @@ _LINK = r"(?: profile| account| id)?(?: url| link)*"
 _YOU = r"(?:your |candidate |applicant )?"
 # The whole question must match, so that "Manager's name" is not taken for "Name".
 _ASKING = (
-    r"(?:(?:what is|what s|(?:(?:please|kindly) )?"
+    r"(?:(?:what is|what s|which is|(?:(?:please|kindly) )?"
     r"(?:enter|provide|share|mention|indicate|specify|state|select|confirm)) )?(?:the )?"
 )
+_IF_ANY = r"(?: if (?:available|applicable|any|you have one))?"
 _FACTS = {
     "name": _YOU + r"(?:full |full legal |legal )?name",
-    "first_name": _YOU + r"(?:(?:legal |preferred )?(?:first|given) name|preferred name)",
-    "last_name": _YOU + r"(?:legal )?(?:last|family) name|surname",
+    "first_name": _YOU + r"(?:(?:legal |preferred )?(?:first|given) names?(?: s)?|preferred name)",
+    "last_name": _YOU + r"(?:legal )?(?:last|family) names?|surname",
     "email": _YOU + r"(?:(?:work|personal|primary) )?(?:e ?mail)(?: address| id)?",
     "phone": _YOU + r"(?:(?:mobile|phone|contact|telephone)(?: phone)?(?: number| no)?|mobile)",
+    "dial_code": r"(?:(?:phone|mobile|telephone) )?(?:country(?: phone)?|dial(?:l?ing)?|isd)"
+    r" (?:phone )?code",
     "linkedin": _YOU + "linked ?in" + _LINK + r"(?: or (?:portfolio|website)(?: url| link)?)?",
     "github": _YOU + "github" + _LINK,
     "leetcode": _YOU + "leetcode" + _LINK,
@@ -193,6 +196,7 @@ class AnswerBook:
         self._conn = conn
         self._facts = facts_known(contact, profile, resume)
         self.full_name = contact.name
+        self.dial_code = next(iter(self._facts.get("dial_code", [])), "")
         self._tell = tell
         self._match = match
         # New question to the saved one with the same meaning, or None if there is none.
@@ -444,7 +448,9 @@ def _facts_asked(question: str) -> list[str]:
     """The facts that this question asks for, if it asks for nothing else."""
     plain = normalise(_EXAMPLE.sub(" ", question))
     return [
-        fact for fact, pattern in _FACTS.items() if re.fullmatch(f"{_ASKING}(?:{pattern})", plain)
+        fact
+        for fact, pattern in _FACTS.items()
+        if re.fullmatch(f"{_ASKING}(?:{pattern}){_IF_ANY}", plain)
     ]
 
 
@@ -502,6 +508,9 @@ def _facts(contact: Contact, profile: Profile, resume: Resume | None) -> dict[st
         facts["state"] = [region.partition(", ")[2]]
     if is_in_india(facts["city"][0] or ""):
         facts["country"] = ["India"]
+        facts["dial_code"] = ["+91"]
+    if written := re.match(r"\+\d{1,3}(?=[\s-])", contact.phone):
+        facts["dial_code"] = [written[0]]
     facts |= {site: [links.get(site)] for site in ("linkedin", "github", "leetcode")}
     if (days := profile.notice_period_days) is not None:
         facts["notice"] = [str(days), f"{days} days"]
