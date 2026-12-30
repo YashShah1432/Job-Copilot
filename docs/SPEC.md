@@ -317,13 +317,18 @@ skills, education, graduation year, location, notice period, work authorisation)
 | Fresher mode | Title carries a seniority tag | `SENIORITY_TAG` |
 | Title | Matches no target title | `TITLE_MISMATCH` |
 | Location / work mode | JD location or mode is not accepted | `LOCATION_MISMATCH`, `WORK_MODE_MISMATCH` |
-| Experience | User's years fall outside the JD's required range | `EXPERIENCE_MISMATCH` |
+| Experience | User's years fall outside the range in the JD, or below the years in the title | `EXPERIENCE_MISMATCH` |
 | Education / batch | Required degree or graduation year not met | `EDUCATION_MISMATCH` |
 | Must-have skills | Share of required skills held is below `min_skill_match` (default 0.5) | `SKILLS_MISMATCH` |
 | Work authorisation | JD requires a status the user lacks | `AUTHORISATION_MISMATCH` |
 | Excluded keywords | JD contains a dealbreaker | `EXCLUDED_KEYWORD` |
 | Notice period, age of post | Outside the user's limits, if set | `NOTICE_MISMATCH`, `TOO_OLD` |
 | Pay | The highest pay the JD states, in rupees, is below `min_pay_lakhs`, if set | `PAY_MISMATCH` |
+| No description | The text only has headings, the title and facts such as place, pay or type (free check) | `NO_DESCRIPTION` |
+| Nothing stated | Skills, experience, education and notice period are all missing | `NOTHING_STATED` |
+| Match | The match score of the read job is below `min_match_percent` (default 50, 0 turns it off) | `LOW_MATCH` |
+
+A closed job is left out as well, see "Closed jobs" below.
 
 - **The JD wins over portal metadata.** If the card says 0-2 years and the JD says 3+, use 3+.
 - **Experience example:** 1 year against "3 years required" is skipped; 1 year against "0-2" proceeds. So does
@@ -332,15 +337,27 @@ skills, education, graduation year, location, notice period, work authorisation)
   experienced: with 1 year of internships and `full_time_years` 0, a "0 years" fresher job proceeds.
 - **Required vs preferred:** only required conditions can cause a skip.
 - **Pay** is read by plain code, before any AI. An unclear amount, or one in another currency, never skips.
-- **Not stated:** proceed and note it on the job. A missing value is never a mismatch. A job that does
-  not mention experience is skipped only for another reason, such as a senior title in fresher mode.
+- **Not stated:** proceed and note it on the job. One missing value is never a mismatch. A job that does
+  not mention experience is skipped only for another reason, such as a senior title in fresher mode. Only if
+  skills, experience, education and notice period are all missing is the job skipped.
 - **Priority links** are verified too. The user can choose "Process anyway" on any skipped job.
 
 ### Match score (`core/match_score.py`)
-From 0 to 100, worked out by code: required skills held (55), title (20), experience (10), place (10) and age
-(5). It only decides the order of jobs, never whether one is suitable. Before the description is checked it is an
-estimate, and shown as "about". A description under 300 characters that names no skill gets nothing for skills and
-no resume in advance: such adverts mostly collect resumes.
+From 0 to 100, worked out by code: required skills held (60), title (20), experience (10) and place (10). It
+decides the order of jobs, and a read job below `min_match_percent` is skipped. Age does not count, so that a job
+does not drop below the limit by waiting. Before the description is read the score is an estimate, shown as
+"about", and skips nothing. A description under 300 characters that names no skill gets nothing for skills: such
+adverts mostly collect resumes. Without skills in the profile the score skips nothing either.
+
+### Closed jobs
+- **When a job is read,** `automation/job_page.py` looks for the words with which each portal says that a job is
+  closed, for an address that says so (Naukri and Foundit lead to a search page), and for "not found" pages if no job
+  can be read. Error 403, 429 and 503 prove nothing: LinkedIn shows "Page not found" with 429 too.
+- **Jobs that were read before** are opened again by the next search or check if nobody saw them open for 6 hours:
+  suitable ones, and started applications. At most 10 per site and run, without AI cost. A closed job is marked
+  `FAILED`. A page that cannot be read changes nothing. With two links, a job is closed only if both are.
+- **Started applications** stay under To confirm with the reason "Closed", since only the user knows whether they
+  were sent.
 
 ### Fresher mode (`fresher_mode`, optional)
 Skips titles with tags such as senior, sr, lead, manager, director, principal, staff, head, architect,
@@ -358,7 +375,8 @@ exceptions list ("lead generation", "management trainee") are editable.
 3. A blank company, title or location never matches. Missing dates never block a match.
    Portals often show different dates for one job, so small differences are ignored.
 
-Filter skips store a hash of the config and profile. If either changes, those jobs are checked again.
+Verdicts store a hash of the config and profile. If either changes, or JobCopilot starts with new settings, jobs
+that were read before are judged again at once from what was saved, without AI cost.
 
 ## 4. AI
 

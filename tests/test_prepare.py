@@ -4,6 +4,7 @@ import os
 import time
 from collections.abc import Callable
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -12,9 +13,9 @@ from playwright.sync_api import Page
 from job_copilot import prepare_commands
 from job_copilot.ai.client import InvalidAnswerError
 from job_copilot.core.budget import DailyBudgetReachedError
-from job_copilot.core.database import DATABASE_NAME, open_database
-from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
-from job_copilot.core.requirements import Experience, Requirements
+from job_copilot.core.database import DATABASE_NAME, open_database, utc_text
+from job_copilot.core.jobs import CLOSED_MEANWHILE, JobPosting, JobStatus, JobStore
+from job_copilot.core.requirements import AnyOfSkills, Experience, Requirements
 from job_copilot.core.resume import Resume
 from job_copilot.core.settings import Config, save_settings
 from job_copilot.main import launch_app
@@ -79,14 +80,15 @@ def test_jobs_with_a_known_text_are_prepared_without_a_browser(
 
 
 @pytest.mark.usefixtures("no_visits")
-def test_an_almost_empty_advert_gets_no_resume_in_advance(
-    world: World, monkeypatch: pytest.MonkeyPatch
+def test_an_almost_empty_advert_is_left_out(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     found(world, "AI Engineer", text="AI Engineer. Remote. Pay: up to 35,000")
     monkeypatch.setattr(prepare_commands, "JobReader", lambda _: lambda _: Requirements())
     assert launch_app(["--prepare"]) == 0
-    assert statuses(world) == ["READY"]  # still offered, only last
+    assert statuses(world) == ["SKIPPED_FILTER"]
     assert world.resumes() == 0
+    assert "SKIP: NOTHING_STATED" in capsys.readouterr().out
 
 
 def test_applying_uses_the_prepared_resume(world: World, site: Callable[..., Page]) -> None:
@@ -344,7 +346,7 @@ def test_the_companys_own_page_decides(
     def read(text: str) -> Requirements:
         world.ai_calls.append(text)
         needs = Experience(min_years=5, quote="5+ years") if "5+ years" in text else Experience()
-        return Requirements(experience=needs)
+        return Requirements(experience=needs, required_skills=[AnyOfSkills(any_of=["Python"])])
 
     monkeypatch.setattr(prepare_commands, "JobReader", lambda _: read)
     page = pass_on(world, site, company)
@@ -359,6 +361,78 @@ def test_the_companys_own_page_decides(
         assert ("Checked with the description on careers.acme.example." in job["notes"]) is is_read
         assert ("only the portal's text was checked" in job["notes"]) is not is_read
     assert page.context.pages == [page.context.pages[0], page]
+
+
+def let_hours_pass(world: World, hours: int = 7) -> None:
+    before = utc_text(datetime.now(UTC) - timedelta(hours=hours))
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        conn.execute("UPDATE job_sources SET seen_at = ?", (before,))
+
+
+def mark_started(world: World) -> None:
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        JobStore(conn).set_status(1, JobStatus.AWAITING_REVIEW)
+
+
+@pytest.mark.parametrize("is_started", [False, True])
+def test_a_job_that_was_suitable_is_looked_at_again_and_left_out_once_closed(
+    world: World,
+    site: Callable[..., Page],
+    capsys: pytest.CaptureFixture[str],
+    is_started: bool,
+) -> None:
+    pass_on(world, site, f"<main>{WORK.replace('5+ years', 'Some')}</main>")
+    assert prepare_commands.check_jobs() == 0
+    assert world.job()["status"] == "READY"
+    if is_started:
+        mark_started(world)
+    closed = f"<title>AI Engineer | Acme | LinkedIn</title>No longer accepting applications{WORK}"
+    site({PORTAL_JOB: closed})
+    assert prepare_commands.check_jobs() == 0
+    assert "closed" not in capsys.readouterr().out  # seen a moment ago, so it is not opened again
+
+    let_hours_pass(world)
+    assert prepare_commands.check_jobs() == 0
+    assert "This job is closed." in capsys.readouterr().out
+    assert world.job()["status"] == ("AWAITING_REVIEW" if is_started else "FAILED")
+    assert (CLOSED_MEANWHILE in (world.job()["notes"] or "")) is is_started
+    assert world.ai_calls == ["read"]
+
+
+def test_a_job_that_is_still_open_stays(
+    world: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pass_on(world, site, None)
+    assert prepare_commands.check_jobs() == 0
+    let_hours_pass(world)
+    assert prepare_commands.check_jobs() == 0
+    assert world.job()["status"] == "READY"
+    assert world.ai_calls == ["read"]
+    monkeypatch.setattr(prepare_commands, "open_page", lambda *_: pytest.fail("opened again"))
+    assert prepare_commands.check_jobs() == 0
+
+
+@pytest.mark.parametrize("other_is_open", [False, True])
+def test_a_job_with_two_links_is_closed_only_if_both_are(
+    world: World, site: Callable[..., Page], other_is_open: bool
+) -> None:
+    page = pass_on(world, site, None)
+    assert prepare_commands.check_jobs() == 0
+    second = "https://www.linkedin.com/jobs/view/456/"
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        JobStore(conn).record(
+            JobPosting(portal="linkedin", url=second, title="AI Engineer", company="Acme")
+        )
+        conn.execute("UPDATE job_sources SET job_id = 1")
+        conn.execute("DELETE FROM job_events WHERE job_id != 1")
+        conn.execute("DELETE FROM jobs WHERE id != 1")
+    let_hours_pass(world)
+    gone = "<p>No longer accepting applications</p>"
+    is_open = "<title>AI Engineer | Acme | LinkedIn</title><p>About the job</p><p>Python.</p>"
+    site({PORTAL_JOB: gone, second: is_open if other_is_open else gone})
+    assert prepare_commands.check_jobs() == 0
+    assert world.job()["status"] == ("READY" if other_is_open else "FAILED")
+    assert page.context.pages
 
 
 def test_a_job_that_fails_at_first_sight_needs_no_second_page(

@@ -17,6 +17,7 @@ const REASONS = {
   TOO_OLD: "Posted too long ago", EXCLUDED_KEYWORD: "Has a word you excluded", EXPERIENCE_MISMATCH: "Experience",
   EDUCATION_MISMATCH: "Education", WORK_MODE_MISMATCH: "Work mode", LOCATION_MISMATCH: "Location",
   AUTHORISATION_MISMATCH: "Work permit", NOTICE_MISMATCH: "Notice period", PAY_MISMATCH: "Pay too low", SKILLS_MISMATCH: "Missing skills",
+  NO_DESCRIPTION: "No description", NOTHING_STATED: "Says nothing about what it needs", LOW_MATCH: "Match too low", CLOSED: "Closed",
 };
 const STANDINGS = {
   RECEIVED: "They received it", OTHER: "They wrote to you", TEST: "Test to do", INTERVIEW: "Interview", OFFER: "Offer",
@@ -859,6 +860,7 @@ async function settingsPage() {
     number(config, "min_experience", "Minimum experience (years)", "Jobs for people with less are skipped.", { step: "0.5", required: true }),
     number(config, "max_experience", "Maximum experience (years)", "Jobs that ask for more are skipped.", { step: "0.5" }),
     number(config, "min_skill_match", "Skills you must have (%)", "Share of the required skills.", { scale: 100, step: "5", required: true }),
+    number(config, "min_match_percent", "Match a job must have (%)", "Jobs with a lower match are skipped once they are read.", { step: "5", required: true }),
     h("div", { class: "wide" }, check("I am a fresher: skip senior, lead and manager roles", config.fresher_mode, (on) => { config.fresher_mode = on; }),
       h("p", { class: "hint" }, "Jobs that do not mention experience are never skipped for that.")),
     h("details", { class: "wide" }, h("summary", {}, "Words that make a role senior"), h("div", { class: "stack" },

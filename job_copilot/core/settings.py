@@ -62,6 +62,8 @@ class Config(_Settings):
     min_pay_lakhs: float | None = Field(default=None, ge=0)
     # Share of a job's required skills the user must have.
     min_skill_match: float = Field(default=0.5, ge=0, le=1)
+    # The match score from which a checked job is worth showing. 0 shows every suitable job.
+    min_match_percent: int = Field(default=50, ge=0, le=100)
     repost_window_days: int = Field(default=45, ge=0)
     # Started applications per portal. Portals restrict accounts that apply to many jobs quickly.
     max_applications_per_day: int = Field(default=5, ge=0)

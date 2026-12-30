@@ -35,6 +35,10 @@ class Reason(StrEnum):
     NOTICE_MISMATCH = "NOTICE_MISMATCH"
     PAY_MISMATCH = "PAY_MISMATCH"
     SKILLS_MISMATCH = "SKILLS_MISMATCH"
+    NO_DESCRIPTION = "NO_DESCRIPTION"
+    NOTHING_STATED = "NOTHING_STATED"
+    LOW_MATCH = "LOW_MATCH"
+    CLOSED = "CLOSED"
 
 
 @dataclass(frozen=True)
@@ -164,6 +168,7 @@ def check_requirements(
     """Compare the JD with the filters and profile. The JD wins over the portal's listing."""
     notes: list[str] = []
     try:
+        _check_title_years(listing.title, profile, jd_text)
         _check_experience(needs.experience, config, profile, jd_text, notes)
         _check_education(needs.education, profile, notes)
         _check_workplace(needs.workplace, listing, config, notes)
@@ -222,6 +227,17 @@ def _check_keywords(text: str, config: Config) -> None:
     for keyword in config.excluded_keywords:
         if contains_phrase(text, normalise(keyword)):
             raise _Mismatch(Reason.EXCLUDED_KEYWORD, f'Contains "{keyword}".')
+
+
+def _check_title_years(title: str, profile: Profile, jd_text: str) -> None:
+    years, held = _TITLE_YEARS.search(title), profile.years_experience
+    if years is None or held is None or int(years[1]) <= held:
+        return
+    if not takes_less_experience(jd_text, held):
+        raise _Mismatch(
+            Reason.EXPERIENCE_MISMATCH,
+            f'"{title}" asks for {years[0].strip()}; you have {held:g}.',
+        )
 
 
 def _check_experience(

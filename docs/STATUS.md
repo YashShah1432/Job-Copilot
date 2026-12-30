@@ -194,6 +194,12 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-30: **Five conditions of the user to skip a job.** Closed, match below 50% (a setting), asks for more
+  years than the user has (now also in the title), no description, or none of skills, experience, education and notice
+  stated. Closed jobs are recognised by the words of each portal and by its "not found" page, and jobs read earlier
+  are looked at again after 6 hours. Tried without a login on 15 real pages of 9 portals: 9 closed and 4 open ones
+  were told apart, 2 were LinkedIn's error 429, which counts as neither. The words of Indeed, Glassdoor and Instahyre
+  could not be seen on a closed job. On a copy of the user's list 7 of 25 suitable jobs drop out.
 - 2026-12-30: **Company sites that block the visit no longer hold up JobCopilot.** BairesDev's page answers "Sorry, you
   have been blocked" (Cloudflare, error 403), also to an empty browser. JobCopilot took it for a check that the user can
   pass and waited without end. Such a page now ends the application like a closed job: marked `FAILED` with the site's

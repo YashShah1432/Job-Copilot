@@ -337,7 +337,7 @@ def show_waiting(store: JobStore, config: Config, profile: Profile) -> None:
     rows = store.waiting(filter_hash(config, profile), oldest_allowed(config))
     jobs = {row["id"]: row for row in rows}
     say(f"\n{len(jobs)} job(s) waiting, the best match first.")
-    rated = best_first(jobs.values(), config, profile, datetime.now(UTC))
+    rated = best_first(jobs.values(), config, profile)
     for job, found in rated[:MAX_SHOWN]:
         place = f"{job['title']}, {job['company']}, {job['location']} ({job['portal']})"
         say(f"  {found}: {place}")

@@ -3,6 +3,7 @@
 import contextlib
 import secrets
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -25,7 +26,7 @@ from job_copilot import __version__
 from job_copilot.console import say
 from job_copilot.core.health import HealthReport, code_state, run_health_checks
 from job_copilot.packaged import is_packaged, show_message
-from job_copilot.ui.api import SHOWN_ERRORS, router
+from job_copilot.ui.api import SHOWN_ERRORS, judge_again, router
 from job_copilot.ui.runs import Runner
 from job_copilot.ui.window import Window, find_library
 
@@ -188,6 +189,10 @@ def serve() -> int:
             app, host=HOST, port=PORT, log_config=None, log_level="warning", access_log=False
         )
     )
+    try:
+        judge_again()  # an update can bring new rules
+    except (OSError, ValueError, sqlite3.Error) as error:
+        say(f"The known jobs could not be checked again. {error}")
     must_restart = threading.Event()
 
     address = f"http://{HOST}:{PORT}/?token={token}"

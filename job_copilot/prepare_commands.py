@@ -7,8 +7,8 @@ import contextlib
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -52,13 +52,13 @@ from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.filters import Listing
 from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
-from job_copilot.core.match_score import Match, best_first, match, says_little
+from job_copilot.core.match_score import Match, best_first, match
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume
 from job_copilot.core.resume_versions import VERSIONS, load_versions
 from job_copilot.core.settings import Config, Profile, load_settings
 from job_copilot.core.vault import SessionVault, VaultError, session_key
-from job_copilot.core.verifier import JobVerifier
+from job_copilot.core.verifier import NOT_READ_THERE, READ_THERE, JobVerifier
 from job_copilot.search_commands import ALL, PAUSE_MS, find_jobs, oldest_allowed
 from job_copilot.sign_in_commands import is_login_saved
 
@@ -66,8 +66,8 @@ CONFIRM_FIRST = "To apply, first confirm your resume points: job-copilot --confi
 # Jobs opened per portal in one run, so that visits stay few.
 MAX_OPENED = 10
 MAX_CHECKED = 20  # descriptions to read, which costs little and needs nobody
-_READ_THERE = "Checked with the description on"
-_NOT_READ_THERE = "So only the portal's text was checked."
+MAX_REVISITED = 10  # jobs that were read before, to see whether they are still open
+REVISIT_HOURS = 6
 # What a run reports in one sentence instead of ending with an error.
 KNOWN_ERRORS = (
     AiError,
@@ -93,12 +93,13 @@ class Desk:
     budget: AiBudget
     client: AiClient
     verifier: JobVerifier
+    gone: set[str] = field(default_factory=set)  # links whose job turned out to be closed
 
     def is_checked(self, job: sqlite3.Row) -> bool:
         return is_checked(job, self.verifier.filter_hash)
 
     def match(self, job_id: int) -> Match:
-        return match(self.store.get(job_id), self.config, self.profile, datetime.now(UTC))
+        return match(self.store.get(job_id), self.config, self.profile)
 
     def waiting(self) -> list[sqlite3.Row]:
         """The jobs to work on, best match first, one row per site that has the job."""
@@ -108,7 +109,7 @@ class Desk:
             for row in rows
             if row["portal"] in self.config.enabled_portals or row["portal"] not in PORTAL_DOMAINS
         ]
-        rated = best_first(offered, self.config, self.profile, datetime.now(UTC))
+        rated = best_first(offered, self.config, self.profile)
         return [row for row, _ in rated]
 
     def prepared_resume(self, job_id: int) -> tuple[Resume, Path] | None:
@@ -133,8 +134,8 @@ class Desk:
             raise
         except JobPageError as error:
             say(f"  {error}")
-            return job.description, [f"{error} {_NOT_READ_THERE}"]
-        return joined(job.description, text), [f"{_READ_THERE} {host}."]
+            return job.description, [f"{error} {NOT_READ_THERE}"]
+        return joined(job.description, text), [f"{READ_THERE} {host}."]
 
     def make_resume(self, job_id: int) -> tuple[Resume, Path]:
         """The one-page resume for a checked job: the prepared one, or a new one."""
@@ -161,12 +162,6 @@ def is_checked(job: sqlite3.Row, current_filter_hash: str) -> bool:
         and job["filter_hash"] == current_filter_hash
         and bool(job["jd_text"] and job["requirements_json"])
     )
-
-
-def source_notes(job: sqlite3.Row) -> list[str]:
-    """The notes on which text was checked, to keep them when the job is checked again."""
-    lines = (job["notes"] or "").splitlines()
-    return [x for x in lines if x.startswith(_READ_THERE) or x.endswith(_NOT_READ_THERE)]
 
 
 def find_prepared_resume(
@@ -299,9 +294,11 @@ def _check_waiting(desk: Desk) -> int:
     for row in unchecked:
         if row["id"] not in known:
             sites.setdefault(session_key(row["url"]), []).append(row)
-    for rows in sites.values():
+    revisits = _links_to_revisit(desk)
+    for key in dict.fromkeys([*sites, *revisits]):
+        links = [row["url"] for row in sites.get(key, [])[:MAX_CHECKED]]
         try:
-            if not _check_on_site(desk, [row["url"] for row in rows[:MAX_CHECKED]]):
+            if not _check_on_site(desk, links, revisits.get(key, [])):
                 problems += 1
         except (BrowserError, VaultError) as error:
             say(error)
@@ -312,13 +309,51 @@ def _check_waiting(desk: Desk) -> int:
     return problems
 
 
-def _check_on_site(desk: Desk, links: list[str]) -> bool:
-    """Returns whether the site cooperated."""
-    with browser_for(links[0]) as context:
-        before_visit = pauses(context, links[0])
-        for link in links:
+def _links_to_revisit(desk: Desk) -> dict[str, list[str]]:
+    """Per site, the jobs that suit the user or were started, if nobody saw them open lately."""
+    since = datetime.now(UTC) - timedelta(hours=REVISIT_HOURS)
+    waiting = [row["id"] for row in desk.waiting() if desk.is_checked(row)]
+    sites: dict[str, list[str]] = {}
+    for job_id in dict.fromkeys([*waiting, *desk.store.started_and_open()]):
+        # A company without a portal lists its open jobs, and `close_missing` compares them.
+        for link in desk.store.not_seen_since(job_id, since):
+            if identify_site(link) in desk.config.enabled_portals:
+                sites.setdefault(session_key(link), []).append(link)
+    return {site: links[:MAX_REVISITED] for site, links in sites.items()}
+
+
+def _look_again(desk: Desk, context: BrowserContext, link: str, job_id: int) -> None:
+    """Whether a job that was read before is still open, on the page that was just opened."""
+    try:
+        read_job(current_page(context), link)
+    except JobClosedError as error:
+        desk.gone.add(link)
+        portals = desk.config.enabled_portals
+        if any(x not in desk.gone for x in desk.store.links(job_id) if identify_site(x) in portals):
+            return  # it may still be open under another link
+        job = desk.store.get(job_id)
+        say(f"\n{job['title']}, {job['company']}\n{error}")
+        desk.store.close(job_id, str(error))
+        return
+    except JobPageError:
+        pass  # that proves nothing, so it is looked at again later
+    desk.store.mark_seen(job_id)
+
+
+def _check_on_site(desk: Desk, links: list[str], revisits: Sequence[str] = ()) -> bool:
+    """Read new jobs, and look whether known ones are still open. Returns whether the site let us.
+
+    The known ones come first, since the user may apply to them at any moment.
+    """
+    every = [*revisits, *links]
+    with browser_for(every[0]) as context:
+        before_visit = pauses(context, every[0])
+        for number, link in enumerate(every):
+            is_known = number < len(revisits)
             job_id = desk.store.find(link)
-            if job_id is None or not desk.store.should_process(job_id, desk.verifier.filter_hash):
+            if job_id is None:
+                continue
+            if not is_known and not desk.store.should_process(job_id, desk.verifier.filter_hash):
                 continue  # handled meanwhile, as a copy on another site
             before_visit()
             console().check()
@@ -335,6 +370,9 @@ def _check_on_site(desk: Desk, links: list[str]) -> bool:
                 if is_out:
                     say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
                     return False
+                if is_known:
+                    _look_again(desk, context, link, job_id)
+                    continue
                 try:
                     job = read_job(current_page(context), link)
                     job_id = desk.store.record(job.posting).job_id
@@ -369,9 +407,7 @@ def _check(desk: Desk, job_id: int, text: str, notes: Sequence[str] = ()) -> Non
 
 def _make_resumes(desk: Desk) -> int:
     """Returns how many checked jobs have a resume now."""
-    checked = {
-        row["id"]: row for row in desk.waiting() if desk.is_checked(row) and not says_little(row)
-    }
+    checked = {row["id"]: row for row in desk.waiting() if desk.is_checked(row)}
     ready = 0
     for job_id, job in list(checked.items())[: desk.config.resumes_in_advance]:
         console().check()

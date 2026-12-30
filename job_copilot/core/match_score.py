@@ -1,11 +1,12 @@
 """How well a job fits the user, from 0 to 100. Worked out by code, so it costs nothing.
 
-It only decides the order of jobs. Whether a job is suitable at all is up to `filters.py`.
+It decides the order of jobs, and `verifier.py` leaves out those below the user's limit. Their age
+does not count, so that a job never drops below the limit only by waiting.
 """
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Protocol
 
 from pydantic import ValidationError
@@ -23,9 +24,23 @@ from job_copilot.core.settings import Config, Profile
 from job_copilot.core.text import contains_phrase, normalise
 
 # What each part can add. Together 100.
-_SKILLS, _TITLE, _EXPERIENCE, _PLACE, _AGE = 55, 20, 10, 10, 5
+_SKILLS, _TITLE, _EXPERIENCE, _PLACE = 60, 20, 10, 10
 _UNKNOWN = 0.6  # for what a job does not say
 _SHORT_TEXT = 300  # characters; shorter ones only repeat the title, the place and the pay
+# What some adverts have in place of a description: empty headings, and what the card shows anyway.
+_HEADING = re.compile(
+    r"(?:roles?(?: (?:&|and) responsibilit(?:y|ies))?|(?:key )?responsibilit(?:y|ies)"
+    r"|preferred candidate profile|perks (?:&|and) benefits|benefits|(?:job )?(?:description"
+    r"|overview|summary|details)|about (?:the |this )?(?:job|role|company|us|position)"
+    r"|requirements?|qualifications?|(?:key |required )?skills?)\W*",
+    re.I,
+)
+_FACT = re.compile(
+    r"(?:company|location|city|(?:employment|job|work) (?:type|mode|title|location)|type|role|title"
+    r"|compensation|salary|ctc|pay|stipend|experience|openings?|vacancies|duration|industry)\b"
+    r"[^:\n]{0,20}:.{0,120}",
+    re.I,
+)
 _MANY_SKILLS = 6  # a description that names this many of the user's skills is about their work
 
 
@@ -46,7 +61,7 @@ class JobRow(Protocol):
     def __getitem__(self, column: str, /) -> Any: ...
 
 
-def match(job: JobRow, config: Config, profile: Profile, now: datetime) -> Match:
+def match(job: JobRow, config: Config, profile: Profile) -> Match:
     needs = _requirements(job["requirements_json"])
     skills, about_skills = _skills(needs, job["jd_text"] or "", profile)
     if says_little(job):
@@ -58,7 +73,6 @@ def match(job: JobRow, config: Config, profile: Profile, now: datetime) -> Match
         + _TITLE * title
         + _EXPERIENCE * _experience(needs, profile)
         + _PLACE * place
-        + _AGE * _freshness(job["posted_at"] or job["created_at"], now)
     )
     reasons = [reason for reason in (about_skills, about_title, about_place) if reason]
     return Match(round(points), needs is None, reasons)
@@ -69,6 +83,21 @@ def says_little(job: JobRow) -> bool:
     needs = _requirements(job["requirements_json"])
     text = (job["jd_text"] or "").strip()
     return needs is not None and not needs.required_skills and len(text) < _SHORT_TEXT
+
+
+def has_no_description(title: str, jd_text: str) -> bool:
+    """Whether the text only has headings, the title and facts such as the place and the pay."""
+    lines = [line.strip() for line in jd_text.splitlines() if normalise(line)]
+    return all(
+        _HEADING.fullmatch(line) or _FACT.fullmatch(line) or normalise(line) == normalise(title)
+        for line in lines
+    )
+
+
+def states_nothing(needs: Requirements) -> bool:
+    """Whether a job names no skills, no experience, no education and no notice period."""
+    parts = (needs.experience, needs.education, needs.notice)
+    return not needs.required_skills and all(part == type(part)() for part in parts)
 
 
 def needs_in_short(job: JobRow, profile: Profile) -> str:
@@ -89,10 +118,10 @@ def needs_in_short(job: JobRow, profile: Profile) -> str:
 
 
 def best_first[Row: JobRow](
-    jobs: Iterable[Row], config: Config, profile: Profile, now: datetime
+    jobs: Iterable[Row], config: Config, profile: Profile
 ) -> list[tuple[Row, Match]]:
     """The best matches first. Equal ones keep their order."""
-    rated = [(job, match(job, config, profile, now)) for job in jobs]
+    rated = [(job, match(job, config, profile)) for job in jobs]
     return sorted(rated, key=lambda pair: -pair[1].percent)
 
 
@@ -129,8 +158,10 @@ def _skills(needs: Requirements | None, jd_text: str, profile: Profile) -> tuple
 def _title(title: str, config: Config) -> tuple[float, str]:
     words = title_words(title)
     wanted = [target for name in config.job_titles if (target := title_words(name)) <= words]
+    if not config.job_titles:
+        return _UNKNOWN, ""
     if not wanted:
-        return 0, "The title is not one of your roles." if config.job_titles else ""
+        return 0, "The title is not one of your roles."
     share = max(map(len, wanted)) / len(words) if words else 0
     if share == 1:
         return 1, "The title is one of your roles."
@@ -152,8 +183,3 @@ def _place(job: JobRow, needs: Requirements | None, profile: Profile) -> tuple[f
     if home and any(contains_phrase(place_words(place), home) for place in places):
         return 1, "It is in your city."
     return _UNKNOWN, ""
-
-
-def _freshness(moment: str, now: datetime) -> float:
-    days = (now - datetime.fromisoformat(moment)).total_seconds() / 86400
-    return next((worth for limit, worth in ((1, 1), (3, 0.8), (7, 0.6)) if days <= limit), 0.2)

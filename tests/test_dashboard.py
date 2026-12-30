@@ -42,6 +42,7 @@ from job_copilot.core.resume import load_resume
 from job_copilot.core.resume_versions import PointVersions, Versions, load_versions, save_versions
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
 from job_copilot.core.site_login import AccountState, SiteAccounts, load_site_login
+from job_copilot.core.verifier import JobVerifier
 from job_copilot.ui import api, server
 from job_copilot.ui.runs import Runner
 from job_copilot.ui.server import create_app
@@ -479,6 +480,33 @@ def test_only_resumes_in_their_folder_are_served(client: TestClient, data_dir: P
     assert resume.headers["content-security-policy"] == "frame-ancestors 'self'"
     assert client.get("/api/resumes/2.pdf").status_code == 404
     assert client.get("/api/resumes/3.pdf").status_code == 404
+
+
+def test_changed_settings_sort_the_known_jobs_at_once(client: TestClient, data_dir: Path) -> None:
+    config = client.get("/api/config").json()
+    client.put("/api/profile", json=client.get("/api/profile").json() | {"skills": ["Python"]})
+    needs = Requirements(
+        required_skills=[AnyOfSkills(any_of=["Python"]), AnyOfSkills(any_of=["Java"])]
+    )
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        link = "https://jobs.lever.co/acme/0c1d2e3f-1111-2222-3333-444455556669"
+        job_id = (
+            JobStore(conn).record(JobPosting(portal="lever", url=link, title="AI Engineer")).job_id
+        )
+        settings, profile = (
+            load_settings(data_dir / "config.json", Config),
+            load_settings(data_dir / "profile.json", Profile),
+        )
+        JobVerifier(conn, settings, profile, lambda _: needs).verify(job_id, "Python, Java. " * 30)
+
+    def status() -> str:
+        return str(client.get(f"/api/jobs/{job_id}").json()["status"])
+
+    assert status() == "READY"
+    client.put("/api/config", json=config | {"min_match_percent": 95})
+    assert status() == "SKIPPED_FILTER"
+    client.put("/api/config", json=config)
+    assert status() == "READY"
 
 
 def test_settings_are_checked_before_they_are_saved(client: TestClient, data_dir: Path) -> None:

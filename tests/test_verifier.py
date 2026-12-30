@@ -4,17 +4,19 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from job_copilot.core.budget import DailyBudgetReachedError
-from job_copilot.core.filters import Reason
+from job_copilot.core.filters import Reason, Verdict
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.requirements import (
     AnyOfSkills,
+    EducationNeeds,
     Experience,
+    Notice,
     Requirements,
     Workplace,
     drop_unsupported,
 )
 from job_copilot.core.settings import Config, Profile
-from job_copilot.core.verifier import JobVerifier
+from job_copilot.core.verifier import JobVerifier, saved_verdict
 
 JD = "We need 3+ years of experience – with Python."
 NEEDS = Requirements(experience=Experience(min_years=3, quote="3+ years of experience"))
@@ -149,3 +151,154 @@ def test_the_age_limit_is_the_one_of_the_jobs_own_site(db: sqlite3.Connection) -
 def test_experience_without_a_number_is_not_a_number_of_years() -> None:
     guessed = Requirements(experience=Experience(min_years=3, quote="experience with Python"))
     assert drop_unsupported(guessed, "Needs experience with Python.").experience == Experience()
+
+
+DEV = Profile(years_experience=1, skills=["Python", "SQL"], current_location="Pune")
+WANTED = Config(job_titles=["Software Engineer"])
+
+
+def judged(
+    db: sqlite3.Connection,
+    needs: Requirements,
+    text: str,
+    title: str = "Software Engineer",
+    config: Config = WANTED,
+) -> Verdict:
+    return JobVerifier(db, config, DEV, Reader(needs)).verify(add_job(db, title=title), text)
+
+
+def skills(*names: str) -> Requirements:
+    return Requirements(required_skills=[AnyOfSkills(any_of=[name]) for name in names])
+
+
+EMPTY = [
+    # Real ones: from Naukri, and from adverts on LinkedIn that only collect resumes.
+    "Role & responsibilities\nPreferred candidate profile\nPerks and benefits\n\nExperience: 0 to 2"
+    " years",
+    "Software Engineer\nCompany: JobSphere\nLocation: Remote\nEmployment Type: Full-Time\n"
+    "Compensation: Performance-Based, up to ₹45000/-",
+    "Job description",
+    "...",
+]
+
+
+@pytest.mark.parametrize("text", EMPTY)
+def test_a_posting_without_a_description_is_skipped_for_free(
+    db: sqlite3.Connection, text: str
+) -> None:
+    reader = Reader()
+    verdict = JobVerifier(db, WANTED, DEV, reader).verify(add_job(db), text)
+    assert verdict.reason is Reason.NO_DESCRIPTION
+    assert reader.calls == 0
+
+
+def test_a_short_description_is_still_one(db: sqlite3.Connection) -> None:
+    text = "Skills: Python, SQL and data pipelines for our customers.\nExperience: 0 to 1 years"
+    assert judged(db, skills("Python"), text).passed
+
+
+def test_a_posting_that_states_nothing_is_skipped(db: sqlite3.Connection) -> None:
+    text = "We are a fast growing company with a great team. " * 20
+    assert judged(db, Requirements(), text).reason is Reason.NOTHING_STATED
+
+
+@pytest.mark.parametrize(
+    "needs",
+    [
+        skills("Python"),
+        Requirements(experience=Experience(min_years=0, quote="Freshers welcome")),
+        Requirements(education=EducationNeeds(minimum_degree=None, quote="Any graduate")),
+        Requirements(notice=Notice(max_days=30, quote="30 days")),
+    ],
+)
+def test_one_stated_fact_is_enough(db: sqlite3.Connection, needs: Requirements) -> None:
+    assert judged(db, needs, "We are a fast growing company with a great team. " * 20).passed
+
+
+def test_a_low_match_is_skipped_with_its_reasons(db: sqlite3.Connection) -> None:
+    # Half of the skills and an unusual title, in another city.
+    needs = skills("Python", "Java")
+    config = Config(job_titles=["Software Engineer"], min_match_percent=80)
+    verdict = judged(db, needs, "Python and Java. " * 30, config=config)
+    assert verdict.reason is Reason.LOW_MATCH
+    assert "you want 80%" in verdict.detail
+    assert "Missing: Java" in verdict.detail
+    assert judged(db, needs, "Python and Java. " * 30).passed
+    everything = config.model_copy(update={"min_match_percent": 0})
+    assert judged(db, needs, "Python and Java. " * 30, config=everything).passed
+
+
+@pytest.mark.parametrize(
+    ("title", "passes"),
+    [
+        ("Software Engineer (2-5 Years)", False),
+        ("Software Engineer | 3+ yrs", False),
+        ("Software Engineer (0-2 Years)", True),
+        ("Software Engineer, 1 year", True),
+    ],
+)
+def test_years_in_the_title_are_compared_with_the_users_own(
+    db: sqlite3.Connection, title: str, passes: bool
+) -> None:
+    config = Config(job_titles=["Software Engineer"], max_experience=3)
+    verdict = judged(db, skills("Python"), "Python all day. " * 30, title, config)
+    assert verdict.passed is passes
+    if not passes:
+        assert verdict.reason is Reason.EXPERIENCE_MISMATCH
+        assert "you have 1" in verdict.detail
+
+
+def test_known_jobs_follow_new_rules_without_being_read_again(db: sqlite3.Connection) -> None:
+    text = "Python and Java. " * 30
+    job_id, unread = add_job(db), add_job(db, 2, "Software Engineer, Search")
+    assert JobVerifier(db, WANTED, DEV, Reader(skills("Python", "Java"))).verify(job_id, text)
+    store = JobStore(db)
+    store.keep_description(unread, "Never read by the AI. " * 30)
+
+    def refuse(_: str) -> Requirements:
+        raise AssertionError("It was read again.")
+
+    def judge(percent: int) -> int:
+        config = WANTED.model_copy(update={"min_match_percent": percent})
+        return JobVerifier(db, config, DEV, refuse).check_again()
+
+    assert judge(90) == 1
+    assert (store.get(job_id)["status"], store.get(job_id)["reason_code"]) == (
+        "SKIPPED_FILTER",
+        "LOW_MATCH",
+    )
+    assert judge(90) == 0  # nothing changed since
+    assert judge(80) == 0
+    assert "you want 80%" in store.get(job_id)["reason_detail"]
+    assert judge(50) == 1
+    assert store.get(job_id)["status"] == "READY"
+    assert store.get(unread)["status"] == "DISCOVERED"
+
+
+def test_age_does_not_replace_the_real_reason(db: sqlite3.Connection) -> None:
+    text, needs = "Python and Java. " * 30, skills("Python", "Java", "Rust")
+    wanted = WANTED.model_copy(update={"posted_within_hours": 24})
+    store = JobStore(db)
+    ids = [add_job(db, number, f"Software Engineer, Team {number}") for number in (1, 2)]
+    JobVerifier(db, wanted, DEV, Reader(needs)).verify(ids[0], text)
+    old = (datetime.now(UTC) - timedelta(days=9)).isoformat()
+    db.execute("UPDATE jobs SET posted_at = ?", (old,))
+    JobVerifier(db, wanted, DEV, Reader(needs)).verify(ids[1], text)
+    config = wanted.model_copy(update={"min_match_percent": 10})
+    JobVerifier(db, config, DEV, Reader(needs)).check_again()
+    reasons = [store.get(number)["reason_code"] for number in ids]
+    assert reasons == ["SKILLS_MISMATCH", "TOO_OLD"]
+
+
+def test_a_started_application_to_a_closed_job_is_only_marked(db: sqlite3.Connection) -> None:
+    """It may have been sent, which only the user knows."""
+    job_id, store = add_job(db), JobStore(db)
+    store.set_status(job_id, JobStatus.AWAITING_REVIEW)
+    assert store.started_and_open() == [job_id]
+    store.close(job_id, "This job is closed.")
+    assert store.get(job_id)["status"] == JobStatus.AWAITING_REVIEW
+    assert saved_verdict(store.get(job_id), WANTED, DEV).reason is Reason.CLOSED
+    assert store.started_and_open() == []
+    store.set_status(job_id, JobStatus.APPLIED)  # the user said so while a check was going on
+    store.close(job_id, "This job is closed.")
+    assert store.get(job_id)["status"] == JobStatus.APPLIED

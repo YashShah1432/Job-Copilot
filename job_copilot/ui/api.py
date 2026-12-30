@@ -62,6 +62,7 @@ from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.match_score import Match, best_first, match, needs_in_short
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.replies import ReplyKind, ReplyStore
+from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
 from job_copilot.core.resume_versions import (
     Versions,
@@ -80,7 +81,7 @@ from job_copilot.core.site_login import (
     save_site_login,
 )
 from job_copilot.core.vault import SessionVault, VaultError
-from job_copilot.core.verifier import saved_verdict
+from job_copilot.core.verifier import JobVerifier, saved_verdict
 from job_copilot.daily_commands import last_result
 from job_copilot.document_commands import save_letter_pdf, write_letter, write_sheet
 from job_copilot.prepare_commands import (
@@ -195,6 +196,18 @@ def _profile() -> Profile:
 def _resume() -> Resume | None:
     data_dir = get_user_data_dir()
     return load_resume(data_dir) if (data_dir / BASE_RESUME).exists() else None
+
+
+def judge_again() -> None:
+    """Let known jobs follow changed settings or rules at once. Free, and reads nothing again."""
+
+    def read_nothing(_: str) -> Requirements:
+        raise RuntimeError("Only jobs that were read before are judged again.")
+
+    path = get_user_data_dir() / DATABASE_NAME
+    if path.exists():
+        with closing(open_database(path)) as conn:
+            JobVerifier(conn, _config(), _profile(), read_nothing).check_again()
 
 
 def _follow_facts(resume: Resume, profile: Profile, now: Resume, new: Profile) -> None:
@@ -356,10 +369,7 @@ def jobs(
             return list_jobs(conn, VIEWS[view], q, page)
         checked, unchecked = _waiting(conn, config)
         rows = (checked if view == "waiting" else unchecked).values()
-        rated = {
-            row["id"]: found
-            for row, found in best_first(rows, config, _profile(), datetime.now(UTC))
-        }
+        rated = {row["id"]: found for row, found in best_first(rows, config, _profile())}
         found = list_jobs(conn, VIEWS["all"], q, page, only=list(rated))
         needs = {row["id"]: needs_in_short(row, _profile()) for row in rows}
         found["jobs"] = [
@@ -403,7 +413,7 @@ def job(job_id: int) -> dict[str, Any]:
         row = JobStore(conn).get(job_id)
         if row["status"] == JobStatus.AWAITING_REVIEW:
             details["doubt"] = saved_verdict(row, _config(), _profile()).detail or None
-        return _with_match(details, match(row, _config(), _profile(), datetime.now(UTC)))
+        return _with_match(details, match(row, _config(), _profile()))
 
 
 @router.post("/jobs/{job_id}/decision")
@@ -532,6 +542,7 @@ def read_config() -> Config:
 @router.put("/config")
 def write_config(config: Config) -> Config:
     save_settings(get_user_data_dir() / "config.json", config)
+    judge_again()
     return config
 
 
@@ -584,6 +595,7 @@ def write_profile(profile: Profile) -> Profile:
     save_settings(get_user_data_dir() / "profile.json", profile)
     if resume := _resume():
         _follow_facts(resume, before, resume, profile)
+    judge_again()
     return profile
 
 

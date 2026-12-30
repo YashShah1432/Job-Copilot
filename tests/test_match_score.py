@@ -39,38 +39,42 @@ def wants(*skills: str, years: float | None = None) -> Requirements:
 
 
 def score(row: dict[str, Any]) -> int:
-    return match(row, CONFIG, PROFILE, NOW).percent
+    return match(row, CONFIG, PROFILE).percent
 
 
 def test_a_job_that_fits_in_every_way_is_a_full_match() -> None:
-    found = match(job(wants("Python", "React/Angular", years=1)), CONFIG, PROFILE, NOW)
+    found = match(job(wants("Python", "React/Angular", years=1)), CONFIG, PROFILE)
     assert found.percent == 100
     assert not found.is_estimate
     assert found.reasons[0] == "You have all 2 required skills."
 
 
 def test_missing_skills_count_most_and_are_named() -> None:
-    found = match(job(wants("Python", "Java", "Go/Rust", "SQL")), CONFIG, PROFILE, NOW)
+    found = match(job(wants("Python", "Java", "Go/Rust", "SQL")), CONFIG, PROFILE)
     assert found.reasons[0] == "You have 2 of 4 required skills. Missing: Java, Go or Rust."
     assert 60 < found.percent < 80
     others = [
         job(wants("Python", "SQL"), title="AI Engineer, Search Platform"),
         job(wants("Python", "SQL"), location="Mumbai"),
-        job(wants("Python", "SQL"), posted_at=(NOW - timedelta(days=20)).isoformat()),
         job(wants("Python", "SQL", years=3)),
     ]
     assert all(found.percent < score(other) < 100 for other in others)
 
 
+def test_waiting_does_not_lower_a_match() -> None:
+    old = job(wants("Python"), posted_at=(NOW - timedelta(days=20)).isoformat())
+    assert score(old) == score(job(wants("Python")))
+
+
 def test_an_unread_job_gets_an_estimate() -> None:
-    unread = match(job(), CONFIG, PROFILE, NOW)
+    unread = match(job(), CONFIG, PROFILE)
     assert unread.is_estimate
     assert unread.reasons[0] == "The description has not been checked yet."
     # The text of a company's own site is there before anybody reads the job.
-    named = match(job(jd_text="We use Python, SQL and LLMs with ReactJS."), CONFIG, PROFILE, NOW)
+    named = match(job(jd_text="We use Python, SQL and LLMs with ReactJS."), CONFIG, PROFILE)
     assert named.is_estimate
     assert named.reasons[0] == "The description names 4 of your skills."
-    strange = match(job(jd_text="Welding and forklifts."), CONFIG, PROFILE, NOW)
+    strange = match(job(jd_text="Welding and forklifts."), CONFIG, PROFILE)
     assert strange.percent < unread.percent < named.percent
 
 
@@ -93,13 +97,13 @@ def test_a_title_that_is_not_wanted_counts_against_a_job() -> None:
 
 @pytest.mark.parametrize("broken", ["{", '{"unknown": 1}'])
 def test_a_reading_by_an_older_version_is_left_out(broken: str) -> None:
-    assert match(job(requirements_json=broken), CONFIG, PROFILE, NOW).is_estimate
+    assert match(job(requirements_json=broken), CONFIG, PROFILE).is_estimate
 
 
 def test_an_almost_empty_description_comes_last() -> None:
     text = "AI Engineer\nRemote\nPay: up to 35,000"
     advert = job(Requirements(), jd_text=text, work_mode="Remote")
-    found = match(advert, CONFIG, PROFILE, NOW)
+    found = match(advert, CONFIG, PROFILE)
     assert found.reasons[0].startswith("The description is almost empty.")
     assert says_little(advert)
     weak = job(wants("Python", "Java", "Go", "Rust"), jd_text="x" * 400)
@@ -110,7 +114,7 @@ def test_an_almost_empty_description_comes_last() -> None:
 
 
 def test_a_job_without_stated_skills_is_neither_good_nor_bad() -> None:
-    found = match(job(Requirements(), jd_text="x" * 400), CONFIG, PROFILE, NOW)
+    found = match(job(Requirements(), jd_text="x" * 400), CONFIG, PROFILE)
     assert found.reasons[0] == "The description does not say which skills are required."
     assert 60 < found.percent < 90
 
@@ -122,10 +126,10 @@ def test_the_best_match_comes_first_and_the_newest_of_equal_ones() -> None:
         job(wants("Python"), id=3),
         job(id=4),
     ]
-    ordered = best_first(rows, CONFIG, PROFILE, NOW)
+    ordered = best_first(rows, CONFIG, PROFILE)
     assert [row["id"] for row, _ in ordered] == [2, 3, 4, 1]
 
 
 def test_an_empty_profile_does_not_break_anything() -> None:
-    found = match(job(wants("Python"), location="", title=""), Config(), Profile(), NOW)
+    found = match(job(wants("Python"), location="", title=""), Config(), Profile())
     assert 0 <= found.percent <= 100

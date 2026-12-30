@@ -7,12 +7,26 @@ from datetime import UTC, datetime
 from pydantic import ValidationError
 
 from job_copilot.core.database import transaction
-from job_copilot.core.filters import Listing, Verdict, check_listing, check_requirements
-from job_copilot.core.jobs import JobStatus, JobStore
+from job_copilot.core.filters import (
+    Listing,
+    Reason,
+    Verdict,
+    check_listing,
+    check_requirements,
+)
+from job_copilot.core.jobs import CLOSED_MEANWHILE, JobStatus, JobStore
+from job_copilot.core.match_score import (
+    has_no_description,
+    match,
+    states_nothing,
+)
 from job_copilot.core.requirements import Requirements
 from job_copilot.core.settings import Config, Profile, filter_hash
 
 ReadJd = Callable[[str], Requirements]
+READ_THERE = "Checked with the description on"
+NOT_READ_THERE = "So only the portal's text was checked."
+_NO_DESCRIPTION = "The posting has no description, only facts such as the place or the pay."
 
 
 def assess(
@@ -21,10 +35,43 @@ def assess(
     """Run the free checks, then read the JD and check the rest."""
     if not jd_text.strip():
         raise ValueError("The job description is empty.")
-    verdict = check_listing(listing, jd_text, config, datetime.now(UTC))
+    verdict = _free_checks(listing, jd_text, config)
     if not verdict.passed:
         return verdict
-    return check_requirements(listing, read_jd(jd_text), config, profile, jd_text)
+    return _judge(listing, read_jd(jd_text), jd_text, config, profile)
+
+
+def _free_checks(listing: Listing, jd_text: str, config: Config) -> Verdict:
+    verdict = check_listing(listing, jd_text, config, datetime.now(UTC))
+    if verdict.passed and jd_text.strip() and has_no_description(listing.title, jd_text):
+        return Verdict(Reason.NO_DESCRIPTION, _NO_DESCRIPTION)
+    return verdict
+
+
+def _judge(
+    listing: Listing, needs: Requirements, jd_text: str, config: Config, profile: Profile
+) -> Verdict:
+    """Everything that depends on what the description asks for."""
+    verdict = check_requirements(listing, needs, config, profile, jd_text)
+    if not verdict.passed:
+        return verdict
+    if states_nothing(needs):
+        nothing = "It names no skills, no experience, no education and no notice period."
+        return Verdict(Reason.NOTHING_STATED, nothing, verdict.notes)
+    if not profile.skills:
+        return verdict  # without them the score says nothing
+    job = {
+        "title": listing.title,
+        "location": listing.location,
+        "work_mode": listing.work_mode,
+        "jd_text": jd_text,
+        "requirements_json": needs.model_dump_json(),
+    }
+    found = match(job, config, profile)
+    if found.percent < config.min_match_percent:
+        low = f"It matches you by {found.percent}%, and you want {config.min_match_percent}%."
+        return Verdict(Reason.LOW_MATCH, " ".join([low, *found.reasons]), verdict.notes)
+    return verdict
 
 
 def saved_verdict(job: sqlite3.Row, config: Config, profile: Profile) -> Verdict:
@@ -32,13 +79,21 @@ def saved_verdict(job: sqlite3.Row, config: Config, profile: Profile) -> Verdict
 
     Its age does not count, since this is for applications that were started.
     """
+    if CLOSED_MEANWHILE in (job["notes"] or "").splitlines():
+        return Verdict(Reason.CLOSED, CLOSED_MEANWHILE)
     listing = Listing(job["company"], job["title"], job["location"], job["work_mode"])
     text = job["jd_text"] or ""
-    verdict = check_listing(listing, text, config, datetime.now(UTC))
+    verdict = _free_checks(listing, text, config)
     needs = _load_requirements(job["requirements_json"])
     if not verdict.passed or needs is None:
         return verdict
-    return check_requirements(listing, needs, config, profile, text)
+    return _judge(listing, needs, text, config, profile)
+
+
+def source_notes(job: sqlite3.Row) -> list[str]:
+    """The notes on which text was checked, to keep them when the job is checked again."""
+    lines = (job["notes"] or "").splitlines()
+    return [x for x in lines if x.startswith(READ_THERE) or x.endswith(NOT_READ_THERE)]
 
 
 def _load_requirements(saved: str | None) -> Requirements | None:
@@ -98,6 +153,10 @@ class JobVerifier:
         config = self._config_for(job_id)
         verdict = assess(listing, jd_text, config, self._profile, read_and_save)
         verdict.notes[:0] = notes
+        self._save(job_id, jd_text, verdict)
+        return verdict
+
+    def _save(self, job_id: int, jd_text: str, verdict: Verdict) -> None:
         with transaction(self._conn):
             self._conn.execute(
                 "UPDATE jobs SET jd_text = ?, notes = ? WHERE id = ?",
@@ -110,7 +169,36 @@ class JobVerifier:
                 detail=verdict.detail or None,
                 filter_hash=self.filter_hash,
             )
-        return verdict
+
+    def check_again(self) -> int:
+        """Apply the settings and rules as they are now to jobs that were read before.
+
+        Free, since nothing is read again. A job's age only counts if it was the reason before: old
+        jobs are not shown anyway, and Insights needs the real reasons. Returns how many changed.
+        """
+        rows = self._conn.execute(
+            """SELECT * FROM jobs WHERE status IN (?, ?) AND filter_hash IS NOT ?
+               AND jd_text IS NOT NULL""",
+            (JobStatus.READY, JobStatus.SKIPPED_FILTER, self.filter_hash),
+        ).fetchall()
+        changed = 0
+        for job in rows:
+            text = job["jd_text"]
+            verdict = saved_verdict(job, self._config, self._profile)
+            if job["reason_code"] == Reason.TOO_OLD and verdict.passed:
+                verdict = self.first_look(job["id"], text)
+            if verdict.passed and _load_requirements(job["requirements_json"]) is None:
+                continue  # nobody has read it yet, so the next check does
+            if (job["reason_code"] or None) == verdict.reason:
+                self._conn.execute(
+                    "UPDATE jobs SET reason_detail = ?, filter_hash = ? WHERE id = ?",
+                    (verdict.detail or None, self.filter_hash, job["id"]),
+                )
+                continue
+            verdict.notes[:0] = source_notes(job)
+            self._save(job["id"], text, verdict)
+            changed += 1
+        return changed
 
     def requirements(self, job_id: int) -> Requirements:
         """What the job asks for. Reads the JD if a free check had already ruled the job out."""

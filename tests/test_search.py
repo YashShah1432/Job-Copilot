@@ -20,7 +20,7 @@ from job_copilot.automation.job_page import JobPage, read_job
 from job_copilot.automation.job_search import SEARCH_PAGES, read_results
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobStatus
-from job_copilot.core.requirements import Requirements
+from job_copilot.core.requirements import AnyOfSkills, Requirements
 from job_copilot.core.settings import Config, Profile, save_settings
 from job_copilot.main import launch_app
 from tests.test_job_page import job_data
@@ -560,7 +560,7 @@ def test_a_job_the_ai_cannot_read_does_not_stop_the_round(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     found_on_naukri(site, "AI Engineer", "AI Engineer, Vision")
-    replies = iter([None, Requirements()])
+    replies = iter([None, Requirements(required_skills=[AnyOfSkills(any_of=["Python"])])])
 
     def read(_: str) -> Requirements:
         if (reply := next(replies)) is None:

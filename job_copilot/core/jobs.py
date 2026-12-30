@@ -101,6 +101,8 @@ def _scoped_external_id(posting: JobPosting) -> str | None:
 
 
 NO_LONGER_LISTED = "The company no longer lists this job."
+# In the notes of an application that was started, since only the user knows whether it was sent.
+CLOSED_MEANWHILE = "This job was closed meanwhile."
 
 
 class JobStore:
@@ -144,7 +146,50 @@ class JobStore:
                     now,
                 ),
             )
+            self._conn.execute(
+                """UPDATE job_sources SET seen_at = MAX(seen_at, ?)
+                   WHERE canonical_url = ? OR (portal = ? AND external_id = ?)""",
+                (now, canonical, posting.portal, external_id),
+            )
         return RecordResult(job_id, is_new)
+
+    def not_seen_since(self, job_id: int, since: datetime) -> list[str]:
+        """The links of a job, if none of them was seen open after `since`."""
+        rows = self._conn.execute(
+            "SELECT url, seen_at FROM job_sources WHERE job_id = ? ORDER BY id", (job_id,)
+        ).fetchall()
+        was_seen = any(row["seen_at"] >= utc_text(since) for row in rows)
+        return [] if was_seen else [row["url"] for row in rows]
+
+    def links(self, job_id: int) -> list[str]:
+        rows = self._conn.execute("SELECT url FROM job_sources WHERE job_id = ?", (job_id,))
+        return [row["url"] for row in rows]
+
+    def started_and_open(self) -> list[int]:
+        """Started applications, without those whose job was closed meanwhile."""
+        rows = self._conn.execute(
+            "SELECT id FROM jobs WHERE status = ? AND instr(COALESCE(notes, ''), ?) = 0",
+            (JobStatus.AWAITING_REVIEW, CLOSED_MEANWHILE),
+        )
+        return [row["id"] for row in rows]
+
+    def mark_seen(self, job_id: int) -> None:
+        """Remember that the job was looked at just now."""
+        self._conn.execute(
+            "UPDATE job_sources SET seen_at = ? WHERE job_id = ?", (utc_text(), job_id)
+        )
+
+    def close(self, job_id: int, detail: str) -> None:
+        """Leave out a job that nobody can apply to any more, unless the user decided meanwhile."""
+        job = self.get(job_id)
+        if job["status"] == JobStatus.READY:
+            self.set_status(job_id, JobStatus.FAILED, detail=detail)
+        if job["status"] != JobStatus.AWAITING_REVIEW:
+            return
+        notes = [CLOSED_MEANWHILE, *(job["notes"] or "").splitlines()]
+        self._conn.execute(
+            "UPDATE jobs SET notes = ? WHERE id = ?", ("\n".join(dict.fromkeys(notes)), job_id)
+        )
 
     def get(self, job_id: int) -> sqlite3.Row:
         row: sqlite3.Row | None = self._conn.execute(

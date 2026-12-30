@@ -83,6 +83,7 @@ from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import Contact, Resume, load_resume
 from job_copilot.core.text import plural
 from job_copilot.core.vault import SessionVault, VaultError, session_key
+from job_copilot.core.verifier import source_notes
 from job_copilot.document_commands import LetterForForm
 from job_copilot.prepare_commands import (
     CONFIRM_FIRST,
@@ -92,7 +93,6 @@ from job_copilot.prepare_commands import (
     browser_for,
     open_desk,
     pauses,
-    source_notes,
 )
 from job_copilot.reply_commands import ConfirmationMail, find_confirmations
 from job_copilot.sign_in_commands import is_login_saved, saved_sign_in
