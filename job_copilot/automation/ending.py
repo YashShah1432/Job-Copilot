@@ -25,6 +25,7 @@ class How(StrEnum):
     CLOSED = "CLOSED"  # nobody can apply to this job any more
     REFUSED = "REFUSED"  # the site did not take this application
     BROKEN = "BROKEN"  # the site does not work
+    BLOCKED = "BLOCKED"  # the site lets nobody in from here
 
 
 @dataclass(frozen=True)
@@ -51,13 +52,21 @@ _MEANINGS = {
     How.CLOSED: "This job is closed",
     How.REFUSED: "The site did not take the application",
     How.BROKEN: "The site does not work",
+    How.BLOCKED: "The site did not let this computer in",
 }
 # How long a page has to show it. An error can be gone after a moment.
-STEADY_SECONDS = {How.SENT: 0.0, How.CLOSED: 1.0, How.REFUSED: 3.0, How.BROKEN: 8.0}
+STEADY_SECONDS = {
+    How.SENT: 0.0,
+    How.CLOSED: 1.0,
+    How.REFUSED: 3.0,
+    How.BROKEN: 8.0,
+    How.BLOCKED: 3.0,
+}
 SURE_SECONDS = 2.0  # for an application that only seems to be sent
 PAUSE_SECONDS = 1.0  # between two looks, so that a large form stays quick while the user types
 MAX_WORDS = 200
 _MAX_TEXT = 30_000
+_MAX_BLOCK_TEXT = 3_000  # a longer page has something else to say
 
 
 def _any(*patterns: str) -> re.Pattern[str]:
@@ -142,6 +151,23 @@ _BROKEN = _any(
     r"\bthis site can(?:no|')t be reached\b",
     r"^\W?(?:error )?50[0-4]\W*(?:$|error|internal|bad|service|gateway|server)",
 )
+# From services such as Cloudflare, Akamai and CloudFront, which guard many company sites.
+_BLOCKED = _any(
+    r"\byou(?:'ve| have) been (?:blocked|banned)\b",
+    r"\byour (?:ip(?: address)?|access|network|request)\b.{0,40}\b(?:has been|was|is)"
+    r" (?:temporarily |permanently )?(?:blocked|banned|limited|denied|restricted)\b",
+    r"\bhas banned\b.{0,80}\b(?:country|region|ip address|access)\b",
+    r"\bblock access from your country\b",
+    r"\bpermission to access [\"']?https?:",
+    r"\brequest could not be satisfied\b|^request blocked$",
+    r"^access (?:is )?denied$|^\W?(?:error )?403\W*(?:$|error|forbidden)",
+)
+# A check that the user can pass, unlike a shut door.
+_CHECK = _any(
+    r"\bsecurity check\b|\bcaptcha\b|\bpress (?:&|and) hold\b|\bnot a robot\b",
+    r"\b(?:verify|confirm)(?:ing)? (?:that )?you(?:'re| are)\b",
+)
+_CHECK_FRAME = _any(r"captcha|challenges\.cloudflare\.com|arkoselabs\.com|perimeterx|px-cloud\.net")
 # "Once your application has been submitted", "How do I know that my application was received".
 _IF = _any(
     r"\b(?:once|after|when|if|until|unless|before|not|cannot|can't|unable|will|would|please|every"
@@ -204,8 +230,10 @@ def page_ending(page: Page, *, by_words: bool = False) -> Ending | None:
         return None  # a portal's page is about other jobs too
     status = 0 if by_words else page.evaluate(_STATUS)
     for how, words in _signs(_sentences(page)):
-        if how in (How.REFUSED, How.BROKEN) and _has_inputs(page):
+        if how in (How.REFUSED, How.BROKEN, How.BLOCKED) and _has_inputs(page):
             continue  # a message above a login or a form that can be tried again
+        if how is How.BLOCKED and not _is_shut(page):
+            continue
         if not has_form(page) or _only_searches(read_form(page)):
             return Ending(how, words)
     for frame in boards(page):
@@ -419,16 +447,32 @@ def _count_buttons(page: Page, pattern: re.Pattern[str]) -> int:
     return 0
 
 
+_PATTERNS = (
+    (How.CLOSED, _CLOSED),
+    (How.REFUSED, _REFUSED),
+    (How.BLOCKED, _BLOCKED),
+    (How.BROKEN, _BROKEN),
+)
+
+
 def _signs(sentences: list[str]) -> Iterator[tuple[How, str]]:
     """What a page says about how it ended, the surest first."""
     if words := _first(sentences, _ALREADY):
         yield How.SENT, words
-    for how, pattern in ((How.CLOSED, _CLOSED), (How.REFUSED, _REFUSED), (How.BROKEN, _BROKEN)):
+    for how, pattern in _PATTERNS:
         for sentence in sentences:
             found = pattern.search(sentence)
             if found and not _IF_AT_ALL.search(sentence[: found.end()]):
                 yield how, sentence
                 break
+
+
+def _is_shut(page: Page) -> bool:
+    """Whether a page that denies access says little else and has no check to pass."""
+    if any(_CHECK_FRAME.search(frame.url) for frame in page.frames[1:]):
+        return False
+    text = page.locator("body").inner_text()
+    return len(text) <= _MAX_BLOCK_TEXT and not _CHECK.search(plain(text.replace("\u2019", "'")))
 
 
 def _first(sentences: list[str], pattern: re.Pattern[str]) -> str | None:

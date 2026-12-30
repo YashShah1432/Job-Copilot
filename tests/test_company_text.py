@@ -74,6 +74,14 @@ def test_pages_without_the_description(
     assert page.context.pages == [page]
 
 
+def test_a_company_that_lets_nobody_in_is_named_as_such(site: Callable[..., Page]) -> None:
+    shut = "<title>Attention Required!</title><h1>Sorry, you have been blocked</h1>"
+    page = site({START: "", ACME: shut})
+    with pytest.raises(JobPageError, match="did not let this computer in") as raised:
+        read_company_text(page.context, ACME, "AI Engineer")
+    assert not isinstance(raised.value, JobClosedError)
+
+
 def test_a_company_that_does_not_answer_is_not_closed(site: Callable[..., Page]) -> None:
     page = site({START: ""})
     with pytest.raises(JobPageError, match="did not open") as raised:

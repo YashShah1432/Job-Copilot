@@ -233,6 +233,53 @@ def test_a_failed_application_is_noticed(site: Callable[..., Page]) -> None:
         assert (found.how, watch.ending) == (how, found)
 
 
+NOT_LET_IN = [
+    # Cloudflare, as on BairesDev's page
+    "<title>Attention Required! | Cloudflare</title><h1>Sorry, you have been blocked</h1>"
+    "<h2>You are unable to access acme.example</h2><h2>Why have I been blocked?</h2>",
+    "<h1>Error 1009</h1><p>Access denied</p><p>The owner of this website (acme.example) has "
+    "banned the country or region your IP address is in (IN) from accessing this website.</p>",
+    "<title>Access Denied</title><h1>Access Denied</h1>You don't have permission to access "
+    '"http://careers.acme.example/job/1" on this server.<p>Reference #18.9f2c</p>',
+    "<h1>403 ERROR</h1><h2>The request could not be satisfied.</h2><p>Request blocked.</p>",
+    "<p>The Amazon CloudFront distribution is configured to block access from your country.</p>",
+    "<center><h1>403 Forbidden</h1></center><hr><center>nginx</center>",
+    "<p>Your access to this site has been limited by the site owner</p>",
+    "<p>Your IP address has been blocked.</p>",
+]
+
+
+def test_a_site_that_shuts_the_door_is_noticed(site: Callable[..., Page]) -> None:
+    page = site({URL: FORM})
+    for text in NOT_LET_IN:
+        page.set_content(FORM)
+        watch = Watch(page)
+        page.set_content(text)
+        found = watch.look()
+        assert found is not None and found.how is How.BLOCKED, text
+
+
+LET_IN = [
+    # Here the user can do something about it.
+    "<h1>Access denied</h1><p>Complete the security check to go on.</p>",
+    "<h1>Access to this page has been denied</h1><p>Press &amp; Hold to confirm you are human</p>",
+    "<h1>Access denied</h1><iframe src='https://newassets.hcaptcha.com/x'></iframe>",
+    "<h1>Access denied</h1><label>Email <input></label>",
+    "<h1>Too many requests</h1><p>Try again in a minute.</p>",
+    # A job about it
+    f"<h1>Security Engineer</h1><p>Find out why your IP was blocked.</p>{'<p>Rules</p>' * 500}",
+    "<p>If you have been blocked, write to us.</p>",
+    "<p>You know why access is denied and requests are blocked.</p>",
+]
+
+
+def test_a_check_or_a_job_about_it_is_no_shut_door(site: Callable[..., Page]) -> None:
+    page = site({URL: FORM, "https://newassets.hcaptcha.com/x": "<p>I am human</p>"})
+    for text in LET_IN:
+        page.set_content(text)
+        assert page_ending(page) is None, text
+
+
 def test_an_error_beside_the_form_is_for_the_user(site: Callable[..., Page]) -> None:
     page = site({URL: FORM})
     watch = Watch(page)

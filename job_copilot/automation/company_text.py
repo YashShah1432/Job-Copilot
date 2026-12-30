@@ -96,6 +96,9 @@ def read_company_text(context: BrowserContext, address: str, title: str) -> str:
 def _read(context: BrowserContext, link: str, title: str) -> str:
     problem = open_page(context, link)
     if problem:
+        ending = steady_ending(current_page(context), by_words=True)
+        if ending and ending.how is How.BLOCKED:
+            raise JobPageError(f"On the company's page: {describe(ending)}.")
         raise JobPageError("The company's page asks for a login or a check.")
     wait_until_shown(context)
     page = current_page(context)

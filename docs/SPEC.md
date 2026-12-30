@@ -148,6 +148,9 @@ cannot be automated, hand it to the user and carry on with the run.
     instead of the job.
   - *Refused:* the site did not take the application, for example because the user is not eligible.
   - *Broken:* error pages, maintenance, or a site that does not answer twice.
+  - *Blocked:* a security service such as Cloudflare lets nobody in from here and offers no check to pass. JobCopilot
+    never tries to get around that. A check that the user can do is waited for. If nobody does it within 3 minutes and
+    nothing was filled in yet, the job is left out too.
   The last three are marked as `FAILED` with what the page says, and JobCopilot goes on with the next job without a
   question. Two sites in a row that do not answer mean a lost connection, so the run ends and no job is marked.
 - A sentence such as "once your application was submitted" or "this job may have been filled" does not count. Errors

@@ -56,6 +56,8 @@ EMPTY_WAIT_MS = 20_000
 UPLOAD_WAIT_MS = 10_000
 _UPLOAD_NOT_SEEN = "The site did not show the new resume. Check that the right one is selected."
 CHECK_WAIT_SECONDS = 20
+CHECK_PATIENCE_SECONDS = 180.0  # until a site whose check nobody does is left
+_CHECK_NOT_PASSED = "Its check for robots was not passed"
 _NO_PASSWORD = (AccountPage.PHONE, AccountPage.SEND_CODE, AccountPage.CODE)
 RETRY_MS = 3000
 _REDRAWN = re.compile(r"destroyed|detached|DOM\.describeNode|not attached")
@@ -148,7 +150,7 @@ def fill_open_form(
     `ask` shows a report to the user and returns once they have dealt with it. Raises
     ApplicationEndedError once the site shows that the application was sent or cannot be.
     """
-    moved_on = False
+    moved_on = is_begun = False
     go_to_form(context)
     for _ in range(MAX_STEPS):
         page = current_page(context)
@@ -162,14 +164,19 @@ def fill_open_form(
         if problem := find_problem(page):
             # An account that was "created successfully" is no application.
             watch = Watch(page, can_be_sent=False)
-            _show(ask, page, Report(problem, is_done=lambda: _is_free(context)), watch)
+            # Nothing is lost yet, so a check that nobody does need not hold up the other jobs.
+            can_leave = problem is RunState.PAUSED_BLOCKED and not is_begun
+            _show(ask, page, _wait_report(context, problem, can_leave=can_leave), watch)
             watch.stop_if_over()
             if find_problem(current_page(context)):
+                if can_leave:
+                    raise ApplicationEndedError(Ending(How.BLOCKED, _CHECK_NOT_PASSED))
                 return problem
             continue
 
         close_cookie_notice(page)
         result = fill_form(page, book, company, resume, letter)
+        is_begun = is_begun or bool(result.filled)
         # Uploading once is enough, even if a step is shown again.
         if any(is_resume_upload(f) for f in result.filled):
             resume = None
@@ -209,6 +216,19 @@ def fill_open_form(
         if not moved_on:
             break
     return RunState.PAUSED_REVIEW
+
+
+def _wait_report(context: BrowserContext, problem: RunState, *, can_leave: bool) -> Report:
+    """Asks the user to clear the way. With `can_leave`, only for a while."""
+    if not can_leave:
+        return Report(problem, is_done=lambda: _is_free(context))
+    until = time.monotonic() + CHECK_PATIENCE_SECONDS
+    return Report(
+        problem,
+        is_done=lambda: _is_free(context) or time.monotonic() >= until,
+        note=f"If nobody does it, this job is left out after {CHECK_PATIENCE_SECONDS / 60:.0f} "
+        "minutes.",
+    )
 
 
 def _show(ask: Ask, page: Page, report: Report, watch: Watch) -> None:
@@ -320,7 +340,11 @@ def open_company_page(context: BrowserContext, url: str) -> RunState | None:
             problem = open_page(context, url)
             wait_until_shown(context)
             page = current_page(context)
-            if problem is None:
+            if problem is RunState.PAUSED_BLOCKED:
+                ending = steady_ending(page, by_words=True)
+                if ending and ending.how is How.BLOCKED:
+                    raise ApplicationEndedError(ending)
+            elif problem is None:
                 if shows_embedded_job(url):
                     _wait_for_board(page)
                 ending = lost_job(page, url) or steady_ending(page, by_words=True)

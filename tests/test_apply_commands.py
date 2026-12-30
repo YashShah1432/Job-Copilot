@@ -627,6 +627,56 @@ def test_a_site_that_lets_nobody_in_does_not_hold_up_the_others(
     assert ("left for later" in capsys.readouterr().out) == (answer != "stop")
 
 
+SHUT = "<title>Attention Required! | Cloudflare</title><h1>Sorry, you have been blocked</h1>"
+CHECK = "<title>Attention Required!</title><p>Complete the security check to go on.</p>"
+
+
+@pytest.mark.parametrize("is_check", [False, True])
+def test_a_company_that_lets_nobody_in_does_not_hold_up_the_next_job(
+    world: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    is_check: bool,
+) -> None:
+    """At once if there is nothing to do about it, and otherwise once nobody did the check."""
+    monkeypatch.setattr(assistant, "CHECK_PATIENCE_SECONDS", 0)
+    page = SHUT if not is_check else CHECK
+    site({UNSTOP: job_data(), UNSTOP_DATA: unstop_data(ELSEWHERE), ELSEWHERE: page})
+    world.user.replies = {"Choose link": "link", "checking for robots": None}
+    assert launch_app(["--apply", UNSTOP]) == 0
+    assert world.job()["status"] == JobStatus.FAILED
+    told = "Its check for robots was not passed" if is_check else "Sorry, you have been blocked"
+    assert world.job()["reason_detail"] == f'The site did not let this computer in: "{told}"'
+    assert len(world.user.asked) == 1 + is_check  # never whether it was submitted
+    output = capsys.readouterr().out
+    assert "Going on with the next job" in output
+    assert "nothing to do with you" in output
+
+
+def test_a_check_in_the_middle_of_an_application_waits_for_the_user(
+    world: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Giving up would close the page and lose what was filled in."""
+    monkeypatch.setattr(assistant, "CHECK_PATIENCE_SECONDS", 0)
+    link = "https://jobs.example.com/apply/7"
+    show = f"document.title = 'Attention Required!'; document.body.innerHTML = '{'<p>Check</p>'}'"
+    step = f'<label>Email <input></label><button type=button onclick="{show}">Next</button>'
+    site({link: job_data() + step})
+    waited: list[bool] = []
+
+    def ask(_: Page | None, question: str, choices: object = (), notice: Any = None) -> str:
+        if "checking for robots" in question:
+            waited.append(notice() is None)
+        return "no" if "submit" in question else "yes"
+
+    monkeypatch.setattr(browser_commands, "ask_user", lambda *a, urgent=False: ask(*a))
+    monkeypatch.setattr(apply_commands, "ask_user", ask)
+    assert launch_app(["--apply", link]) == 0
+    assert waited == [True]
+    assert world.job()["status"] == JobStatus.AWAITING_REVIEW
+
+
 def test_a_lost_connection_does_not_close_jobs(world: World, site: Callable[..., Page]) -> None:
     site({"https://start.example.com/again": ""})
     found(world, 3)

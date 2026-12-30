@@ -194,6 +194,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-30: **Company sites that block the visit no longer hold up JobCopilot.** BairesDev's page answers "Sorry, you
+  have been blocked" (Cloudflare, error 403), also to an empty browser. JobCopilot took it for a check that the user can
+  pass and waited without end. Such a page now ends the application like a closed job: marked `FAILED` with the site's
+  words, window closed, next job. A real check is waited for, but at most 3 minutes if nothing was filled in yet.
 - 2026-12-30: **Emailed code confirmed with the user's real login** at American Express (Oracle). The email was found 6
   seconds after the search began, the code was accepted, the user submitted, and the sent application was recognised by
   its page. Still to try the same way: other login systems. Asking 22 Workday job lists at once led to error 429 for this

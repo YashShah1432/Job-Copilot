@@ -128,6 +128,10 @@ GMAIL_DRAFTS = "https://mail.google.com/mail/#drafts"
 # How long to look for a confirmation by email after the window was closed.
 CLOSED_WAIT_SECONDS = 120
 MAX_UNANSWERED = 2  # sites in a row, which means that the connection is gone
+_NOT_LET_IN = (
+    "Sites decide this by the connection and the browser, so it most likely has nothing to do with "
+    "you. If you want this job, try its page on another network, such as your phone's."
+)
 _OPEN_FORM = "Open the application form in the browser window."
 
 
@@ -368,6 +372,8 @@ def _record(desk: Desk, job_id: int, ending: Ending) -> Outcome:
         return Outcome.SENT
     desk.store.set_status(job_id, JobStatus.FAILED, detail=describe(ending))
     say(f"{describe(ending)}\nIt is left out, and stays under Closed or failed.")
+    if ending.how is How.BLOCKED:
+        say(_NOT_LET_IN)
     return Outcome.OVER
 
 
