@@ -5,14 +5,15 @@ Also what this shares with applying: the open files and connections, and how a r
 
 import contextlib
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx2
-from playwright.sync_api import BrowserContext, Error
+from playwright.sync_api import BrowserContext, Error, Response
 
 from job_copilot.ai.groq_client import (
     AiError,
@@ -25,7 +26,17 @@ from job_copilot.ai.job_reader import JobReader
 from job_copilot.ai.resume_tailor import shows_city, tailor
 from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
-from job_copilot.automation.job_page import JobPageError, page_address, read_job, stays_logged_out
+from job_copilot.automation.company_text import joined, read_company_text
+from job_copilot.automation.job_page import (
+    JobClosedError,
+    JobPage,
+    JobPageError,
+    company_page,
+    loaded_data,
+    page_address,
+    read_job,
+    stays_logged_out,
+)
 from job_copilot.automation.job_search import SEARCH_PAGES
 from job_copilot.browser_commands import (
     browser_problem,
@@ -48,12 +59,15 @@ from job_copilot.core.resume_versions import VERSIONS, load_versions
 from job_copilot.core.settings import Config, Profile, load_settings
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 from job_copilot.core.verifier import JobVerifier
-from job_copilot.search_commands import PAUSE_MS, oldest_allowed
+from job_copilot.search_commands import ALL, PAUSE_MS, find_jobs, oldest_allowed
 from job_copilot.sign_in_commands import is_login_saved
 
 CONFIRM_FIRST = "To apply, first confirm your resume points: job-copilot --confirm-points"
 # Jobs opened per portal in one run, so that visits stay few.
 MAX_OPENED = 10
+MAX_CHECKED = 20  # descriptions to read, which costs little and needs nobody
+_READ_THERE = "Checked with the description on"
+_NOT_READ_THERE = "So only the portal's text was checked."
 # What a run reports in one sentence instead of ending with an error.
 KNOWN_ERRORS = (
     AiError,
@@ -101,6 +115,28 @@ class Desk:
     def prepared_resume(self, job_id: int) -> tuple[Resume, Path] | None:
         return find_prepared_resume(self.conn, self.data_dir, job_id)
 
+    def full_text(
+        self, context: BrowserContext, link: str, job: JobPage, loaded: Sequence[Response]
+    ) -> tuple[str, list[str]]:
+        """The description to check, and notes on it, while the job's page is open.
+
+        If a portal only passes the job on, the company's own page says what it really asks for.
+        Raises JobClosedError if the company does not look for anybody any more.
+        """
+        address = company_page(current_page(context), link, loaded)
+        if address is None:
+            return job.description, []
+        host = urlsplit(address).hostname
+        say(f"  Reading the company's own page: {host}")
+        try:
+            text = read_company_text(context, address, job.posting.title)
+        except JobClosedError:
+            raise
+        except JobPageError as error:
+            say(f"  {error}")
+            return job.description, [f"{error} {_NOT_READ_THERE}"]
+        return joined(job.description, text), [f"{_READ_THERE} {host}."]
+
     def make_resume(self, job_id: int) -> tuple[Resume, Path]:
         """The one-page resume for a checked job: the prepared one, or a new one."""
         if prepared := self.prepared_resume(job_id):
@@ -126,6 +162,12 @@ def is_checked(job: sqlite3.Row, current_filter_hash: str) -> bool:
         and job["filter_hash"] == current_filter_hash
         and bool(job["jd_text"] and job["requirements_json"])
     )
+
+
+def source_notes(job: sqlite3.Row) -> list[str]:
+    """The notes on which text was checked, to keep them when the job is checked again."""
+    lines = (job["notes"] or "").splitlines()
+    return [x for x in lines if x.startswith(_READ_THERE) or x.endswith(_NOT_READ_THERE)]
 
 
 def find_prepared_resume(
@@ -198,20 +240,32 @@ def pauses(context: BrowserContext, link: str) -> Callable[[], None]:
     return before_visit
 
 
-def prepare_jobs() -> int:
+def find_and_check() -> int:
+    """Look for new jobs, then read what they ask for, so that only suitable ones are shown."""
+    has_problems = find_jobs(ALL) != 0
+    say("\nReading what the new jobs ask for")
+    return 1 if prepare_jobs(with_resumes=False) != 0 or has_problems else 0
+
+
+def check_jobs() -> int:
+    return prepare_jobs(with_resumes=False)
+
+
+def prepare_jobs(*, with_resumes: bool = True) -> int:
     """Check the jobs that wait, and make resumes for the best of them. Asks nothing."""
     data_dir = get_user_data_dir()
     if not (data_dir / DATABASE_NAME).exists():
         say("No database yet. Run: job-copilot --init")
         return 1
     try:
-        if load_resume(data_dir).unconfirmed:
+        if with_resumes and load_resume(data_dir).unconfirmed:
             say(CONFIRM_FIRST)
             return 1
         with open_desk() as desk:
             try:
                 problems = _check_waiting(desk)
-                ready = _make_resumes(desk)
+                ready = _make_resumes(desk) if with_resumes else 0
+                rows = {row["id"]: desk.is_checked(row) for row in desk.waiting()}
             finally:
                 say(f"AI cost: ${desk.budget.spent_here():.5f}")
     except Error as error:
@@ -220,7 +274,12 @@ def prepare_jobs() -> int:
     except KNOWN_ERRORS as error:
         say(error)
         return 1
-    if ready:
+    if not with_resumes:
+        suitable = sum(rows.values())
+        say(f"\n{suitable} job(s) suit you, by what their descriptions ask for.")
+        if left := len(rows) - suitable:
+            say(f"{left} more are not checked yet. A run reads up to {MAX_CHECKED} for each site.")
+    elif ready:
         say(f"\n{ready} job(s) are checked and have a resume.")
         say("Go through them with: job-copilot --next")
     else:
@@ -244,7 +303,7 @@ def _check_waiting(desk: Desk) -> int:
             sites.setdefault(session_key(row["url"]), []).append(row)
     for rows in sites.values():
         try:
-            if not _check_on_site(desk, [row["url"] for row in rows[:MAX_OPENED]]):
+            if not _check_on_site(desk, [row["url"] for row in rows[:MAX_CHECKED]]):
                 problems += 1
         except (BrowserError, VaultError) as error:
             say(error)
@@ -266,34 +325,39 @@ def _check_on_site(desk: Desk, links: list[str]) -> bool:
             before_visit()
             console().check()
             address = page_address(link)
-            problem = open_page(context, address)
-            if problem is RunState.PAUSED_BLOCKED:
-                say("The site is limiting visits or checking for robots, so it was left alone.")
-                return False
-            is_out = bool(problem) or stays_logged_out(current_page(context), link)
-            if is_out and logs_in_by_itself(context, link):
+            with loaded_data(context) as loaded:
                 problem = open_page(context, address)
+                if problem is RunState.PAUSED_BLOCKED:
+                    say("The site is limiting visits or checking for robots, so it was left alone.")
+                    return False
                 is_out = bool(problem) or stays_logged_out(current_page(context), link)
-            if is_out:
-                say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
-                return False
-            try:
-                job = read_job(current_page(context), link)
-            except JobPageError as error:
-                say(f"\n{link}\n{error}")
-                desk.store.set_status(job_id, JobStatus.FAILED, detail=str(error))
-                continue
-            job_id = desk.store.record(job.posting).job_id
-            if desk.store.should_process(job_id, desk.verifier.filter_hash):
-                _check(desk, job_id, job.description)
+                if is_out and logs_in_by_itself(context, link):
+                    problem = open_page(context, address)
+                    is_out = bool(problem) or stays_logged_out(current_page(context), link)
+                if is_out:
+                    say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
+                    return False
+                try:
+                    job = read_job(current_page(context), link)
+                    job_id = desk.store.record(job.posting).job_id
+                    if not desk.store.should_process(job_id, desk.verifier.filter_hash):
+                        continue
+                    text, notes = job.description, list[str]()
+                    if desk.verifier.first_look(job_id, text).passed:
+                        text, notes = desk.full_text(context, link, job, loaded)
+                except JobPageError as error:
+                    say(f"\n{link}\n{error}")
+                    desk.store.set_status(job_id, JobStatus.FAILED, detail=str(error))
+                    continue
+            _check(desk, job_id, text, notes)
     return True
 
 
-def _check(desk: Desk, job_id: int, text: str) -> None:
+def _check(desk: Desk, job_id: int, text: str, notes: Sequence[str] = ()) -> None:
     job = desk.store.get(job_id)
     say(f"\n{job['title']}, {job['company'] or 'company not shown'}, {job['location']}")
     try:
-        verdict = desk.verifier.verify(job_id, text)
+        verdict = desk.verifier.verify(job_id, text, notes)
     except InvalidAnswerError as error:
         say(error)
         desk.store.set_status(job_id, JobStatus.FAILED, detail=str(error))

@@ -14,11 +14,12 @@ from job_copilot.ai.groq_client import InvalidAnswerError
 from job_copilot.core.budget import DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
-from job_copilot.core.requirements import Requirements
+from job_copilot.core.requirements import Experience, Requirements
 from job_copilot.core.resume import Resume
 from job_copilot.core.settings import Config, save_settings
 from job_copilot.main import launch_app
 from tests.resume_data import RESUME
+from tests.test_company_text import WORK
 from tests.test_job_page import job_data
 from tests.world import World
 
@@ -302,3 +303,85 @@ def test_unconfirmed_points_come_first(
     )
     assert launch_app(["--prepare"]) == 1
     assert "--confirm-points" in capsys.readouterr().out
+
+
+PORTAL_JOB = "https://www.linkedin.com/jobs/view/123/"
+COMPANY_JOB = "https://careers.acme.example/jobs/7"
+_LEAVE = "https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fcareers.acme.example%2Fjobs%2F7"
+
+
+def pass_on(world: World, site: Callable[..., Page], company: str | None) -> Page:
+    """A job on LinkedIn whose Apply button leads to the company's own page."""
+    with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
+        JobStore(conn).record(
+            JobPosting(portal="linkedin", url=PORTAL_JOB, title="AI Engineer", company="Acme")
+        )
+    pages = {
+        PORTAL_JOB: "<title>AI Engineer | Acme | LinkedIn</title><p>About the job</p>"
+        f"<p>We look for people with Python.</p><p>Similar jobs</p><a href='{_LEAVE}'>Apply</a>"
+    }
+    return site(pages | ({COMPANY_JOB: company} if company else {}))
+
+
+@pytest.mark.parametrize(
+    ("company", "status", "told"),
+    [
+        (f"<main>{WORK}</main>", "SKIPPED_FILTER", "Needs 5+ years"),
+        ("<h1>This job is no longer available.</h1>", "FAILED", "This job is closed"),
+        (f"<main>{WORK.replace('5+ years', 'Some')}</main>", "READY", ""),
+        ("<h1>Welcome to Acme</h1>", "READY", ""),
+        (None, "READY", ""),
+    ],
+)
+def test_the_companys_own_page_decides(
+    world: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    company: str | None,
+    status: str,
+    told: str,
+) -> None:
+    def read(text: str) -> Requirements:
+        world.ai_calls.append(text)
+        needs = Experience(min_years=5, quote="5+ years") if "5+ years" in text else Experience()
+        return Requirements(experience=needs)
+
+    monkeypatch.setattr(prepare_commands, "JobReader", lambda _: read)
+    page = pass_on(world, site, company)
+    assert prepare_commands.check_jobs() == 0
+    job = world.job()
+    assert job["status"] == status
+    assert told in (job["reason_detail"] or "")
+    assert len(world.ai_calls) == (status != "FAILED")  # both texts are paid for only once
+    assert world.resumes() == 0
+    if status == "READY":
+        is_read = company is not None and "main" in company
+        assert ("Checked with the description on careers.acme.example." in job["notes"]) is is_read
+        assert ("only the portal's text was checked" in job["notes"]) is not is_read
+    assert page.context.pages == [page.context.pages[0], page]
+
+
+def test_a_job_that_fails_at_first_sight_needs_no_second_page(
+    world: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = Config(job_titles=["AI Engineer"], excluded_keywords=["Python"])
+    save_settings(world.data_dir / "config.json", config)
+    pass_on(world, site, None)
+    monkeypatch.setattr(prepare_commands, "read_company_text", lambda *_: pytest.fail("opened"))
+    assert prepare_commands.check_jobs() == 0
+    assert world.job()["reason_code"] == "EXCLUDED_KEYWORD"
+    assert world.ai_calls == []
+
+
+def test_a_search_goes_on_with_reading_the_descriptions(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def search(_: str) -> int:
+        found(world, "AI Engineer", "AI Engineer, Chat")
+        return 0
+
+    monkeypatch.setattr(prepare_commands, "find_jobs", search)
+    assert prepare_commands.find_and_check() == 0
+    assert statuses(world) == ["READY", "READY"]
+    assert world.ai_calls == ["read", "read"]
+    assert "2 job(s) suit you, by what their descriptions ask for." in capsys.readouterr().out

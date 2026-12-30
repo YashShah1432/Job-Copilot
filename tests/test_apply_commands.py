@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 import pytest
 from playwright.sync_api import Page
 
-from job_copilot import apply_commands, browser_commands, reply_commands
+from job_copilot import apply_commands, browser_commands, prepare_commands, reply_commands
 from job_copilot.automation import assistant, naukri
 from job_copilot.automation.browser import WindowClosedError
 from job_copilot.browser_commands import PORTAL_LOGINS
@@ -345,7 +345,9 @@ def test_a_started_application_can_go_on_after_the_limit(
     )
     world.user.asked.clear()
     assert launch_app(["--apply", NAUKRI]) == 0
-    assert "Apply anyway?" in world.user.asked
+    question = next(question for question in world.user.asked if "Apply anyway?" in question)
+    assert question.startswith("This job does not suit you. ")
+    assert "24" in question  # the reason, so that nobody has to look for it
     is_going_on = any("press Apply in the browser window" in asked for asked in world.user.asked)
     assert is_going_on == (answer == "yes")
 
@@ -515,19 +517,27 @@ def test_a_portal_job_leads_through_the_companys_advert_to_its_form(
     assert world.job()["status"] == JobStatus.AWAITING_REVIEW
 
 
+@pytest.mark.parametrize("closes_late", [False, True])
 def test_a_job_that_is_gone_at_the_company_ends_by_itself(
-    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+    world: World,
+    site: Callable[..., Page],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    closes_late: bool,
 ) -> None:
     gone = "<h1>Sorry, this job is no longer available</h1><label>Email <input id=email></label>"
     page = site({UNSTOP: job_data(), UNSTOP_DATA: unstop_data(ELSEWHERE), ELSEWHERE: gone})
     world.user.replies = {"Choose link": "link"}
+    if closes_late:  # it was still open when its description was read
+        monkeypatch.setattr(prepare_commands, "read_company_text", lambda *_: "Python")
     assert launch_app(["--apply", UNSTOP]) == 0
-    assert page.locator("#email").input_value() == ""
-    assert (world.job()["status"], world.job()["reason_detail"]) == (
-        JobStatus.FAILED,
-        'This job is closed: "Sorry, this job is no longer available"',
-    )
-    assert len(world.user.asked) == 1  # only where to apply
+    assert page.url == (ELSEWHERE if closes_late else UNSTOP)
+    if closes_late:
+        assert page.locator("#email").input_value() == ""
+    assert world.job()["status"] == JobStatus.FAILED
+    told = 'This job is closed: "Sorry, this job is no longer available"'
+    assert world.job()["reason_detail"].endswith(told)
+    assert len(world.user.asked) == closes_late  # only where to apply, if at all
     assert "Going on with the next job" in capsys.readouterr().out
 
 

@@ -318,7 +318,7 @@ def open_company_page(context: BrowserContext, url: str) -> RunState | None:
     for is_last in (False, True):
         try:
             problem = open_page(context, url)
-            _wait_until_shown(context)
+            wait_until_shown(context)
             page = current_page(context)
             if problem is None:
                 if shows_embedded_job(url):
@@ -350,7 +350,7 @@ def go_to_form(context: BrowserContext, title: str = "") -> bool:
     """
     pressed: set[tuple[str, str]] = set()  # where, and which button
     for _ in range(MAX_LOOKS):
-        _wait_until_shown(context)
+        wait_until_shown(context)
         page = current_page(context)
         _settle(page)
         _require_https(page.url)
@@ -380,7 +380,7 @@ def _find_way_in(page: Page, pressed: frozenset[str], title: str) -> str | None:
     return None
 
 
-def _wait_until_shown(context: BrowserContext) -> None:
+def wait_until_shown(context: BrowserContext) -> None:
     """Company logins go through several empty pages before they show anything."""
     deadline = time.monotonic() + EMPTY_WAIT_MS / 1000
     while time.monotonic() < deadline:

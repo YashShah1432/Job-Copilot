@@ -84,6 +84,10 @@ _LEVEL = re.compile(
     r"\b(?:sde|swe|engineer|developer|scientist|analyst|level|l) ?[2-9]\b"
     r"(?! (?:year|yr|opening|position|vacanc))"
 )
+# "AI Engineer | 10+ Years" or "Python Developer (4 to 6 yrs)".
+_TITLE_YEARS = re.compile(
+    r"(?<![\d.])(\d{1,2})\s*(?:\+|-|\u2013|to)?\s*(?:\d{1,2}\s*)?\+?\s*(?:years?|yrs?)\b", re.I
+)
 _SKILL_ALIASES = {
     "amazon web services": "aws",
     "beautifulsoup4": "beautifulsoup",
@@ -191,6 +195,10 @@ def _check_title(title: str, config: Config) -> None:
         level = _LEVEL.search(remaining)
         if tag := next(tags, level[0] if level else None):
             raise _Mismatch(Reason.SENIORITY_TAG, f'"{title}" has the senior tag "{tag}".')
+
+    limit = config.max_experience
+    if limit is not None and (years := _TITLE_YEARS.search(title)) and int(years[1]) > limit:
+        raise _Mismatch(Reason.EXPERIENCE_MISMATCH, f'"{title}" asks for {years[0].strip()}.')
 
     words = title_words(title)
     if config.job_titles and not any(title_words(target) <= words for target in config.job_titles):

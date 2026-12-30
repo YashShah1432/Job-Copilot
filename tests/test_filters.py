@@ -146,6 +146,24 @@ def test_a_senior_title_is_skipped_for_freshers_only(title: str) -> None:
     assert listing_reason(title=title) is None
 
 
+@pytest.mark.parametrize(
+    ("title", "is_kept"),
+    [
+        ("Software Engineer | 10+ Years", False),
+        ("Software Engineer (4 to 6 yrs)", False),
+        ("Software Engineer - 5 Years Exp", False),
+        ("Software Engineer 3-6 years", True),  # three years are within the limit
+        ("Software Engineer (0-2 Years)", True),
+        ("Software Engineer, 24 openings", True),
+        ("Software Engineer, 2026 batch", True),
+    ],
+)
+def test_the_years_in_a_title_need_no_description(title: str, is_kept: bool) -> None:
+    expected = None if is_kept else Reason.EXPERIENCE_MISMATCH
+    assert listing_reason(title=title) == expected
+    assert listing_reason(CONFIG.model_copy(update={"max_experience": None}), title=title) is None
+
+
 def test_experience_is_limited_by_the_users_own_range() -> None:
     veteran = INTERN.model_copy(update={"years_experience": 6, "full_time_years": 6})
     needs = Experience(min_years=5, quote="5+ years")

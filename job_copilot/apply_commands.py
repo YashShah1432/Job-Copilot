@@ -92,6 +92,7 @@ from job_copilot.prepare_commands import (
     browser_for,
     open_desk,
     pauses,
+    source_notes,
 )
 from job_copilot.reply_commands import ConfirmationMail, find_confirmations
 from job_copilot.sign_in_commands import is_login_saved, saved_sign_in
@@ -509,8 +510,12 @@ def _apply(
     try:
         # A description that was checked before is not read again, even if a word changed since.
         job = store.get(job_id)
-        description: str = job["jd_text"] if desk.is_checked(job) else page.description
-        verdict = verifier.verify(job_id, description)
+        description, notes = page.description, list[str]()
+        if desk.is_checked(job):
+            description, notes = job["jd_text"], source_notes(job)
+        elif not from_list or verifier.first_look(job_id, description).passed:
+            description, notes = desk.full_text(context, link, page, loaded)
+        verdict = verifier.verify(job_id, description, notes)
         if not verdict.passed or not is_agreed:
             say("PROCEED" if verdict.passed else f"SKIP: {verdict.reason}\n{verdict.detail}")
             for note in verdict.notes:
@@ -520,7 +525,8 @@ def _apply(
         is_too_old = verdict.reason is Reason.TOO_OLD and not was_started
         if is_too_old or (not verdict.passed and not asks_anyway):
             return Outcome.SKIPPED
-        if not verdict.passed and not _yes(context, "Apply anyway?"):
+        unsuitable = f"This job does not suit you. {verdict.detail}\nApply anyway?"
+        if not verdict.passed and not _yes(context, unsuitable):
             return Outcome.SKIPPED
         if load_resume(desk.data_dir).unconfirmed:
             say(CONFIRM_FIRST)
