@@ -190,6 +190,16 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-30: **Jobs are judged by what the company itself asks for.** The user found jobs in the lists that ask for
+  far more years and skills than they have. Reasons: a search listed jobs whose description nobody had read (all 160),
+  only the portal's text was checked if a company takes applications itself, and "To confirm" did not say that a job
+  had failed the check before the user answered "Apply anyway?" with yes. Now the company's own page is read too, only
+  read and suitable jobs are Waiting, the others are "Not checked", and "To confirm" shows the reason. Tried on 16
+  real postings of 15 companies (Oracle, SuccessFactors, Avature, Teamtailor, Recruitee, Amazon and others): nine
+  descriptions read, seven closed jobs recognised. iCIMS could not be reached from this network.
+- 2026-12-30: **Emailed codes at Oracle**, as at American Express. A cookie notice covered the button, the six boxes
+  were not recognised, and "Send new code" was pressed too early. `login_steps.log` in the data folder now records each
+  step of a login, without the code, the password or the address.
 - 2026-12-30: **Tried on real postings instead of made-up pages**, with a made-up applicant, no login, no AI and
   nothing submitted. About 150 real postings were opened, the oldest from April, and the forms of 57 companies were
   filled in (Greenhouse, Lever, Ashby, Workable, Recruitee, Rippling, Deel, Workday, Teamtailor and companies' own).

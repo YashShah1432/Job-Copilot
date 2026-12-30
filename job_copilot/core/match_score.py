@@ -71,6 +71,23 @@ def says_little(job: JobRow) -> bool:
     return needs is not None and not needs.required_skills and len(text) < _SHORT_TEXT
 
 
+def needs_in_short(job: JobRow, profile: Profile) -> str:
+    """What a checked job asks for, such as "0-2 years, 7 of 9 skills"."""
+    needs = _requirements(job["requirements_json"])
+    if needs is None:
+        return ""
+    low, high = needs.experience.min_years, needs.experience.max_years
+    if low is None and high is None:
+        years = "years not stated"
+    elif high is None:
+        years = f"{low:g}+ years" if low else "no experience needed"
+    else:
+        years = f"{high:g} years" if low == high else f"{low or 0:g}-{high:g} years"
+    total = len(needs.required_skills)
+    held = total - len(missing_skills(needs.required_skills, profile))
+    return f"{years}, {f'{held} of {total} skills' if total else 'skills not stated'}"
+
+
 def best_first[Row: JobRow](
     jobs: Iterable[Row], config: Config, profile: Profile, now: datetime
 ) -> list[tuple[Row, Match]]:

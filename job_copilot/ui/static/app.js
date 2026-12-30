@@ -23,7 +23,7 @@ const STANDINGS = {
   REJECTED: "Rejected", NONE: "No answer",
 };
 const TASKS = {
-  search: "Looking for new jobs", prepare: "Checking jobs and making resumes", replies: "Looking for answers in your Gmail", next: "Going through your jobs", apply: "Working on your link",
+  search: "Looking for new jobs", check: "Reading what the jobs ask for", prepare: "Checking jobs and making resumes", replies: "Looking for answers in your Gmail", next: "Going through your jobs", apply: "Working on your link",
   login: "Waiting for you to log in", practice: "Practice form",
 };
 const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form", continue: "Continue", skip: "Leave this site for later" };
@@ -161,16 +161,20 @@ async function todayPage() {
     const name = info.name.split(" ")[0];
     const find = () => start("search");
     const go = () => start("next");
+    const check = () => start("check");
+    const later = info.unchecked > 0;
     now.className = "card now";
     fill(now, 
       h("h1", {}, ready ? `${plural(info.waiting, "new job")} ${info.waiting === 1 ? "is" : "are"} waiting for you`
-        : `Ready when you are${name ? `, ${name}` : ""}`),
+        : later ? `${plural(info.unchecked, "new job")} to check` : `Ready when you are${name ? `, ${name}` : ""}`),
       h("p", { class: "soft" }, ready
         ? `${info.prepared ? `${info.prepared === 1 ? "One has" : `${info.prepared} have`} a finished resume. ` : ""}JobCopilot starts with the best match and asks you before it applies.`
-        : "Look for new jobs that fit your roles, cities and age limit."),
+        : later ? "JobCopilot has not read yet what they ask for. It then shows you only the ones that suit you."
+          : "Look for new jobs that fit your roles, cities and age limit."),
+      ready && later && h("p", { class: "soft small" }, `${plural(info.unchecked, "more job")} not checked yet, so not counted here.`),
       h("div", { class: "row choices" }, ready
-        ? [button("Start applying", go, "go"), info.prepared < info.waiting && button("Prepare resumes", () => start("prepare")), button("Find new jobs", find)]
-        : [button("Find new jobs", find, "go")]),
+        ? [button("Start applying", go, "go"), info.prepared < info.waiting && button("Prepare resumes", () => start("prepare")), later && button("Check the others", check), button("Find new jobs", find)]
+        : [later && button("Check them now", check, "go"), button("Find new jobs", find, later ? "" : "go")]),
       h("form", { class: "stack", onsubmit: press(() => start("apply", link.value)) },
         h("div", {}, h("div", { class: "label" }, "Or start from the link of one job"),
           h("div", { class: "paste" }, link, h("button", {}, "Open")))),
@@ -201,7 +205,7 @@ async function todayPage() {
   }
 
   function draw() {
-    const key = `${run.state} ${run.question?.id} ${run.stopping} ${run.task} ${info.waiting}`;
+    const key = `${run.state} ${run.question?.id} ${run.stopping} ${run.task} ${info.waiting} ${info.unchecked}`;
     setup.hidden = run.state !== "IDLE" || setup.children.length < 2;
     // An unfinished link must not be lost, so the panel is only drawn again when something changed.
     if (key !== shown) { shown = key; run.state === "IDLE" ? drawIdle() : drawBusy(); }
@@ -314,7 +318,7 @@ async function remind(id, again) {
   await again();
 }
 
-const VIEWS = { waiting: "Waiting", review: "To confirm", applied: "Applied", skipped: "Skipped", failed: "Closed or failed", all: "All" };
+const VIEWS = { waiting: "Waiting", unchecked: "Not checked", review: "To confirm", applied: "Applied", skipped: "Skipped", failed: "Closed or failed", all: "All" };
 
 async function jobsPage(chosen) {
   let kind = VIEWS[chosen] ? chosen : "waiting";
@@ -336,7 +340,17 @@ async function jobsPage(chosen) {
     }, label)));
     const query = new URLSearchParams({ view: kind, q: search.value, page });
     const found = await api("GET", `/jobs?${query}`);
-    fill(list, ...found.jobs.map(item), ...(found.total ? [pager(found)] : [empty()]));
+    const doubts = found.doubts > 0 && h("div", { class: "card stack" },
+      h("p", {}, `${found.doubts} of these jobs ${found.doubts === 1 ? "does" : "do"} not suit you, by your settings. The reason is below each one.`),
+      h("div", {}, button("Move them to Skipped", async () => {
+        if (!confirm("Move them to Skipped? If you did submit one of them, first press “I submitted it” there.")) return;
+        const { moved } = await api("POST", "/jobs/unsuitable");
+        toast(`${plural(moved, "job")} moved to Skipped.`); page = 1; current = null; await load();
+      })));
+    const unread = kind === "unchecked" && found.total > 0 && h("div", { class: "card stack" },
+      h("p", {}, "Only the title and place of these are known. JobCopilot reads what they ask for, also on the company's own page, and keeps the ones that suit you."),
+      h("div", {}, button("Check them now", () => start("check"), "go")));
+    fill(list, doubts, unread, ...found.jobs.map(item), ...(found.total ? [pager(found)] : [empty()]));
     if (!found.jobs.some((job) => job.id === current)) current = null;
     if (current === null && found.jobs.length) await show(found.jobs[0].id);
     else if (current === null) fill(detail, h("p", { class: "soft" }, "Choose a job to see its details."));
@@ -348,9 +362,10 @@ async function jobsPage(chosen) {
   h("b", {}, job.title || "Job without a title"),
   h("span", {}, [job.company, job.location].filter(Boolean).join(", ") || "Company not shown"),
   h("span", { class: "small soft" }, [
-    job.match && matchText(job.match), job.portals.map(portal).join(", "),
-    kind === "waiting" ? ago(job.posted_at) : (STANDINGS[job.standing] ?? REASONS[job.reason_code] ?? STATUSES[job.status]),
-  ].filter(Boolean).join(" · ")));
+    job.match && matchText(job.match), job.needs, job.portals.map(portal).join(", "),
+    ["waiting", "unchecked"].includes(kind) ? ago(job.posted_at) : (STANDINGS[job.standing] ?? REASONS[job.reason_code] ?? STATUSES[job.status]),
+  ].filter(Boolean).join(" · ")),
+  job.doubt && h("span", { class: "small doubt" }, `Does not suit you: ${job.doubt.split(/(?<=\.) /)[0]}`));
 
   const pager = (found) => h("div", { class: "row spread small soft pager" },
     h("span", { class: "num" }, plural(found.total, "job")),
@@ -360,8 +375,9 @@ async function jobsPage(chosen) {
       page < found.pages && button("Next", () => { page += 1; return load(); })));
 
   const empty = () => h("div", { class: "empty" }, h("h2", {}, search.value ? "No job matches your search" : "Nothing here yet"),
-    kind === "waiting" && !search.value && h("p", {}, "Jobs that fit your settings appear here after a search."),
-    kind === "waiting" && !search.value && button("Find new jobs", () => start("search"), "go"));
+    kind === "waiting" && !search.value && h("p", {}, "Jobs appear here once their description was read and suits you."),
+    kind === "waiting" && !search.value && h("div", { class: "row choices" }, button("Find new jobs", () => start("search"), "go"),
+      button("See those not checked yet", () => { kind = "unchecked"; return load(); })));
 
   /** `part` is what to open, such as the letter that was just written. */
   async function show(id, part) {
@@ -391,6 +407,7 @@ async function jobsPage(chosen) {
         h("span", { class: "small soft" }, `Posted ${ago(job.posted_at)}`)),
       !applied && !job.reason_code && h("p", { class: "soft" }, job.match.why.join(" ")),
       job.reason_code && h("p", { class: "why" }, h("b", {}, `${REASONS[job.reason_code] ?? job.reason_code}. `), job.reason_detail ?? ""),
+      job.doubt && h("p", { class: "why" }, h("b", {}, "Does not suit you. "), job.doubt),
       !job.reason_code && job.status === "FAILED" && job.reason_detail && h("p", { class: "why" }, job.reason_detail),
       h("div", { class: "row" },
         !applied && link && button(job.status === "AWAITING_REVIEW" ? "Continue applying" : "Apply", () => start("apply", link), "go"),

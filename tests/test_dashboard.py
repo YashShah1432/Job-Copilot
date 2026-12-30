@@ -36,9 +36,10 @@ from job_copilot.core.documents import (
 )
 from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
+from job_copilot.core.requirements import AnyOfSkills, Experience, Requirements
 from job_copilot.core.resume import load_resume
 from job_copilot.core.resume_versions import PointVersions, Versions, load_versions, save_versions
-from job_copilot.core.settings import Config, load_settings, save_settings
+from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
 from job_copilot.core.site_login import AccountState, SiteAccounts, load_site_login
 from job_copilot.ui import api, server
 from job_copilot.ui.runs import Runner
@@ -246,7 +247,7 @@ def test_letter_and_interview_sheet_on_the_page(
         save_document(conn, 3, CoverLetter(text="Dear team,\n\nhello.\n"))
     page = browser.new_page()
     page.goto(f"{url}/?token=launch")
-    page.goto(f"{url}/#jobs")
+    page.goto(f"{url}/#jobs/unchecked")
     page.get_by_role("button", name="onerror").click()
     page.get_by_text("Interview sheet").click()
     expect(page.locator(".sheet")).to_contain_text(f"Why {ATTACK}?")
@@ -376,7 +377,8 @@ def test_a_run_needs_a_real_link_or_site(client: TestClient) -> None:
 
 
 def test_jobs_are_listed_searched_and_decided(client: TestClient, data_dir: Path) -> None:
-    waiting = client.get("/api/jobs", params={"view": "waiting"}).json()
+    assert client.get("/api/jobs", params={"view": "waiting"}).json()["total"] == 0
+    waiting = client.get("/api/jobs", params={"view": "unchecked"}).json()
     assert waiting["total"] == 2
     # The role the user wants comes first, although the other one was found later.
     assert [job["id"] for job in waiting["jobs"]] == [1, 3]
@@ -402,6 +404,58 @@ def test_jobs_are_listed_searched_and_decided(client: TestClient, data_dir: Path
     assert client.get("/api/jobs/2").json()["status"] == "AWAITING_REVIEW"
     assert decide(2, "applied") == 200
     assert client.get("/api/overview").json()["counts"] == {"APPLIED": 1, "DISCOVERED": 2}
+
+
+def read_as(data_dir: Path, job_id: int, status: JobStatus, **experience: Any) -> None:
+    """As if the description of this job had been read."""
+    config = load_settings(data_dir / "config.json", Config)
+    profile = load_settings(data_dir / "profile.json", Profile)
+    skills = [AnyOfSkills(any_of=["Python"]), AnyOfSkills(any_of=["Rust"])]
+    needs = Requirements(experience=Experience(**experience), required_skills=skills)
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        JobStore(conn).set_status(job_id, status, filter_hash=filter_hash(config, profile))
+        conn.execute(
+            "UPDATE jobs SET jd_text = 'Text', requirements_json = ? WHERE id = ?",
+            (needs.model_dump_json(), job_id),
+        )
+
+
+def test_only_jobs_whose_description_suits_the_user_are_waiting(
+    client: TestClient, data_dir: Path
+) -> None:
+    knows_python = PROFILE.model_copy(update={"skills": ["Python"]})
+    save_settings(data_dir / "profile.json", knows_python)
+    read_as(data_dir, 1, JobStatus.READY, min_years=0, max_years=2)
+    waiting = client.get("/api/jobs", params={"view": "waiting"}).json()
+    assert [job["id"] for job in waiting["jobs"]] == [1]
+    assert waiting["jobs"][0]["needs"] == "0-2 years, 1 of 2 skills"
+    unchecked = client.get("/api/jobs", params={"view": "unchecked"}).json()
+    assert [job["id"] for job in unchecked["jobs"]] == [3]
+    overview = client.get("/api/overview").json()
+    assert (overview["waiting"], overview["unchecked"]) == (1, 1)
+
+
+def test_started_applications_to_unsuitable_jobs_are_named_and_can_be_given_up(
+    client: TestClient, data_dir: Path
+) -> None:
+    read_as(data_dir, 1, JobStatus.AWAITING_REVIEW, min_years=10)
+    read_as(data_dir, 2, JobStatus.APPLIED, min_years=10)
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:  # its text was never read
+        conn.execute(
+            "UPDATE jobs SET title = 'AI Engineer', status = 'AWAITING_REVIEW' WHERE id = 3"
+        )
+    listed = client.get("/api/jobs", params={"view": "review"}).json()
+    assert listed["doubts"] == 1
+    assert {job["id"]: bool(job["doubt"]) for job in listed["jobs"]} == {1: True, 3: False}
+    assert "Needs 10+ years" in client.get("/api/jobs/1").json()["doubt"]
+
+    assert client.post("/api/jobs/unsuitable").json() == {"moved": 1}
+    assert client.post("/api/jobs/unsuitable").json() == {"moved": 0}
+    job = client.get("/api/jobs/1").json()
+    assert (job["status"], job["reason_code"]) == ("SKIPPED_FILTER", "EXPERIENCE_MISMATCH")
+    assert "Needs 10+ years" in job["reason_detail"]
+    assert client.get("/api/jobs/2").json()["status"] == "APPLIED"
+    assert client.get("/api/jobs", params={"view": "review"}).json()["total"] == 1
 
 
 def test_the_export_cannot_carry_formulas(client: TestClient) -> None:
@@ -713,7 +767,7 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
 
     page.goto(f"{url}/?token=launch")
     assert page.url == f"{url}/"
-    expect(page.get_by_role("heading", name="2 new jobs are waiting for you")).to_be_visible()
+    expect(page.get_by_role("heading", name="2 new jobs to check")).to_be_visible()
 
     answers: list[str] = []
 
@@ -724,7 +778,7 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
     running.start("next", work)
     expect(page.get_by_text("Apply to this job?")).to_be_visible()
     page.get_by_role("button", name="No", exact=True).click()
-    expect(page.get_by_role("button", name="Start applying")).to_be_visible()
+    expect(page.get_by_role("button", name="Check them now")).to_be_visible()
     assert answers == ["no"]
 
     texts = {
@@ -745,6 +799,8 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
 
     # A job from a stranger is shown as text and never runs.
     page.goto(f"{url}/#jobs")
+    expect(page.get_by_text("Jobs appear here once their description was read")).to_be_visible()
+    page.get_by_role("button", name="See those not checked yet").click()
     page.get_by_role("button", name="onerror").click()
     page.get_by_text("Full description").click()
     expect(page.locator(".jd")).to_have_text(ATTACK)
@@ -752,6 +808,31 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
     assert "[object" not in page.locator("main").inner_text()
     assert problems == []
     context.close()
+
+
+def test_unsuitable_applications_are_moved_only_after_a_confirmation(
+    address: tuple[str, Runner], browser: Browser, data_dir: Path
+) -> None:
+    url, _ = address
+    read_as(data_dir, 1, JobStatus.AWAITING_REVIEW, min_years=10)
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    page.goto(f"{url}/#jobs/review")
+    expect(page.locator(".list").get_by_text("Does not suit you: Needs 10+ years")).to_be_visible()
+    page.once("dialog", lambda box: box.dismiss())
+    page.get_by_role("button", name="Move them to Skipped").click()
+    page.wait_for_timeout(200)
+    assert status_of(data_dir, 1) == "AWAITING_REVIEW"
+    page.once("dialog", lambda box: box.accept())
+    page.get_by_role("button", name="Move them to Skipped").click()
+    expect(page.get_by_text("moved to Skipped")).to_be_visible()
+    assert status_of(data_dir, 1) == "SKIPPED_FILTER"
+    page.close()
+
+
+def status_of(data_dir: Path, job_id: int) -> str:
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        return str(JobStore(conn).get(job_id)["status"])
 
 
 def test_a_resume_is_shown_over_the_page(
@@ -776,7 +857,7 @@ def test_the_page_offers_a_restart_after_an_update(
     url, _ = address
     page = browser.new_page()
     page.goto(f"{url}/?token=launch")
-    expect(page.get_by_role("heading", name="waiting for you")).to_be_visible()
+    expect(page.get_by_role("heading", name="new jobs to check")).to_be_visible()
     expect(page.locator("#update")).to_be_hidden()
 
     # A copy from before there was a Restart button.

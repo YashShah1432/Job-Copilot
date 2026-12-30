@@ -117,6 +117,18 @@ cannot be automated, hand it to the user and carry on with the run.
 - Greenhouse, Lever and Ashby forms have an address that follows from the job's link, so JobCopilot opens
   them itself. Nobody has to press Apply first.
 
+### What a job really asks for
+- A search only sees the card of a job: title, company, place. Such a job is listed as **Not checked**. **Waiting**
+  holds only jobs whose description was read and suits the user. In the dashboard a search goes on with reading the
+  descriptions by itself, at most 20 per portal and run, best match first. `--search` stays free and does not.
+- If a portal passes a job on to the company, the company's own page is read too (`automation/company_text.py`), in a
+  tab of its own and before the AI is asked, so both texts cost one request. The company's words come first; its years
+  replace those of the portal. If the page shows no description, needs a login or is about another job, the portal's
+  text counts alone and the notes of the job say so. A job that is closed at the company is marked `FAILED`.
+- **To confirm** names started applications that do not suit the user by today's settings, with the reason. The user
+  can move them to Skipped together. JobCopilot never does that by itself, since one of them may have been sent.
+- Years in a title, such as "10+ Years", are compared without the AI.
+
 ### Prepared in advance (`--prepare`)
 - Checks the waiting jobs, then makes resumes for the `resumes_in_advance` best ones (default 5). It asks
   nothing, so nobody has to be there: a site that wants a login or checks for robots is left alone.
@@ -561,7 +573,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/overview` | Counts, today's applications and AI cost, and what is still to set up |
 | `GET /api/update`; `POST /api/restart` | Whether the program changed since it was started; start it again in the same window, 409 during a run |
 | `GET /api/run?after=n` | State, open question, and messages from number n; asked every second in a run |
-| `POST /api/run` | Start `search`, `prepare`, `replies`, `next`, `apply`, `login` or `practice`; 409 if one is running |
+| `POST /api/run` | Start `search`, `check`, `prepare`, `replies`, `next`, `apply`, `login` or `practice`; 409 if one is running |
 | `POST /api/run/{answer,stop}` | Answer the open question; stop the run |
 | `GET /api/jobs?view=&q=&page=` | List jobs |
 | `GET /api/jobs/{id}` | JD, verification result, resumes, history |

@@ -129,6 +129,7 @@ thead th { color: var(--soft); font-size: .875rem; font-weight: 600; }
 .job b { font-weight: 600; overflow-wrap: anywhere; }
 .detail { position: sticky; top: 1.25rem; max-height: calc(100vh - 2.5rem); overflow: auto; display: grid;
   gap: 1.1rem; align-content: start; }
+.doubt { color: var(--wrong); }
 .why { padding: .85rem 1rem; border-radius: 14px; background: var(--warm); overflow-wrap: anywhere; }
 .jd { white-space: pre-line; overflow-wrap: anywhere; max-width: 70ch; }
 .facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .35rem 1.25rem; margin: 0; }

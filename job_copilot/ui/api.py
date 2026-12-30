@@ -37,12 +37,13 @@ from job_copilot.core.documents import (
     load_document,
     save_document,
 )
+from job_copilot.core.filters import Verdict
 from job_copilot.core.health import code_state
 from job_copilot.core.insights import insights
 from job_copilot.core.job_list import VIEWS, export_csv, job_details, list_jobs
 from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
-from job_copilot.core.match_score import Match, best_first, match
+from job_copilot.core.match_score import Match, best_first, match, needs_in_short
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.replies import ReplyKind, ReplyStore
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
@@ -63,23 +64,26 @@ from job_copilot.core.site_login import (
     save_site_login,
 )
 from job_copilot.core.vault import SessionVault, VaultError
+from job_copilot.core.verifier import saved_verdict
 from job_copilot.daily_commands import last_result
 from job_copilot.document_commands import save_letter_pdf, write_letter, write_sheet
 from job_copilot.prepare_commands import (
+    check_jobs,
+    find_and_check,
     find_prepared_resume,
     is_checked,
     open_desk,
     prepare_jobs,
 )
 from job_copilot.reply_commands import check_replies, write_follow_up
-from job_copilot.search_commands import ALL, find_jobs, oldest_allowed
+from job_copilot.search_commands import oldest_allowed
 from job_copilot.ui.runs import AlreadyRunningError, Runner
 
 router = APIRouter(prefix="/api")
 
 
 class Start(BaseModel):
-    task: Literal["search", "prepare", "replies", "next", "apply", "login", "practice"]
+    task: Literal["search", "check", "prepare", "replies", "next", "apply", "login", "practice"]
     target: str = ""
 
 
@@ -192,8 +196,7 @@ def overview() -> dict[str, Any]:
     vault = SessionVault(data_dir)
     with _database() as conn:
         store = JobStore(conn, config.repost_window_days)
-        waiting = _waiting(conn, config)
-        current_hash = filter_hash(config, _profile())
+        waiting, unchecked = _waiting(conn, config)
         return {
             "name": resume.contact.name if resume else "",
             "email": resume.contact.email if resume else "",
@@ -205,10 +208,9 @@ def overview() -> dict[str, Any]:
             "gmail": _works(lambda: load_gmail_account(data_dir, "")),
             "counts": store.count_by_status(),
             "waiting": len(waiting),
+            "unchecked": len(unchecked),
             "prepared": sum(
-                is_checked(row, current_hash)
-                and find_prepared_resume(conn, data_dir, job_id) is not None
-                for job_id, row in waiting.items()
+                find_prepared_resume(conn, data_dir, job_id) is not None for job_id in waiting
             ),
             "ai_spent": float(AiBudget(conn, config.daily_ai_budget_usd).spent_today()),
             "ai_limit": float(config.daily_ai_budget_usd),
@@ -226,10 +228,22 @@ def overview() -> dict[str, Any]:
         }
 
 
-def _waiting(conn: sqlite3.Connection, config: Config) -> dict[int, sqlite3.Row]:
-    """The jobs that a run would go through."""
-    rows = JobStore(conn).waiting(filter_hash(config, _profile()), oldest_allowed(config))
-    return {row["id"]: row for row in rows}
+def _waiting(
+    conn: sqlite3.Connection, config: Config
+) -> tuple[dict[int, sqlite3.Row], dict[int, sqlite3.Row]]:
+    """The jobs whose description was read and suits the user, and those not read yet."""
+    current_hash = filter_hash(config, _profile())
+    rows = JobStore(conn).waiting(current_hash, oldest_allowed(config))
+    checked = {row["id"]: row for row in rows if is_checked(row, current_hash)}
+    return checked, {row["id"]: row for row in rows if row["id"] not in checked}
+
+
+def _doubts(conn: sqlite3.Connection, config: Config) -> dict[int, Verdict]:
+    """The started applications to jobs that do not suit the user, and why not."""
+    query = "SELECT * FROM jobs WHERE status = ?"
+    rows = conn.execute(query, (JobStatus.AWAITING_REVIEW,)).fetchall()
+    verdicts = {row["id"]: saved_verdict(row, config, _profile()) for row in rows}
+    return {job_id: verdict for job_id, verdict in verdicts.items() if not verdict.passed}
 
 
 def _with_match(details: dict[str, Any], found: Match) -> dict[str, Any]:
@@ -272,7 +286,8 @@ def start_run(request: Request, start: Start) -> dict[str, Any]:
     if start.task == "login" and target not in PORTAL_DOMAINS:
         raise HTTPException(422, "Unknown site.")
     tasks: dict[str, Callable[[], int]] = {
-        "search": lambda: find_jobs(ALL),
+        "search": find_and_check,
+        "check": check_jobs,
         "prepare": prepare_jobs,
         "replies": check_replies,
         "next": apply_to_next,
@@ -304,22 +319,51 @@ def stop_run(request: Request) -> dict[str, Any]:
 
 @router.get("/jobs")
 def jobs(
-    view: Literal["waiting", "review", "applied", "skipped", "failed", "all"] = "all",
+    view: Literal["waiting", "unchecked", "review", "applied", "skipped", "failed", "all"] = "all",
     q: str = "",
     page: int = Query(default=1, ge=1),
 ) -> dict[str, Any]:
     with _database() as conn:
-        if view != "waiting":
-            return list_jobs(conn, VIEWS[view], q, page)
         config = _config()
-        rows = _waiting(conn, config).values()
+        if view == "review":
+            doubts = _doubts(conn, config)
+            listed = list_jobs(conn, VIEWS[view], q, page)
+            for job in listed["jobs"]:
+                job["doubt"] = doubts[job["id"]].detail if job["id"] in doubts else None
+            return listed | {"doubts": len(doubts)}
+        if view not in ("waiting", "unchecked"):
+            return list_jobs(conn, VIEWS[view], q, page)
+        checked, unchecked = _waiting(conn, config)
+        rows = (checked if view == "waiting" else unchecked).values()
         rated = {
             row["id"]: found
             for row, found in best_first(rows, config, _profile(), datetime.now(UTC))
         }
         found = list_jobs(conn, VIEWS["all"], q, page, only=list(rated))
-        found["jobs"] = [_with_match(job, rated[job["id"]]) for job in found["jobs"]]
+        needs = {row["id"]: needs_in_short(row, _profile()) for row in rows}
+        found["jobs"] = [
+            _with_match(job, rated[job["id"]]) | {"needs": needs[job["id"]]}
+            for job in found["jobs"]
+        ]
         return found
+
+
+@router.post("/jobs/unsuitable")
+def skip_unsuitable() -> dict[str, int]:
+    """Give up the started applications to jobs that do not suit the user."""
+    with _database() as conn:
+        config, store = _config(), JobStore(conn)
+        current_hash = filter_hash(config, _profile())
+        doubts = _doubts(conn, config)
+        for job_id, verdict in doubts.items():
+            store.set_status(
+                job_id,
+                JobStatus.SKIPPED_FILTER,
+                reason_code=verdict.reason,
+                detail=verdict.detail,
+                filter_hash=current_hash,
+            )
+        return {"moved": len(doubts)}
 
 
 @router.get("/jobs/export")
@@ -336,6 +380,8 @@ def job(job_id: int) -> dict[str, Any]:
     with _database() as conn:
         details = job_details(conn, job_id)
         row = JobStore(conn).get(job_id)
+        if row["status"] == JobStatus.AWAITING_REVIEW:
+            details["doubt"] = saved_verdict(row, _config(), _profile()).detail or None
         return _with_match(details, match(row, _config(), _profile(), datetime.now(UTC)))
 
 
