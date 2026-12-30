@@ -55,6 +55,9 @@ _DESCRIBE = r"""el => {
   const isOther = new RegExp('job[-_ ]?alerts?|newsletter|mailing[-_ ]?list'
     + '|(^| )search( |$)|(^|[^a-z])search[-_ ]?(form|box|bar)|job[-_ ]?search', 'i').test(name);
   if (isOther && !form.querySelector('input[type=file], textarea')) return null;
+  // Careers sites by Phenom show a chat window that asks "Are you interested in this job?".
+  const chat = el.closest('[id*=chatbot i], [class*=chatbot i]');
+  if (chat && !chat.contains(document.body) && !chat.querySelector('h1, [type=file]')) return null;
   // The select2 script hides the real list and shows its own beside it.
   const shownInstead = el.matches('.select2-hidden-accessible') && el.nextElementSibling;
   // LinkedIn's choices have no size at all. Their label draws the circle.
@@ -66,6 +69,9 @@ _DESCRIBE = r"""el => {
   if (type === 'file') {
     // A form can have a second upload for small screens, hidden together with its button.
     const offered = e => e.checkVisibility() || Boolean(e.parentElement?.checkVisibility());
+    // On Deel the whole application is hidden until "Apply" is pressed.
+    if (form && !form.checkVisibility()
+        && ![...form.querySelectorAll('*')].some(e => e.checkVisibility())) return null;
     if (!offered(el) && [...root.querySelectorAll('input[type=file]')].some(offered)) return null;
   } else {
     const box = seen.getBoundingClientRect();
@@ -144,6 +150,9 @@ _DESCRIBE = r"""el => {
     + labelledBy(el) + labelledBy(el.closest('[role=group]')) + titles.map(drawn).join(''));
   const picked = el.closest('[class*=control]')
     ?.querySelector('[class*=single-value], [class*=singleValue]');
+  // Workday shows what was chosen beside the field, which itself stays empty.
+  const chosen = [...(el.closest('[data-automation-id=multiSelectContainer]')
+    ?.querySelectorAll('[data-automation-id=selectedItem]') || [])];
   const shown = el.innerText?.trim() || '';
   const value = kind === 'list' ? (/^select one$/i.test(shown) ? '' : shown)
     : kind === 'select' ? (el.value && el.selectedOptions[0]?.text.trim() || '')
@@ -151,7 +160,8 @@ _DESCRIBE = r"""el => {
     : isYesNo ? options[group.findIndex(e => e.getAttribute('aria-pressed') === 'true')] || ''
     : kind === 'checkbox' ? (el.checked ? 'yes' : '')
     : kind === 'file' ? el.files[0]?.name || ''
-    : kind === 'combobox' ? picked?.innerText.trim() || el.value : el.value;
+    : kind === 'combobox' ? picked?.innerText.trim() || el.value
+    : el.value || chosen.map(e => e.innerText.trim()).join(', ');
   return {
     question, kind, options, value, number: type === 'number',
     first: group[0] === el,

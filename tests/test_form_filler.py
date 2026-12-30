@@ -337,6 +337,40 @@ def test_a_keka_form_leaves_the_captcha_to_the_user(
     assert page.evaluate("window.sent") is None
 
 
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<body class=ph-chatbot-parent-body><input aria-label=Name>%s",
+        "<html class=chatbot-on><input aria-label=Name>%s",
+        "<div class=with-chatbot><h1>Analyst</h1><input aria-label=Name>%s</div>",
+    ],
+)
+def test_a_chat_window_is_no_form(site: Callable[..., Page], page: str) -> None:
+    chat = "<aside id=PhenomChatbotMain><div role=dialog><input aria-label=Chatbot></div></aside>"
+    assert [field.question for field in read_form(site({URL: page % chat}))] == ["Name"]
+
+
+def test_what_was_chosen_beside_a_workday_field_counts(site: Callable[..., Page]) -> None:
+    page = site(
+        {
+            URL: """<label for=code>Country Phone Code</label>
+            <div data-automation-id=multiSelectContainer><input id=code>
+            <ul><li data-automation-id=selectedItem>India (+91)</li></ul></div>"""
+        }
+    )
+    assert [(f.question, f.value) for f in read_form(page)] == [
+        ("Country Phone Code", "India (+91)")
+    ]
+
+
+def test_an_application_that_is_still_hidden_is_no_form(site: Callable[..., Page]) -> None:
+    upload = "<form><label>Resume <input type=file style='display:none'></label></form>"
+    page = site({URL: f"<button>Apply</button><div style='display:none'>{upload}</div>"})
+    assert read_form(page) == []
+    page.set_content(upload)
+    assert [field.kind for field in read_form(page)] == ["file"]
+
+
 def test_an_answer_that_does_not_fit_is_left_to_the_user(
     site: Callable[..., Page], book: AnswerBook
 ) -> None:
