@@ -194,6 +194,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-30: **An email with a login code no longer counts as a confirmation.** American Express's code email starts
+  with "Thank you for your interest in working at", so the job was marked as applied when the window was closed.
+  Emails that ask who the user is are now ignored, and thanks for the interest alone prove nothing.
 - 2026-12-30: **More AI providers.** OpenAI, Anthropic and Google Gemini can be used besides Groq. Each kind of work
   has its own model: automatically the cheapest one that was tried for it, or the one the user picks on the Accounts
   page, where prices are shown. If a provider does not work, a cheap model of another one steps in. All share the

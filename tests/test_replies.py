@@ -8,7 +8,14 @@ import pytest
 
 from job_copilot.core.jobs import JobPosting, JobStatus, JobStore
 from job_copilot.core.mailbox import Mail, read_mail
-from job_copilot.core.replies import ReplyKind, ReplyStore, classify, names_company, standing
+from job_copilot.core.replies import (
+    ReplyKind,
+    ReplyStore,
+    classify,
+    confirms,
+    names_company,
+    standing,
+)
 
 NOW = datetime.now(UTC)
 
@@ -182,6 +189,49 @@ def test_an_answer_proves_that_it_was_sent(db: sqlite3.Connection) -> None:
     assert jobs.get(job_id)["status"] == "AWAITING_REVIEW"
     assert replies.add(mail("Thank you for applying as AI Engineer."), applications)
     assert jobs.get(job_id)["status"] == "APPLIED"
+
+
+# The first is how American Express words it.
+@pytest.mark.parametrize(
+    ("subject", "text"),
+    [
+        (
+            "Please confirm your identity",
+            "Thank you for your interest in working at Acme. Before you get started with your"
+            " application, please confirm your identity using the one-time passcode below: 481592"
+            " This code will expire in 10 minutes.",
+        ),
+        ("Your verification code", "Thank you for applying at Acme.\n481592\nThis code expires."),
+        ("Verify your email address", "Thanks for your application at Acme. Click the link."),
+        ("Acme Careers", "To submit your application, sign in with the code 481592."),
+    ],
+)
+def test_an_email_for_the_login_is_no_answer(
+    db: sqlite3.Connection, subject: str, text: str
+) -> None:
+    jobs, replies = JobStore(db), ReplyStore(db)
+    begun = add_job(jobs, 1, "AI Engineer", 0, status=JobStatus.AWAITING_REVIEW)
+    asks = mail(f"{text} It is for AI Engineer.", subject)
+    assert not confirms(asks, "Acme", "AI Engineer")
+    assert replies.add(asks, replies.applications(NOW)) is None
+    assert jobs.get(begun)["status"] == "AWAITING_REVIEW"
+    jobs.set_status(begun, JobStatus.APPLIED)
+    assert replies.add(asks, replies.applications(NOW)) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "is_proof"),
+    [
+        ("Thank you for your interest in working at Acme.", False),
+        ("Thank you for your interest in our company. Your profile was created.", False),
+        ("Thank you for your interest in the AI Engineer role. We will look at it.", True),
+        ("Thank you for your interest in joining Acme. We received your application.", True),
+        ("Thank you for applying. Your application number is 481592.", True),
+        ("Thank you for applying. You can sign in to see how it stands.", True),
+    ],
+)
+def test_thanks_for_the_interest_alone_prove_nothing(text: str, is_proof: bool) -> None:
+    assert confirms(mail(text, "Acme Careers"), "Acme", "AI Engineer") is is_proof
 
 
 def test_a_confirmation_without_the_title_needs_the_only_application(

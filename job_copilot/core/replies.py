@@ -13,6 +13,7 @@ from typing import Any
 
 from job_copilot.core.database import transaction, utc_text
 from job_copilot.core.jobs import JobStatus, JobStore, normalise_company
+from job_copilot.core.mail_code import is_for_login
 from job_copilot.core.mailbox import Mail
 from job_copilot.core.text import contains_phrase, normalise
 
@@ -98,11 +99,15 @@ _TEST = _pattern(
     r"\b(?:hacker ?rank|hacker ?earth|codility|codesignal|testgorilla|mercer \W? ?mettl)\b",
 )
 _RECEIVED = _pattern(
-    r"\b(?:thank you|thanks) for (?:applying|your application|submitting|your (?:recent )?interest"
-    r" in (?:the|our|joining|working|this|a|an)\b)",
+    r"\b(?:thank you|thanks) for (?:applying|your application|submitting)\b",
     r"\b(?:received|submitted|sent)\b.{0,40}\bapplication\b",
     r"\bapplication\b.{0,60}\b(?:received|sent|submitted)\b",
     r"\bapplied (?:to|for)\b",
+)
+# Also said to people who only made a profile.
+_INTERESTED = _pattern(
+    r"\b(?:thank you|thanks) for your (?:recent )?interest"
+    r" in (?:the|our|joining|working|this|a|an)\b"
 )
 # "If you are shortlisted, we will invite you" says nothing yet. Neither does "we will contact
 # suitable candidates to schedule an interview".
@@ -142,6 +147,8 @@ _LOOSE_WORDS = frozenset(
 
 def classify(mail: Mail) -> ReplyKind | None:
     """What the email says about an application, or None if it does not say anything."""
+    if is_for_login(mail):
+        return None
     sentences = [mail.subject, *_sentences(mail.text)]
     if any(_says(_REJECTED, sentence, _IF) for sentence in sentences):
         return ReplyKind.REJECTED
@@ -152,7 +159,7 @@ def classify(mail: Mail) -> ReplyKind | None:
     ):
         if any(_says(pattern, sentence, _CONDITION, _LATER) for sentence in sentences):
             return kind
-    if any(_RECEIVED.search(sentence) for sentence in sentences):
+    if any(_RECEIVED.search(said) or _INTERESTED.search(said) for said in sentences):
         return ReplyKind.RECEIVED
     return None
 
@@ -198,7 +205,9 @@ def confirms(mail: Mail, company: str, title: str) -> bool:
     if classify(mail) is not ReplyKind.RECEIVED or not names_company(mail, company):
         return False
     text = normalise(f"{mail.subject} {mail.text}")
-    return is_from(mail, company) or contains_phrase(text, normalise(title))
+    names_job = bool(title) and contains_phrase(text, normalise(title))
+    is_clear = any(_RECEIVED.search(said) for said in [mail.subject, *_sentences(mail.text)])
+    return names_job or (is_clear and is_from(mail, company))
 
 
 def is_from(mail: Mail, company: str) -> bool:
@@ -251,6 +260,8 @@ class ReplyStore:
 
     def add(self, mail: Mail, applications: Iterable[Application]) -> NewReply | None:
         """Save what an email says, if it is new and belongs to one of these applications."""
+        if is_for_login(mail):
+            return None
         if self._conn.execute(
             "SELECT 1 FROM replies WHERE message_id = ?", (mail.message_id,)
         ).fetchone():

@@ -30,6 +30,12 @@ _ABOUT_CODE = re.compile(rf"\b{_NAMED}\b", re.IGNORECASE)
 _CONFIRMS = re.compile(
     r"\b(?:verify|verification|confirm\w*|activat\w+|validat\w+)\b", re.IGNORECASE
 )
+_FOR_LOGIN = re.compile(
+    r"\b(?:one[- ]time|otp|pass ?code|(?:verification|security|access|login) code"
+    r"|(?:log|sign)[- ]?in with"
+    r"|(?:verify|confirm|activate|validate) (?:your |the )?(?:identity|e-?mail|account))",
+    re.IGNORECASE,
+)
 # Login services on which anybody can open a page, and the address that sends the codes of all their
 # customers. Such an email only counts if it names the company, or the very address of the login.
 _LOGIN_SERVICES = {
@@ -76,6 +82,14 @@ def describe_for_log(mail: Mail, url: str, company: str) -> str:
     return (
         f"{_without_codes(mail)} ({domain}), from this site: {is_from_site}, one code: {has_code}"
     )
+
+
+def is_for_login(mail: Mail) -> bool:
+    """Whether an email only wants to know who the user is. It says nothing of an application."""
+    if _FOR_LOGIN.search(mail.subject):
+        return True
+    has_code = any(pattern.search(mail.text) for pattern in _CODES)
+    return has_code and bool(_FOR_LOGIN.search(mail.text))
 
 
 def _code_in(mail: Mail, length: int) -> str | None:
