@@ -169,6 +169,9 @@ JOB = '<script type=\'application/ld+json\'>{"@type": "JobPosting"}</script>'
         "<a href='https://jobs.lever.co/acme/7' {}>APPLY NOW</a>",
         "<a href='#form' {0}>Apply</a><a href='#form' {0}>Apply</a>",
         "<div role=button {}>I'm interested</div>",
+        "<a href='/apply' {}>Apply for Position</a>",
+        "<button type=button {}>Apply to this role now</button>",
+        "<button type=button {}>Start your application</button>",
         # The same button at the top and the bottom of a page about one job.
         JOB
         + "<button type=button {0}>Apply now</button><button type=button {0}>Apply now</button>",
@@ -187,6 +190,10 @@ def test_a_company_advert_leads_to_its_form(site: Callable[..., Page], button: s
         "<button type=button {}>Submit application</button>",
         "<button type=button {}>Easy Apply</button>",
         "<button type=button {}>1-Click Apply</button>",
+        "<div id=ChatbotMain><button type=button {}>I'm interested</button></div>",
+        "<button type=button {}>Apply filters</button>",
+        "<button type=button {}>Apply and send my profile</button>",
+        "<button type=button {}>Send your application</button>",
         "<button type=button {}>Apply with LinkedIn</button>",
         "<form><input name=email><button type=button {}>Apply</button></form>",  # this may send it
         "<button type=button disabled {}>Apply</button>",
@@ -277,6 +284,23 @@ def test_the_job_is_found_on_a_page_with_several(site: Callable[..., Page]) -> N
     for number, title in enumerate(("Data Analyst", "AI Engineer", "Senior AI Engineer")):
         assert open_form(page, title=title) == "apply"
         assert page.evaluate("window.job") == number
+
+
+def test_the_same_button_twice_belongs_to_the_job_in_the_heading(
+    site: Callable[..., Page],
+) -> None:
+    def button(number: int) -> str:
+        return f"<button type=button onclick='window.job = {number}'>Apply now</button>"
+
+    text = "<div style='height:900px'>What you will do</div>"
+    beside = f"<div style='position:absolute; top:20px; right:0'>{button(1)}</div>"
+    page = site({URL: f"<h1>AI Engineer</h1><div>{text}{button(2)}</div>{beside}"})
+    assert open_form(page) is None
+    assert open_form(page, title="AI Engineer") == "apply now"
+    assert page.evaluate("window.job") == 1
+    others = f"<div><h3>Tester</h3>{button(3)}</div><div><h3>Analyst</h3>{button(4)}</div>"
+    page.set_content(f"<h1>AI Engineer</h1>{text}<section><p>Similar jobs</p>{others}</section>")
+    assert open_form(page, title="AI Engineer") is None
 
 
 @pytest.mark.parametrize(

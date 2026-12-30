@@ -15,10 +15,11 @@ _NEXT_STEP = frozenset(
     + ("save and next", "review")
 )
 # These lead from a company's advert to its form. "Apply Manually" is how Workday goes on.
-_OPENS_FORM = frozenset(
-    ("apply", "apply now", "apply online", "apply here", "apply manually", "apply for job")
-    + ("apply for this job", "apply to this job", "apply for this position")
-    + ("apply for this role", "start application", "start your application", "i m interested")
+_OPENS_FORM = re.compile(
+    r"apply(?: (?:now|online|here|manually|today|directly))?"
+    r"|apply (?:now )?(?:for|to) (?:(?:this|the) )?"
+    r"(?:job|position|role|vacancy|opening|opportunity)(?: (?:now|online|here))?"
+    r"|(?:start|begin) (?:your |my |an |the )?application|i m interested"
 )
 _UPLOADS_RESUME = re.compile(
     r"(?:upload|attach|add)(?: (?:a|your|new|a new))? (?:resume|cv)(?: (?:or )?cv)?(?: file)?"
@@ -48,6 +49,8 @@ _DESCRIBE_WAY_IN = """el => ({
   text: el.innerText || el.value || '',
   inForm: Boolean(el.closest('form')),
   inMenu: el.matches('[role=menuitem]'),
+  inChat: [el.closest('[id*=chatbot i], [class*=chatbot i]')].some(chat =>
+    chat && !chat.contains(document.body) && !chat.querySelector('h1, [type=file]')),
   link: el.closest('a[href]')?.href || '',
 })"""
 _WAYS_IN = "button, input[type=button], [role=button], [role=menuitem], a"
@@ -59,6 +62,8 @@ _AROUND_EACH = """buttons => buttons.map(button => {
     box = box.parentElement;
   return box.innerText || '';
 })"""
+_IS_BESIDE = """(el, heading) => Math.abs(
+  el.getBoundingClientRect().top - heading.getBoundingClientRect().bottom) < 300"""
 _IN_COOKIE_NOTICE = r"""el => {
   for (let box = el; box && box !== document.body; box = box.parentElement) {
     const text = box.innerText;
@@ -220,7 +225,7 @@ def open_form(page: Page, pressed: frozenset[str] = frozenset(), title: str = ""
         with contextlib.suppress(Error):  # the page can redraw meanwhile
             about = button.evaluate(_DESCRIBE_WAY_IN)
             text, link = normalise(about["text"]), about["link"]
-            if text not in _OPENS_FORM or about["inForm"]:
+            if not _OPENS_FORM.fullmatch(text) or about["inForm"] or about["inChat"]:
                 continue
             text += _IN_MENU if about["inMenu"] else ""
             if text in pressed:
@@ -232,8 +237,9 @@ def open_form(page: Page, pressed: frozenset[str] = frozenset(), title: str = ""
     is_same = len(found) == 1 or (len({link for _, link, _ in found}) == 1 and found[0][1])
     if found and not is_same and page.evaluate(_PUBLISHED_JOBS) != 1:
         around = page.evaluate(_AROUND_EACH, [button for _, _, button in found])
-        found = _named(found, around, normalise(title))
-        if len(found) != 1:
+        named = _named(found, around, normalise(title))
+        found = named if len(named) == 1 else _beside_heading(page, normalise(title), found)
+        if not found:
             return None
     if not found:
         return None
@@ -245,6 +251,19 @@ def open_form(page: Page, pressed: frozenset[str] = frozenset(), title: str = ""
             with contextlib.suppress(Error):  # the click worked, and the page is gone
                 button.evaluate("el => el.click()")
     return text
+
+
+def _beside_heading(
+    page: Page, title: str, ways: list[tuple[str, str, ElementHandle]]
+) -> list[tuple[str, str, ElementHandle]]:
+    """The button beside the page's own heading, if that is this job.
+
+    Pages about one job repeat the button, such as at the end.
+    """
+    heading = next((h for h in page.locator("h1").element_handles() if h.is_visible()), None)
+    if heading is None or not title or normalise(heading.inner_text()) != title:
+        return []
+    return [way for way in ways if way[2].evaluate(_IS_BESIDE, heading)][:1]
 
 
 def _named[T](ways: list[T], around: list[str], title: str) -> list[T]:
