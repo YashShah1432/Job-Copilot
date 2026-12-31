@@ -49,6 +49,9 @@ def test_only_certain_and_valid_matches_are_used(db: sqlite3.Connection) -> None
         ("Can you work in the US?", "Can you work in Canada?", False),
         ("Can you work in the US?", "Are you able to work in the USA?", True),
         ("Would you like to join us?", "Would you like to join the company?", True),
+        ("Seat No.", "Seat number", True),
+        ("No relocation", "Relocation", False),
+        ("Present salary per year", "Current CTC", True),
         ("Do you need a visa?", "Will you need a visa in the future?", False),
     ],
 )

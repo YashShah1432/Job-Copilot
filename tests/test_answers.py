@@ -6,14 +6,19 @@ from job_copilot.core.answers import (
     AnswerBook,
     Known,
     Unknown,
+    change_answer,
     facts_known,
+    forget_answer,
     forget_corrections,
     is_closed,
     is_never_kept,
     is_personal,
+    saved_answers,
 )
+from job_copilot.core.jobs import JobPosting, JobStore
 from job_copilot.core.resume import Link, current_job
 from job_copilot.core.settings import Education, Profile
+from job_copilot.core.text import normalise
 from tests.resume_data import RESUME
 
 PROFILE = Profile(
@@ -168,7 +173,8 @@ def test_answers_are_found_by_meaning(db: sqlite3.Connection) -> None:
 
     book.prepare(questions, "Acme")
     # Only unknown questions are sent, never statements or the questions of other companies.
-    assert asked == [(["Willing to relocate?", "Shift timing?"], ["Are you open to relocating?"])]
+    # Moving is asked for so often that the AI is not needed for it.
+    assert asked == [(["Shift timing?"], ["Are you open to relocating?"])]
     assert book.find("Willing to relocate?", "Acme") == ["Yes"]
     assert book.find("Shift timing?", "Acme") == []
     book.prepare(questions, "Acme")
@@ -525,7 +531,7 @@ def test_state_and_field_of_study_are_known(db: sqlite3.Connection) -> None:
     profile = PROFILE.model_copy(update={"education": [school]})
     book = AnswerBook(db, CONTACT, profile, resume=resume)
     for question in ("State", "Current state", "State / Province", "Please select your state"):
-        assert book.find(question) == ["Maharashtra"], question
+        assert book.find(question) == ["Maharashtra", "MH"], question
     for question in ("Field of Study", "Major", "Your specialization", "Field of study or major"):
         assert book.find(question) == ["Computer Science and Engineering", "Computer Science"]
     assert book.find("State the reason for leaving") == []
@@ -552,3 +558,164 @@ def test_a_box_that_adds_skills_has_no_single_answer(book: AnswerBook) -> None:
     assert not book.remember("Type to Add Skills", "JavaScript")
     assert book.find("Type to Add Skills") == []
     assert book.remember("Skills", "Python, SQL")
+
+
+@pytest.mark.parametrize(
+    ("saved", "answer", "asked"),
+    [
+        (
+            "Postal Code",
+            "411001",
+            [
+                "Pin Code",
+                "PINCODE",
+                "Pin code *",
+                "Zip",
+                "ZIP Code",
+                "Zip/Postal Code",
+                "Postal / Zip Code",
+                "Postcode",
+                "Current address PIN code",
+                "Enter your pin code",
+                "Pin code of your current address",
+            ],
+        ),
+        (
+            "Address Line 1",
+            "12 Lake Road",
+            ["Street Address", "Address 1", "Street address line 1"],
+        ),
+        ("Gender", "Female", ["Sex", "What is your gender?", "Please select your gender"]),
+        ("Date of Birth", "01/02/2004", ["DOB", "Birth Date", "Date of Birth (DOB)"]),
+        ("Phone Device Type", "Mobile", ["Phone type", "Device Type", "Type of phone"]),
+        ("Expected CTC", "600000", ["Expected salary", "What is your expected annual salary?"]),
+        ("Willing to relocate?", "Yes", ["Are you open to relocation?", "Ready to relocate"]),
+        (
+            "How Did You Hear About Us?",
+            "LinkedIn",
+            ["How did you hear about this job?", "Where did you find out about this role?"],
+        ),
+    ],
+)
+def test_one_answer_is_enough_for_a_common_question(
+    db: sqlite3.Connection, saved: str, answer: str, asked: list[str]
+) -> None:
+    def match(_: list[str], __: list[str]) -> dict[str, str]:
+        raise AssertionError("The AI is not needed for this.")
+
+    book = AnswerBook(db, CONTACT, PROFILE, match)
+    assert book.remember(saved, answer)
+    book.prepare(asked, "Acme")
+    assert {question: book.find(question, "Acme") for question in asked} == dict.fromkeys(
+        asked, [answer]
+    )
+    # Answered again in other words, it is still one question with one answer.
+    assert book.remember(asked[0], answer)
+    [entry] = saved_answers(db)
+    assert (entry["question"], entry["also"], entry["answer"]) == (saved, [asked[0]], answer)
+    # And a change counts for all of them.
+    assert book.remember(asked[0], "something else", instead_of=answer)
+    assert book.find(saved) == book.find(asked[-1]) == ["something else"]
+
+
+@pytest.mark.parametrize(
+    ("saved", "other"),
+    [
+        ("Postal Code", "Permanent address pin code"),
+        ("Postal Code", "PIN"),
+        ("Postal Code", "Code"),
+        ("Address", "Permanent address"),
+        ("Address Line 1", "Address Line 2"),
+        ("Address Line 1", "House number"),
+        ("Current CTC", "Expected CTC"),
+        ("Expected CTC", "Expected CTC (in lakhs)"),
+        ("Father's name", "Mother's name"),
+        ("Willing to relocate?", "Are you willing to relocate to Chennai?"),
+        ("Phone type", "Phone extension"),
+        ("How did you hear about us?", "Why did you hear about us?"),
+    ],
+)
+def test_questions_that_only_look_alike_stay_apart(
+    book: AnswerBook, saved: str, other: str
+) -> None:
+    assert book.remember(saved, "first")
+    assert book.find(other) == []
+
+
+def add_answer(db: sqlite3.Connection, question: str, answer: str, at: str) -> None:
+    """An answer as an older version saved it, with no other wording known."""
+    db.execute(
+        "INSERT INTO qa_memory (question_norm, question, answer, source, updated_at, meaning)"
+        " VALUES (?, ?, ?, 'user', ?, ?)",
+        (normalise(question), question, answer, at, normalise(question)),
+    )
+
+
+def test_answers_saved_apart_are_joined_later(db: sqlite3.Connection) -> None:
+    add_answer(db, "Postal Code", "411001", "2026-12-29")
+    add_answer(db, "Pin Code", "411001", "2026-12-30")
+    add_answer(db, "Zip", "10001", "2026-12-28")  # another place, so not joined
+    add_answer(db, "Shifts?", "Any", "2026-12-28")
+    listed = {entry["question"]: (entry["also"], entry["answer"]) for entry in saved_answers(db)}
+    assert listed == {
+        "Postal Code": (["Pin Code"], "411001"),
+        "Zip": ([], "10001"),
+        "Shifts?": ([], "Any"),
+    }
+    book = AnswerBook(db, CONTACT, PROFILE)
+    assert book.find("Zip or postal code") == ["411001"]
+    first = saved_answers(db)[0]
+    assert change_answer(db, first["id"], "411002")
+    assert book.find("Pin Code") == ["411002"]
+    assert book.find("Zip") == ["10001"]
+    forget_answer(db, first["id"])
+    assert [entry["question"] for entry in saved_answers(db)] == ["Shifts?", "Zip"]
+
+
+def test_questions_the_ai_found_alike_are_listed_once(db: sqlite3.Connection) -> None:
+    def match(new: list[str], _: list[str]) -> dict[str, str]:
+        return {question: "Shifts?" for question in new if "timing" in question}
+
+    book = AnswerBook(db, CONTACT, PROFILE, match)
+    book.remember("Shifts?", "Any")
+    book.prepare(["Which work timing suits you?"])
+    book.remember("Which work timing suits you?", "Any")
+    [entry] = saved_answers(db)
+    assert entry["also"] == ["Which work timing suits you?"]
+
+
+def test_the_page_of_one_company_is_not_named_to_another(db: sqlite3.Connection) -> None:
+    question = "How Did You Hear About Us?"
+    book = AnswerBook(db, CONTACT, PROFILE)
+    book.remember(question, "LinkedIn", "Beta")
+    book.remember(question, "Acme Careers Page", "Acme Industries", instead_of="LinkedIn")
+    assert book.find(question, "Acme Industries") == ["Acme Careers Page"]
+    assert book.find(question, "Beta") == ["LinkedIn"]
+    # A general choice still counts everywhere.
+    book.remember(question, "Company website", "Beta", instead_of="LinkedIn")
+    assert book.find(question, "Gamma") == ["Company website"]
+
+
+def test_a_company_page_saved_for_all_is_moved_to_its_company(db: sqlite3.Connection) -> None:
+    JobStore(db).record(
+        JobPosting(portal="naukri", url="https://a.example/1", company="Acme Industries", title="A")
+    )
+    add_answer(db, "How Did You Hear About Us?", "Acme Careers Page", "2026-12-31")
+    book = AnswerBook(db, CONTACT, PROFILE)
+    assert book.find("How did you hear about us?", "Acme Industries") == ["Acme Careers Page"]
+    assert book.find("How did you hear about us?", "Beta") == []
+
+
+def test_a_job_site_is_named_to_every_company(db: sqlite3.Connection) -> None:
+    JobStore(db).record(
+        JobPosting(portal="naukri", url="https://a.example/1", company="LinkedIn", title="A")
+    )
+    book = AnswerBook(db, CONTACT, PROFILE)
+    book.remember("How did you hear about us?", "LinkedIn Jobs", "LinkedIn")
+    assert [entry["company"] for entry in saved_answers(db)] == [""]
+    assert book.find("How did you hear about us?", "Beta") == ["LinkedIn Jobs"]
+
+
+def test_a_state_is_known_by_its_code(db: sqlite3.Connection) -> None:
+    add_answer(db, "State", "MH", "2026-12-30")
+    assert AnswerBook(db, CONTACT, PROFILE).find("State") == ["MH", "Maharashtra"]

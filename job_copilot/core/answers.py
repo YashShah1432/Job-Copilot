@@ -4,10 +4,13 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from job_copilot.core.company_boards import is_in_india
 from job_copilot.core.database import transaction, utc_text
+from job_copilot.core.job_url import PORTAL_DOMAINS
 from job_copilot.core.jobs import normalise_company
+from job_copilot.core.places import state_names
 from job_copilot.core.ranges import NUMBER, fits
 from job_copilot.core.resume import Contact, Resume, current_job
 from job_copilot.core.settings import Profile
@@ -74,7 +77,7 @@ _ASKING = (
 )
 _IF_ANY = r"(?: if (?:available|applicable|any|you have one))?"
 _FACTS = {
-    "name": _YOU + r"(?:full |full legal |legal )?name",
+    "name": _YOU + r"(?:full |full legal |legal |preferred full )?name",
     "first_name": _YOU + r"(?:(?:legal |preferred )?(?:first|given) names?(?: s)?|preferred name)",
     "last_name": _YOU + r"(?:legal )?(?:last|family) names?|surname",
     "email": _YOU + r"(?:(?:work|personal|primary) )?(?:e ?mail)(?: address| id)?",
@@ -84,7 +87,8 @@ _FACTS = {
     "linkedin": _YOU + "linked ?in" + _LINK + r"(?: or (?:portfolio|website)(?: url| link)?)?",
     "github": _YOU + "github" + _LINK,
     "leetcode": _YOU + "leetcode" + _LINK,
-    "city": _YOU + r"(?:current )?(?:city|location|location city|city of residence)"
+    "city": _YOU + r"(?:current )?(?:city|location|location city|city of residence"
+    r"|(?:city|town|village)(?: or)? (?:city|town|village))"
     r"|where are you (?:currently )?(?:based|located|living)(?: out of)?",
     "region": r"(?:in )?(?:what|which) city and state (?:is your (?:primary |current )?residence"
     r"|do you (?:currently )?(?:live|reside)(?: in)?)"
@@ -116,6 +120,40 @@ _FACTS = {
     "college": r"(?:college|university|institution|school)(?: name)?",
     "graduation": r"(?:graduation year|(?:year of )(?:graduation|passing)|passing year)",
 }
+_HERE = r"(?:(?:current|present|home|residential) )?"
+_POST = r"(?:pin|post|postal|zip)"
+_POST_CODE = _POST + r" ?codes?"
+# Common questions that neither the resume nor the profile answers. Once the user has answered one,
+# it is known in all these wordings.
+_TOPICS = {
+    "postal_code": _YOU
+    + _HERE
+    + rf"(?:(?:address|area|city|6 digit) )?(?:zip|(?:{_POST}(?: or)? )*{_POST_CODE}"
+    rf"(?:(?: or)? (?:{_POST_CODE}|zip))*)(?: number| no)?"
+    r"(?: of (?:your )?(?:(?:current|present) )?(?:address|location|residence|city))?",
+    "street": r"(?:street )?address(?: line)? (?:1|one)|street address"
+    r"|house (?:number|no)(?: and)? street(?: name)?|street(?: name)? and house (?:number|no)",
+    "address": _YOU + r"(?:(?:full|complete|current|present|home|residential) )?address",
+    "gender": _YOU + r"(?:gender|sex)|gender or sex",
+    "birth_date": _YOU + r"(?:date of birth|birth ?date|dob|d o b)(?: dob| d o b)?",
+    "marital": _YOU + r"marital status",
+    "nationality": _YOU + r"(?:nationality|citizenship|country of (?:citizenship|nationality))",
+    "father": r"(?:your )?fathers?(?: s)? (?:full )?name",
+    "phone_type": r"(?:phone|mobile|telephone)(?: number)?(?: device)? type|device type"
+    r"|type of (?:phone|device|telephone)",
+    "current_pay": _YOU + r"(?:current|present) (?:annual |yearly )?(?:ctc|salary|compensation)"
+    r"(?: per (?:annum|year))?",
+    "expected_pay": _YOU + r"(?:expected|desired) (?:annual |yearly )?(?:ctc|salary|compensation)"
+    r"(?: per (?:annum|year))?|(?:annual )?(?:salary|ctc|compensation) expectations?"
+    r"|what are your salary expectations",
+    "relocate": r"(?:are you |would you be )?(?:willing|open|ready|able|prepared|comfortable)"
+    r" (?:to|with|for) (?:relocate|relocating|relocation)",
+    "heard": r"(?:how|where) did you (?:first )?(?:hear|find out|learn|(?:come|get) to know)"
+    r" (?:about|of) (?:us|our company|(?:this|the) (?:job|role|position|opening|opportunity"
+    r"|vacancy|company))|how did you hear (?:about|of) \w+(?: \w+){0,5}",
+}
+# Where the user found the job, as far as that names a page of the company itself.
+_COMPANY_PAGE = re.compile(r"\b(?:careers?|jobs?|web ?site|site|pages?|portal)\b")
 
 
 # How the facts are named when an answer is worked out from them. Contact details are left out.
@@ -194,6 +232,7 @@ class AnswerBook:
         tell: Callable[[str], None] = lambda _: None,
     ) -> None:
         self._conn = conn
+        join_answers(conn)
         self._facts = facts_known(contact, profile, resume)
         self.full_name = contact.name
         self.dial_code = next(iter(self._facts.get("dial_code", [])), "")
@@ -286,11 +325,13 @@ class AnswerBook:
         text, employer = normalise(question), normalise_company(company)
         if not text or is_never_kept(question):
             return []
+        asked = _facts_asked(question)
         if saved := self._saved(text, employer):
-            return saved
-        for fact in _facts_asked(question):
+            # Lists have "Maharashtra", "MH" or both.
+            return saved + (state_names(saved[0]) if "state" in asked else [])
+        for fact in asked:
             if known := self._fact(fact, employer):
-                return known
+                return known + (state_names(known[0]) if fact == "state" else [])
         same = self._same.get((text, employer))
         if same and (saved := self._saved(normalise(same), employer)):
             return saved
@@ -362,6 +403,7 @@ class AnswerBook:
         specific = not _REFERRAL.match(text) and (
             is_essay or bool(_ABOUT_COMPANY.search(about)) or contains_phrase(text, employer)
         )
+        specific = specific or _names_company_page(question, answer, employer)
         if specific and not employer:
             return False
         answer, scope = answer.strip(), employer if specific else ""
@@ -370,8 +412,11 @@ class AnswerBook:
         is_linked = self._own_meaning(text, scope) not in (None, text)
         is_new = bool(known) and normalise(answer) not in map(normalise, known)
         is_correction = is_new and (is_linked or _contradicts(question, known, instead_of, answer))
-        if known and not (is_correction or is_linked):
-            meaning = text  # for this wording only: another form may offer other choices
+        # Another form may offer other choices, so this may only count for this wording. But the
+        # same answer to the same question in other words is one answer.
+        is_repeated = bool(known) and not is_new and meaning.removeprefix(_FACT) not in self._facts
+        if known and not (is_correction or is_linked or is_repeated):
+            meaning = text
         with transaction(self._conn):
             self._conn.execute(
                 "INSERT INTO qa_memory (question_norm, question, answer, company_norm, source,"
@@ -418,6 +463,82 @@ class AnswerBook:
                 )
 
 
+def _names_company_page(question: str, answer: str, employer: str) -> bool:
+    """Whether the job was found on this company's own page: "Acme Careers Page"."""
+    said, first = normalise(answer), employer.partition(" ")[0]
+    if first in PORTAL_DOMAINS:
+        return False  # "LinkedIn Jobs" is true for every company, also when LinkedIn is one
+    is_there = contains_phrase(said, first) and bool(_COMPANY_PAGE.search(said))
+    return bool(_REFERRAL.match(normalise(question))) and is_there
+
+
+def join_answers(conn: sqlite3.Connection) -> None:
+    """Join answers saved earlier that belong to one question, such as "Pin Code" and "Postal Code".
+
+    Only the same answers are joined, since a form may have offered other choices.
+    """
+    rows = conn.execute(
+        "SELECT id, question, question_norm, answer, company_norm, meaning FROM qa_memory"
+        " ORDER BY updated_at DESC, id DESC"
+    ).fetchall()
+    answers: dict[tuple[str, str], str] = {}
+    changes = []
+    for row in rows:
+        topic = next((fact for fact in _facts_asked(row["question"]) if fact in _TOPICS), None)
+        if topic is None:
+            continue
+        # The newest one counts for new wordings.
+        newest = answers.setdefault((topic, row["company_norm"]), normalise(row["answer"]))
+        if row["meaning"] == row["question_norm"] and normalise(row["answer"]) == newest:
+            changes.append((_FACT + topic, row["id"]))
+    companies = [row[0] for row in conn.execute("SELECT DISTINCT company_norm FROM jobs")]
+    moves = {
+        row["id"]: company
+        for row in rows
+        if not row["company_norm"] and _REFERRAL.match(row["question_norm"])
+        for company in companies
+        if _names_company_page(row["question"], row["answer"], company)
+    }
+    if changes or moves:
+        with transaction(conn):
+            conn.executemany("UPDATE qa_memory SET meaning = ? WHERE id = ?", changes)
+            conn.executemany(
+                "UPDATE OR IGNORE qa_memory SET company_norm = ? WHERE id = ?",
+                [(company, answer_id) for answer_id, company in moves.items()],
+            )
+
+
+def saved_answers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """What the user answered, one entry for each question however often it was worded."""
+    join_answers(conn)
+    entries: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in conn.execute(
+        "SELECT id, question, answer, company_norm, meaning FROM qa_memory ORDER BY id"
+    ):
+        key = (row["meaning"] or row["question"], row["company_norm"], normalise(row["answer"]))
+        if entry := entries.get(key):
+            entry["also"].append(row["question"])
+        else:
+            entries[key] = {
+                "id": row["id"],
+                "question": row["question"],
+                "also": [],
+                "answer": row["answer"],
+                "company": row["company_norm"],
+                "personal": is_personal(row["question"]),
+            }
+    return sorted(entries.values(), key=lambda entry: entry["question"].casefold())
+
+
+def forget_answer(conn: sqlite3.Connection, answer_id: int) -> None:
+    """Forget an answer in every wording of its question, so that it does not come back."""
+    conn.execute(
+        "DELETE FROM qa_memory WHERE id = ? OR (meaning != '' AND (meaning, company_norm) ="
+        " (SELECT meaning, company_norm FROM qa_memory WHERE id = ?))",
+        (answer_id, answer_id),
+    )
+
+
 def change_answer(conn: sqlite3.Connection, answer_id: int, answer: str) -> bool:
     """Change a saved answer and those to other wordings of its question. False if it is gone."""
     changed = conn.execute(
@@ -449,7 +570,7 @@ def _facts_asked(question: str) -> list[str]:
     plain = normalise(_EXAMPLE.sub(" ", question))
     return [
         fact
-        for fact, pattern in _FACTS.items()
+        for fact, pattern in (_FACTS | _TOPICS).items()
         if re.fullmatch(f"{_ASKING}(?:{pattern}){_IF_ANY}", plain)
     ]
 
