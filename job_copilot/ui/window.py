@@ -33,7 +33,13 @@ class Window:
         library.settings["ALLOW_DOWNLOADS"] = True
         library.settings["ALLOW_FILE_URLS"] = False
         self._window = library.create_window(
-            TITLE, address, width=1280, height=860, min_size=(900, 600), text_select=True
+            TITLE,
+            address,
+            width=1280,
+            height=860,
+            min_size=(900, 600),
+            text_select=True,
+            background_color="#10173a",  # the page's own, so that nothing flashes white
         )
         self._is_working = is_working
         self._minimised = False

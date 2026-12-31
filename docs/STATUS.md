@@ -195,6 +195,11 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-31: **The dashboard has a new look and simpler pages** (user's request; described in SPEC section 2). Today
+  has one main button and a rising path with the number of jobs at each step, instead of the totals of all time. A job's
+  match is a dial, the job sites are one list instead of a card each, and Accounts and Settings list their parts beside
+  the page. Insights opens in under a second instead of five to ten, with the same numbers on the user's jobs, because
+  texts that are compared again and again are cleaned up only once.
 - 2026-12-31: **Cookie notices and other pop-ups are cleared before applying**, and the browser's question about the
   location is refused. Cookies are accepted only where a site offers nothing else (user's decision; before, never). On 16
   real career sites, 14 notices were refused or switched off in their settings, and Qualcomm's "I Understand" was pressed.

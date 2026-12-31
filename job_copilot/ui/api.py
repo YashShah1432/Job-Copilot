@@ -567,7 +567,6 @@ def choose_job_types(chosen: ChosenTypes) -> dict[str, Any]:
     config = _config()
     config.job_types = [kind for kind in JobType if kind in chosen.types]
     write_config(config)
-    judge_again()
     return overview()
 
 

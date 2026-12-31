@@ -936,7 +936,7 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
         "insights": "What leads to answers",
         "answers": "No answers yet",
         "accounts": "Which model does what",
-        "settings": "Jobs you want",
+        "settings": "Changes apply after saving.",
     }
     for name, text in ({"resume": "Please check"} | texts).items():
         page.goto(f"{url}/#{name}")
@@ -959,6 +959,44 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
     assert "[object" not in page.locator("main").inner_text()
     assert problems == []
     context.close()
+
+
+def test_today_shows_how_far_the_jobs_are(address: tuple[str, Runner], browser: Browser) -> None:
+    url, running = address
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    steps = page.locator(".path").get_by_role("link")
+    expect(steps).to_have_text(
+        ["2To check", "0Suit you", "0Resume ready", "1To confirm", "0Applied"]
+    )
+    expect(page.locator(".path .next")).to_have_text("2To check")
+
+    def work() -> int:
+        say("Reading the first job")
+        ask_user(None, "Go on?", ("yes",))
+        return 0
+
+    running.start("check", work)
+    expect(page.get_by_role("heading", name="Your turn")).to_be_visible()
+    expect(page.get_by_label("What JobCopilot did")).to_contain_text("Reading the first job")
+    page.get_by_role("button", name="Yes", exact=True).click()
+    expect(page.get_by_text("What the last run did")).to_be_visible()
+
+    steps.first.click()
+    expect(page.get_by_role("button", name="Not checked")).to_have_attribute("aria-pressed", "true")
+
+
+def test_a_long_page_lists_its_parts(address: tuple[str, Runner], browser: Browser) -> None:
+    url, _ = address
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    page.goto(f"{url}/?token=launch")
+    page.goto(f"{url}/#settings")
+    pace = page.get_by_role("heading", name="Pace and cost")
+    expect(pace).not_to_be_in_viewport()
+    parts = page.get_by_role("navigation", name="On this page")
+    parts.get_by_role("button", name="Pace and cost").click()
+    expect(pace).to_be_in_viewport()
+    assert page.url.endswith("#settings")
 
 
 def test_unsuitable_applications_are_moved_only_after_a_confirmation(

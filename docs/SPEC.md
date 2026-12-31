@@ -49,6 +49,14 @@ Shared              SQLite (WAL, one connection per thread), `Runner` (state, qu
 The terminal and the dashboard share the same code. Messages and questions go through `console.py`,
 which sends them to whichever one started the run.
 
+**Look of the dashboard (`ui/static/`):**
+- A flight deck at dusk: deep blue, light blue for data, and the sunrise colour only where the user can act, so
+  the next step is the brightest thing on the page. Headings use Bahnschrift, which comes with Windows; nothing is
+  loaded from the internet.
+- Today shows one main button and the way of the jobs: to check, suit you, resume ready, to confirm, applied. The
+  numbers lead to those lists. During a run a light moves along the part it works on, below it the latest message.
+- The window works from 900 x 600. Movements stop where Windows is set to show none.
+
 **Window and program (`ui/window.py`, `packaged.py`, `packaging/`):**
 - Closing the window ends the program. During a run it asks first, then lets the run close its browser.
 - A second start brings the open window to the front. Without WebView2, the dashboard opens in the system

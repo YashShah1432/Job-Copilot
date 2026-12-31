@@ -5,7 +5,7 @@ const PORTALS = {
   cutshort: "Cutshort", weekday: "Weekday", wellfound: "Wellfound", glassdoor: "Glassdoor", foundit: "FoundIt",
   internshala: "Internshala", unstop: "Unstop", ycombinator: "Y Combinator",
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", smartrecruiters: "SmartRecruiters", workday: "Workday",
-  keka: "Keka", icims: "iCIMS", taleo: "Taleo",
+  keka: "Keka", icims: "iCIMS", taleo: "Taleo", other: "Company site",
 };
 const STATUSES = {
   DISCOVERED: "Found", READY: "Checked, suits you", AWAITING_REVIEW: "To confirm",
@@ -43,6 +43,14 @@ function h(tag, props = {}, ...children) {
 /** Replaces what is inside. Lists may be nested, and null or false adds nothing. */
 function fill(element, ...children) {
   element.replaceChildren(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
+  return element;
+}
+
+/** The same for a drawing. */
+function draw2d(tag, props = {}, ...children) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  Object.entries(props).forEach(([name, value]) => element.setAttribute(name, value));
+  element.append(...children);
   return element;
 }
 
@@ -94,6 +102,12 @@ const button = (label, action, kind) => h("button", { type: "button", class: kin
 const head = (title, text, ...actions) => h("div", { class: "head" },
   h("div", {}, h("h1", {}, title), text && h("p", {}, text)), h("div", { class: "row" }, actions));
 const matchText = (match) => `${match.estimate ? "About " : ""}${match.percent}% match`;
+/** How well a job matches, as a dial. */
+function dial(match, size = "") {
+  const element = h("span", { class: `dial num ${size} ${match.estimate ? "rough" : ""}`, role: "img", "aria-label": matchText(match), title: matchText(match) }, match.percent);
+  element.style.setProperty("--part", `${match.percent}%`);
+  return element;
+}
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const portal = (key) => PORTALS[key] ?? key;
 
@@ -145,56 +159,121 @@ async function start(task, target = "") {
 
 // Pages. Each returns a function that ends it, if it has something to end.
 
+// Where the dots stand, from the first to the last step.
+const HEIGHTS = [160, 146, 124, 94, 56];
+
+/** The way of the jobs from found to applied. It is drawn again when its width changes. */
+function flightPath() {
+  const sky = draw2d("svg", { "aria-hidden": "true" });
+  const stops = h("div", { role: "list" });
+  const element = h("div", { class: "path first" }, sky, stops);
+  let steps = [], next = -1, active = -1;
+
+  function draw() {
+    const width = element.clientWidth;
+    if (!width) return;
+    const points = [[0, 166], ...HEIGHTS.map((y, n) => [(n + 0.5) * width / 5, y]), [width, 22]];
+    const at = (n) => points[Math.max(0, Math.min(points.length - 1, n))];
+    const piece = (n) => { // from point n to the one after it, without a corner at either
+      const [[ax, ay], [bx, by], [cx, cy], [dx, dy]] = [at(n - 1), at(n), at(n + 1), at(n + 2)];
+      return `C${bx + (cx - ax) / 6} ${by + (cy - ay) / 6} ${cx - (dx - bx) / 6} ${cy - (dy - by) / 6} ${cx} ${cy}`;
+    };
+    const line = (from, to) => `M${at(from).join(" ")}${Array.from({ length: to - from }, (_, n) => piece(from + n)).join("")}`;
+    const parts = [
+      draw2d("defs", {}, draw2d("linearGradient", { id: "dawn", gradientUnits: "userSpaceOnUse", x1: 0, x2: at(Math.max(1, next + 1))[0], y1: 0, y2: 0 },
+        draw2d("stop", { offset: 0, "stop-color": "#8edcff", "stop-opacity": 0.2 }), draw2d("stop", { offset: 0.6, "stop-color": "#8edcff" }), draw2d("stop", { offset: 1, "stop-color": "#ffb56b" }))),
+      draw2d("path", { class: "track", d: line(0, 6) }),
+    ];
+    if (next >= 0) parts.push(draw2d("path", { class: "flown", stroke: "url(#dawn)", d: line(0, next + 1) }));
+    if (active >= 0) parts.push(draw2d("circle", { class: "craft", r: 6 }));
+    sky.replaceChildren(...parts);
+    const flown = sky.querySelector(".flown");
+    if (flown) {
+      const length = flown.getTotalLength();
+      flown.style.strokeDasharray = length;
+      flown.style.setProperty("--length", length);
+    }
+    const craft = sky.querySelector(".craft");
+    if (craft) craft.style.offsetPath = `path("${line(active, active + 1)}")`;
+    fill(stops, steps.map(({ label, count, view }, n) => {
+      const stop = h("a", { href: `#jobs/${view}`, class: `${count ? "has" : "none"} ${n === next ? "next" : ""}` }, h("b", { class: "num" }, count), h("i"), h("span", {}, label));
+      stop.style.left = `${n * 20}%`;
+      stop.style.top = `${HEIGHTS[n] - 50}px`;
+      return h("div", { role: "listitem" }, stop);
+    }));
+  }
+  const watch = new ResizeObserver(draw);
+  watch.observe(element);
+  return {
+    element, end: () => watch.disconnect(),
+    /** `next` is the step where the user goes on, `active` the one JobCopilot works towards. */
+    show(...now) {
+      [steps, next, active] = now;
+      if (sky.childElementCount) element.classList.remove("first");
+      draw();
+    },
+  };
+}
+
+const WORKS_TOWARDS = { search: 0, check: 1, prepare: 2, next: 3, apply: 3, replies: 5 };
+
 async function todayPage() {
   let [info, daily, replies] = await Promise.all([api("GET", "/overview"), api("GET", "/daily"), api("GET", "/replies")]);
-  const now = h("section", { class: "card now", "aria-live": "polite" });
+  const now = h("section", { class: "now" });
+  const top = h("div", { class: "stack", "aria-live": "polite" });
+  const path = flightPath();
   const log = h("pre", { class: "log", tabindex: "0", "aria-label": "What JobCopilot did" });
-  const side = h("div", { class: "stack" });
+  const history = h("details", {}, h("summary", {}), log);
+  const latest = h("p", { class: "latest" });
   const setup = h("section", { class: "card stack" });
-  const news = h("div", { class: "news" });
-  const main = h("div", { class: "stack" }, setup, now, news);
-  fill(view, h("div", { class: "today" }, main, side));
+  const kinds = h("section", { class: "card" });
+  const news = h("div", { class: "stack" });
+  const side = h("div", { class: "stack" });
+  const link = h("input", { type: "url", placeholder: "https://", "aria-label": "Link of a job", required: true });
+  const one = h("form", { class: "card stack", onsubmit: press(() => start("apply", link.value)) }, h("h2", {}, "Have a link already?"),
+    h("p", { class: "soft" }, "Paste the link of one job, and JobCopilot goes straight to it."),
+    h("div", { class: "paste" }, link, h("button", {}, "Open")));
+  const more = h("div", { class: "today" }, h("div", { class: "stack" }, kinds, one, news), side);
+  fill(now, top, path.element, latest, history);
+  fill(view, now, setup, more);
   let shown = "";
 
   function drawIdle() {
-    const link = h("input", { type: "url", placeholder: "https://", "aria-label": "Link of a job", required: true });
     const ready = info.waiting > 0;
+    const later = info.unchecked > 0;
     const name = info.name.split(" ")[0];
     const find = () => start("search");
-    const go = () => start("next");
     const check = () => start("check");
-    const later = info.unchecked > 0;
-    const kinds = h("fieldset", { class: "types" }, h("legend", { class: "label" }, "Kinds of jobs"),
-      h("div", { class: "row checks" }, info.job_types.map(({ name, chosen }) => h("label", { class: "check" },
+    const leftOut = info.counts.SKIPPED_FILTER ?? 0;
+    fill(top,
+      h("div", {}, h("h1", {}, ready ? `${plural(info.waiting, "new job")} ${info.waiting === 1 ? "is" : "are"} waiting for you`
+        : later ? `${plural(info.unchecked, "new job")} to check` : `Ready when you are${name ? `, ${name}` : ""}`),
+      h("p", { class: "soft" }, ready ? "JobCopilot starts with the best match and asks you before it applies."
+        : later ? "JobCopilot reads what they ask for, then shows you only the ones that suit you."
+          : "Look for new jobs that fit your roles, cities and age limit.",
+      leftOut > 0 && [` It left out ${plural(leftOut, "job")} that ${leftOut === 1 ? "does" : "do"} not suit you. `, h("a", { href: "#jobs/skipped" }, "See why")])),
+      h("div", { class: "row choices" }, ready
+        ? [button("Start applying", () => start("next"), "go"), button("Find new jobs", find),
+          info.prepared < info.waiting && button("Prepare resumes", () => start("prepare"), "quiet"), later && button("Check the others", check, "quiet")]
+        : [later && button("Check them now", check, "go"), button("Find new jobs", find, later ? "" : "go")]));
+  }
+
+  function drawKinds() {
+    fill(kinds, h("fieldset", { class: "types" }, h("legend", {}, "Kinds of jobs"),
+      h("div", { class: "row pills" }, info.job_types.map(({ name, chosen }) => h("label", { class: "check" },
         h("input", { type: "checkbox", value: name, checked: chosen, onchange: press(chooseKinds) }), name))),
       h("p", { class: "soft small" }, info.job_types.some((kind) => kind.chosen)
-        ? "Only these are searched for and listed." : "Nothing is ticked, so every kind is searched for and listed."));
-    now.className = "card now";
-    fill(now, 
-      h("h1", {}, ready ? `${plural(info.waiting, "new job")} ${info.waiting === 1 ? "is" : "are"} waiting for you`
-        : later ? `${plural(info.unchecked, "new job")} to check` : `Ready when you are${name ? `, ${name}` : ""}`),
-      h("p", { class: "soft" }, ready
-        ? `${info.prepared ? `${info.prepared === 1 ? "One has" : `${info.prepared} have`} a finished resume. ` : ""}JobCopilot starts with the best match and asks you before it applies.`
-        : later ? "JobCopilot has not read yet what they ask for. It then shows you only the ones that suit you."
-          : "Look for new jobs that fit your roles, cities and age limit."),
-      ready && later && h("p", { class: "soft small" }, `${plural(info.unchecked, "more job")} not checked yet, so not counted here.`),
-      kinds,
-      h("div", { class: "row choices" }, ready
-        ? [button("Start applying", go, "go"), info.prepared < info.waiting && button("Prepare resumes", () => start("prepare")), later && button("Check the others", check), button("Find new jobs", find)]
-        : [later && button("Check them now", check, "go"), button("Find new jobs", find, later ? "" : "go")]),
-      h("form", { class: "stack", onsubmit: press(() => start("apply", link.value)) },
-        h("div", {}, h("div", { class: "label" }, "Or start from the link of one job"),
-          h("div", { class: "paste" }, link, h("button", {}, "Open")))),
-      run.lines.length ? h("div", {}, h("div", { class: "label" }, "Last run"), log) : null);
+        ? "Only these are searched for and listed." : "Nothing is ticked, so every kind is searched for and listed.")));
   }
 
   /** Also decides which of the jobs found before are listed. */
-  async function chooseKinds() {
-    const boxes = [...now.querySelectorAll(".types input")];
+  async function chooseKinds(event) {
+    const { value } = event.target;
+    const boxes = [...kinds.querySelectorAll("input")];
     const types = boxes.filter((box) => box.checked).map((box) => box.value);
     boxes.forEach((box) => { box.disabled = true; });
-    try { info = await api("PUT", "/job-types", { types }); } finally { shown = ""; drawSide(); draw(); }
-    now.querySelector(".types input").focus();
+    try { info = await api("PUT", "/job-types", { types }); } finally { drawKinds(); drawSide(); draw(); }
+    kinds.querySelector(`input[value="${value}"]`).focus();
   }
 
   function drawBusy() {
@@ -203,30 +282,44 @@ async function todayPage() {
       await api("POST", "/run/answer", { question: question.id, answer: text });
       await refreshRun();
     };
-    now.className = question ? "card now waiting" : "card now";
     const stop = button(run.stopping ? "Stopping" : "Stop", async () => { await api("POST", "/run/stop"); await refreshRun(); });
     if (run.stopping) stop.disabled = true;
-    fill(now, 
-      h("div", { class: "row spread" },
-        h("div", { class: "row" }, !question && h("span", { class: "pulse" }), h("h2", {}, question ? "Your turn" : TASKS[run.task])),
-        stop),
-      ...(question ? [
-        h("p", { class: "question" }, question.text),
+    fill(top, h("div", { class: "row spread" }, h("h1", {}, question ? "Your turn" : TASKS[run.task]), stop),
+      question ? h("div", { class: "ask" }, h("p", { class: "question" }, question.text),
         h("div", { class: "row choices" }, question.choices.length
           ? question.choices.map((choice, n) => button(CHOICES[choice] ?? choice, answer(choice), n ? "" : "go"))
-          : button("Done, continue", answer(""), "go")),
-      ] : [h("p", { class: "soft" }, run.task === "replies" ? "This takes some seconds. Nothing in your mail is changed."
-        : "Leave the browser window open. You will be asked here when you are needed.")]),
-      log);
+          : button("Done, continue", answer(""), "go")))
+        : h("p", { class: "soft" }, run.task === "replies" ? "This takes some seconds. Nothing in your mail is changed."
+          : "Leave the browser window open. You will be asked here when you are needed."));
   }
 
   function draw() {
-    const key = `${run.state} ${run.question?.id} ${run.stopping} ${run.task} ${info.waiting} ${info.unchecked}`;
-    setup.hidden = run.state !== "IDLE" || setup.children.length < 2;
-    // An unfinished link must not be lost, so the panel is only drawn again when something changed.
-    if (key !== shown) { shown = key; run.state === "IDLE" ? drawIdle() : drawBusy(); }
+    const { counts } = info;
+    const review = counts.AWAITING_REVIEW ?? 0;
+    const isIdle = run.state === "IDLE";
+    const key = JSON.stringify([run.state, run.question?.id, run.stopping, run.task, info.waiting, info.unchecked, info.prepared, counts]);
+    setup.hidden = !isIdle || setup.children.length < 2;
+    more.hidden = !isIdle;
+    if (key !== shown) { // the buttons must not be replaced while somebody presses them
+      shown = key;
+      now.className = run.question ? "now waiting" : "now";
+      isIdle ? drawIdle() : drawBusy();
+      const next = info.waiting ? (info.prepared ? 2 : 1) : info.unchecked ? 0 : review ? 3 : -1;
+      path.show([
+        { label: "To check", count: info.unchecked, view: "unchecked" }, { label: "Suit you", count: info.waiting, view: "waiting" },
+        { label: "Resume ready", count: info.prepared, view: "waiting" }, { label: "To confirm", count: review, view: "review" },
+        { label: "Applied", count: counts.APPLIED ?? 0, view: "applied" },
+      ], isIdle ? next : -1, run.state === "RUNNING" ? WORKS_TOWARDS[run.task] ?? -1 : -1);
+      history.firstChild.textContent = isIdle ? "What the last run did" : "Everything it did so far";
+      history.open = Boolean(run.question); // what was said before helps to answer
+    }
+    const lines = run.lines.join("\n").trim();
+    history.hidden = !lines;
+    latest.hidden = isIdle || Boolean(run.question);
+    const last = lines.split("\n").pop().trim() || "Starting";
+    if (latest.textContent !== last) latest.textContent = last;
     const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-    log.textContent = run.lines.join("\n").trim() || "Starting";
+    if (log.textContent !== lines) log.textContent = lines;
     if (atEnd) log.scrollTop = log.scrollHeight;
   }
 
@@ -247,33 +340,26 @@ async function todayPage() {
 
   function drawSide() {
     const sites = info.portals.filter((p) => p.enabled);
-    const share = Math.min(100, info.ai_limit ? (100 * info.ai_spent) / info.ai_limit : 100);
-    const counts = info.counts;
-    fill(side, 
+    const started = sites.filter((site) => site.started_today > 0);
+    const total = started.reduce((sum, site) => sum + site.started_today, 0);
+    const meter = (name, text, part) => h("div", {}, h("div", { class: "row spread num" }, h("span", {}, name), h("span", { class: "soft" }, text)),
+      h("div", { class: "meter" }, part > 0 && bar(Math.min(100, 100 * part))));
+    const ofLimit = (site) => meter(portal(site.key), `${site.started_today} of ${site.daily_limit}`, site.daily_limit ? site.started_today / site.daily_limit : 0);
+    const others = sites.filter((site) => !site.started_today);
+    fill(side,
       h("section", { class: "card stack" }, h("h2", {}, "Today"),
-        h("div", { class: "seats" }, sites.map((site) => h("div", {},
-          h("div", { class: "row spread num" }, h("span", {}, portal(site.key)),
-            h("span", { class: "soft" }, `${site.started_today} of ${site.daily_limit} started`)),
-          site.daily_limit > 20
-            ? h("div", { class: "meter" }, site.started_today > 0 && bar(Math.min(100, (100 * site.started_today) / site.daily_limit)))
-            : h("div", { class: "slots" }, Array.from({ length: site.daily_limit },
-              (_, n) => h("i", { class: n < site.started_today ? "used" : "" })))))),
-        h("p", { class: "small soft" }, "Spread them over the day. Many in a few minutes can get an account paused."),
-        h("div", {}, h("div", { class: "row spread num" }, h("span", {}, "AI cost"),
-          h("span", { class: "soft" }, `$${info.ai_spent.toFixed(3)} of $${info.ai_limit.toFixed(2)}`)),
-          h("div", { class: "meter" }, share > 0 && bar(share)))),
+        h("div", { class: "row" }, h("span", { class: "big num" }, total), h("span", { class: "soft" }, total === 1 ? "application started" : "applications started")),
+        started.length > 0 && h("div", { class: "seats" }, started.map(ofLimit)),
+        meter("AI cost", `$${info.ai_spent.toFixed(3)} of $${info.ai_limit.toFixed(2)}`, info.ai_limit ? info.ai_spent / info.ai_limit : 1),
+        others.length > 0 && h("details", {}, h("summary", {}, "Daily limits"), h("dl", { class: "facts num stack" }, others.map((site) => [h("dt", {}, portal(site.key)), h("dd", {}, `up to ${site.daily_limit}`)])),
+          h("p", { class: "hint" }, "Spread them over the day. Many in a few minutes can get an account paused."))),
       (daily.time || daily.last) && h("section", { class: "card stack" }, h("h2", {}, "Daily search"),
         h("p", {}, daily.time ? `Every day at ${daily.time}.` : "Turned off."),
         daily.last && h("details", {}, h("summary", {}, `${daily.last.title}, ${ago(daily.last.ended_at)}`),
           h("pre", { class: "log" }, daily.last.lines.join("\n").trim())),
         daily.last?.has_problems && h("p", { class: "soft small" }, "Something needs you, for example a site where you must log in again. The report shows it.")),
-      h("section", { class: "card stack" }, h("h2", {}, "All time"),
-        h("dl", { class: "facts num" },
-          h("dt", {}, "Applied"), h("dd", {}, counts.APPLIED ?? 0),
-          h("dt", {}, "To confirm"), h("dd", {}, counts.AWAITING_REVIEW ? h("a", { href: "#jobs/review" }, counts.AWAITING_REVIEW) : 0),
-          h("dt", {}, "Not suitable"), h("dd", {}, (counts.SKIPPED_FILTER ?? 0) + (counts.SKIPPED_BY_USER ?? 0)))),
       h("section", { class: "card stack" }, h("h2", {}, "New here?"),
-        h("p", { class: "soft" }, "See how forms are filled, on a made-up application. Nothing is sent."),
+        h("p", { class: "soft small" }, "See how forms are filled, on a made-up application. Nothing is sent."),
         h("div", {}, button("Open the practice form", () => start("practice")))));
   }
 
@@ -299,23 +385,21 @@ async function todayPage() {
     drawSide(); drawNews();
   };
   const update = async (ended) => {
-    if (ended) { await refresh(); drawSetup(); shown = ""; }
+    if (ended) { await refresh(); drawSetup(); }
     draw();
   };
   // The daily search works outside this window, so look again when the user comes back.
   const lookAgain = async () => {
     if (run.state !== "IDLE") return;
     try {
-      const before = info.waiting + info.prepared;
       await refresh();
-      if (before !== info.waiting + info.prepared && run.state === "IDLE") shown = "";
       draw();
     } catch { /* shown when the user does something */ }
   };
-  drawSetup(); drawSide(); drawNews(); draw();
+  drawSetup(); drawKinds(); drawSide(); drawNews(); draw();
   run.listeners.add(update);
   window.addEventListener("focus", lookAgain);
-  return () => { run.listeners.delete(update); window.removeEventListener("focus", lookAgain); };
+  return () => { path.end(); run.listeners.delete(update); window.removeEventListener("focus", lookAgain); };
 }
 
 function bar(percent) {
@@ -374,15 +458,16 @@ async function jobsPage(chosen) {
   }
 
   const item = (job) => h("button", {
-    type: "button", class: "job", "data-id": job.id, "aria-current": String(job.id === current), onclick: press(() => show(job.id)),
+    type: "button", class: job.match ? "job matched" : "job", "data-id": job.id, "aria-current": String(job.id === current), onclick: press(() => show(job.id)),
   },
-  h("b", {}, job.title || "Job without a title"),
+  job.match && dial(job.match),
+  h("span", {}, h("b", {}, job.title || "Job without a title"),
   h("span", {}, [job.company, job.location].filter(Boolean).join(", ") || "Company not shown"),
   h("span", { class: "small soft" }, [
-    job.match && matchText(job.match), job.job_type, job.needs, job.portals.map(portal).join(", "),
+    job.job_type, job.needs, job.portals.map(portal).join(", "),
     ["waiting", "unchecked"].includes(kind) ? ago(job.posted_at) : (STANDINGS[job.standing] ?? REASONS[job.reason_code] ?? STATUSES[job.status]),
   ].filter(Boolean).join(" · ")),
-  job.doubt && h("span", { class: "small doubt" }, `Does not suit you: ${job.doubt.split(/(?<=\.) /)[0]}`));
+  job.doubt && h("span", { class: "small doubt" }, `Does not suit you: ${job.doubt.split(/(?<=\.) /)[0]}`)));
 
   const pager = (found) => h("div", { class: "row spread small soft pager" },
     h("span", { class: "num" }, plural(found.total, "job")),
@@ -417,14 +502,13 @@ async function jobsPage(chosen) {
       Experience: needs.experience.quote, Education: needs.education.quote, Notice: needs.notice.quote,
     }).map(([name, text]) => [h("dt", {}, name), h("dd", {}, text || "Not mentioned")]);
     fill(detail, 
-      h("div", {}, h("h2", {}, job.title || "Job without a title"),
-        h("p", {}, [job.company, job.location, job.work_mode, job.job_type].filter(Boolean).join(", "))),
+      h("div", { class: "title" }, !applied && dial(job.match, "large"), h("div", {}, h("h2", {}, job.title || "Job without a title"),
+        h("p", {}, [job.company, job.location, job.work_mode, job.job_type].filter(Boolean).join(", ")))),
       h("div", { class: "row" },
         h("span", { class: `badge ${applied ? "" : job.status === "AWAITING_REVIEW" ? "wait" : "no"}` }, STATUSES[job.status]),
         job.standing && h("span", { class: `badge ${standingClass(job.standing)}` }, STANDINGS[job.standing]),
-        !applied && h("span", { class: "badge" }, matchText(job.match)),
         h("span", { class: "small soft" }, `Posted ${ago(job.posted_at)}`)),
-      !applied && !job.reason_code && h("p", { class: "soft" }, job.match.why.join(" ")),
+      !applied && !job.reason_code && !job.doubt && h("p", { class: "soft" }, job.match.why.join(" ")),
       job.reason_code && h("p", { class: "why" }, h("b", {}, `${REASONS[job.reason_code] ?? job.reason_code}. `), job.reason_detail ?? ""),
       job.doubt && h("p", { class: "why" }, h("b", {}, "Does not suit you. "), job.doubt),
       !job.reason_code && job.status === "FAILED" && job.reason_detail && h("p", { class: "why" }, job.reason_detail),
@@ -540,6 +624,17 @@ async function insightsPage() {
     found.left_out.length > 0 && h("section", { class: "card stack" }, h("h2", {}, "Why jobs were left out"),
       h("dl", { class: "facts num" }, found.left_out.map(([reason, jobs]) => [h("dt", {}, REASONS[reason] ?? reason), h("dd", {}, jobs)])),
       h("p", { class: "soft small" }, "If a reason surprises you, change it in ", h("a", { href: "#settings" }, "Settings"), ".")));
+}
+
+/** A long page, with the names of its parts beside it. */
+function parted(sections, ...after) {
+  const shown = sections.filter(Boolean);
+  const links = shown.map((section) => h("button", { type: "button", onclick: () => section.scrollIntoView({ block: "start" }) }, section.querySelector("h2").textContent));
+  const watch = new IntersectionObserver((seen) => seen.forEach(({ target, isIntersecting }) => {
+    if (isIntersecting) links.forEach((link, n) => { if (shown[n] === target) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current"); });
+  }), { rootMargin: "-15% 0px -75%" });
+  shown.forEach((section) => watch.observe(section));
+  return h("div", { class: "parted" }, h("div", { class: "parts", role: "navigation", "aria-label": "On this page" }, links), h("div", { class: "stack" }, shown, after));
 }
 
 /** Edits a list of similar things, such as projects. `row` makes the fields of one of them. */
@@ -721,17 +816,16 @@ function siteLoginCard(login, info) {
 async function accountsPage() {
   const [info, login, ai] = await Promise.all([api("GET", "/overview"), api("GET", "/site-login"), api("GET", "/ai")]);
   const password = h("input", { type: "password", autocomplete: "off", "aria-label": "Gmail app password", required: true });
-  const site = (p) => h("section", { class: "card stack" },
-    h("div", { class: "row spread" }, h("h2", {}, portal(p.key)),
-      h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, p.logged_in ? "Logged in" : "Not logged in")),
-    h("p", { class: "soft small" }, p.logged_in ? "Log in again only if the site logged you out."
-      : login.saved ? "JobCopilot logs in with your saved login. If the site wants something else, you do that in the window."
-        : "A browser window opens with the site's own login page. Log in there with your email, not with Google."),
-    h("div", {}, button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in ? "" : "go")));
+  const site = (p) => h("div", { class: "row spread site" },
+    h("div", {}, h("h3", {}, portal(p.key)), h("span", { class: `badge ${p.logged_in ? "" : "no"}` }, p.logged_in ? "Logged in" : "Not logged in")),
+    button(p.logged_in ? "Log in again" : "Log in", () => start("login", p.key), p.logged_in ? "quiet" : ""));
   fill(view, 
     head("Accounts", "Logins are encrypted and can only be read by your Windows user on this computer."),
-    siteLoginCard(login, info),
-    h("div", { class: "accounts" }, info.portals.map(site),
+    parted([siteLoginCard(login, info),
+      h("section", { class: "card stack" }, h("h2", {}, "Job sites"),
+        h("p", { class: "soft" }, login.saved ? "JobCopilot logs in with your saved login. If a site wants something else, you do that in the window that opens."
+          : "A browser window opens with the site's own login page. Log in there with your email, not with Google."),
+        h("div", { class: "sites" }, info.portals.map(site))),
       h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Gmail"),
         h("span", { class: `badge ${info.gmail ? "" : "no"}` }, info.gmail ? "Connected" : "Optional")),
       h("p", { class: "soft small" }, "Puts emails in your drafts, which you send. Also looks for answers: only emails that name a company you applied to are read, on this computer, and they stay unread. While a site waits for a code it sent you, the newest emails are looked at too."),
@@ -741,8 +835,8 @@ async function accountsPage() {
       }) },
       h("label", {}, h("b", {}, "App password for ", info.email), password),
       h("p", { class: "hint" }, "16 letters from ", h("a", { href: "https://myaccount.google.com/apppasswords", target: "_blank", rel: "noopener noreferrer" }, "Google's app password page"), ". Not your normal password."),
-      h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect"))))),
-    aiCard(ai, info));
+      h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect")))),
+      aiCard(ai, info)]));
 }
 
 const AI_TASKS = {
@@ -864,12 +958,12 @@ async function settingsPage() {
     toast("Saved. Jobs skipped earlier are checked again if they might fit now.");
   }) },
   head("Settings", "These decide which jobs are kept and what is filled in for you."),
-  group("Jobs you want",
+  parted([group("Jobs you want",
     tags(config, "job_titles", "Roles"),
     tags(config, "preferred_locations", "Cities", "Leave empty to accept every city."),
-    h("div", { class: "wide" }, h("div", { class: "label" }, "Work mode"), h("div", { class: "row checks" },
+    h("div", { class: "wide" }, h("div", { class: "label" }, "Work mode"), h("div", { class: "row pills" },
       ["Remote", "Hybrid", "Onsite"].map((mode) => check(mode, config.work_modes.includes(mode), toggle(config.work_modes, mode))))),
-    h("div", { class: "wide" }, h("div", { class: "label" }, "Kinds of jobs"), h("div", { class: "row checks" },
+    h("div", { class: "wide" }, h("div", { class: "label" }, "Kinds of jobs"), h("div", { class: "row pills" },
       info.job_types.map(({ name }) => check(name, config.job_types.includes(name), toggle(config.job_types, name)))),
       h("p", { class: "hint" }, "Tick none to look for every kind. The Today page has the same boxes, for each search.")),
     number(config, "posted_within_hours", "Posted within (hours)", "Older jobs are always skipped.", { min: "1" }),
@@ -920,8 +1014,8 @@ async function settingsPage() {
     number(config, "forms_at_once", "Forms filled side by side", "For jobs on company sites that have a finished resume. 1 means one by one.", { required: true, min: "1" }),
     h("label", {}, h("b", {}, "AI limit per day ($)"), h("input", { type: "number", min: "0", step: "0.1", required: true, value: Number(config.daily_ai_budget_usd),
       onchange: (event) => { config.daily_ai_budget_usd = event.target.value; } }), h("p", { class: "hint" }, "Work stops when it is reached."))),
-  group("Sites", h("p", { class: "wide soft" }, "Find new jobs looks on the sites you tick here."), h("div", { class: "wide row checks" }, info.portals.map(({ key }) => check(portal(key), config.enabled_portals.includes(key), toggle(config.enabled_portals, key))))),
-  h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings"))));
+  group("Sites", h("p", { class: "wide soft" }, "Find new jobs looks on the sites you tick here."), h("div", { class: "wide row pills" }, info.portals.map(({ key }) => check(portal(key), config.enabled_portals.includes(key), toggle(config.enabled_portals, key)))))],
+  h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings")))));
 }
 
 /** After an update, the copy that is running still has the old code until it is started again. */
@@ -963,11 +1057,13 @@ async function draw() {
   });
   scrollTo(0, 0);
   showUpdate();
+  view.setAttribute("aria-busy", "true");
   try {
     leave = await PAGES[page](detail);
   } catch (error) {
     fill(view, h("section", { class: "card empty" }, h("h2", {}, "This page could not be loaded"), h("p", {}, error.message), button("Try again", open)));
   }
+  view.removeAttribute("aria-busy");
 }
 
 addEventListener("hashchange", open);
