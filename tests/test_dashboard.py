@@ -1,6 +1,7 @@
 """The dashboard's server: who may use it, what it does, and the page in a real browser."""
 
 import json
+import re
 import socket
 import subprocess
 import threading
@@ -229,6 +230,24 @@ def test_a_letter_can_be_changed_and_forgotten(
     assert client.get("/api/jobs/1/letter.pdf").content == b"%PDF-1.4"
     assert client.delete("/api/jobs/1/letter").json()["letter"] is None
     assert client.put("/api/jobs/99/letter", json={"text": "x"}).status_code == 404
+
+
+def test_the_job_that_was_clicked_stays_open(address: tuple[str, Runner], browser: Browser) -> None:
+    """The first job of a list is opened by itself, and its answer can come after the click."""
+    url, _ = address
+    page = browser.new_page()
+    held: list[Route] = []
+    page.goto(f"{url}/?token=launch")
+    page.route(re.compile(r"/api/jobs/(?!3$)\d+$"), lambda route: held.append(route))
+    page.goto(f"{url}/#jobs/unchecked")
+    page.get_by_role("button", name="onerror").click()
+    expect(page.locator(".detail h2").first).to_contain_text("onerror")
+    assert held
+    for route in held:
+        route.continue_()
+    page.wait_for_timeout(500)
+    expect(page.locator(".detail h2").first).to_contain_text("onerror")
+    page.close()
 
 
 def test_letter_and_interview_sheet_on_the_page(

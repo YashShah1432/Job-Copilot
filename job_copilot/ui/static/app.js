@@ -325,6 +325,7 @@ async function jobsPage(chosen) {
   let kind = VIEWS[chosen] ? chosen : "waiting";
   let page = 1;
   let current = null;
+  let asked = 0; // counts what was opened, since answers can come in another order
   const search = h("input", { type: "search", placeholder: "Company, role or city", "aria-label": "Search jobs" });
   const tabs = h("div", { class: "tabs" });
   const list = h("div", { class: "card list" });
@@ -382,7 +383,9 @@ async function jobsPage(chosen) {
 
   /** `part` is what to open, such as the letter that was just written. */
   async function show(id, part) {
+    const mine = ++asked;
     const job = await api("GET", `/jobs/${id}`);
+    if (mine !== asked) return; // another job was opened meanwhile
     current = id;
     list.querySelectorAll(".job").forEach((row) => row.setAttribute("aria-current", String(Number(row.dataset.id) === id)));
     const decide = (decision, question) => async () => {
