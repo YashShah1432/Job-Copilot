@@ -35,8 +35,10 @@ from job_copilot.core.filters import (
     Reason,
     check_listing,
     check_search_result,
+    is_other_type,
     title_words,
 )
+from job_copilot.core.job_types import as_text
 from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, external_id_from_url
 from job_copilot.core.jobs import JobPosting, JobStore
 from job_copilot.core.match_score import best_first
@@ -129,11 +131,16 @@ def _search(
     skipped: Counter[str] = Counter()
     new = 0
     say(f"\nSearching {portal}")
+    if config.job_types:
+        say(f"  only {as_text(config.job_types)}")
     chosen = store.titles_to_search(portal, titles, config.max_searches_per_run)
     if search.has_every_title:
         chosen = [EVERY_TITLE]
-    for title in chosen:
-        address = search.address(title, config, profile)
+    pages = [(title, search.address(title, config, profile)) for title in chosen]
+    if search.more:
+        more = [(title, search.more(title, config, profile)) for title in chosen]
+        pages += [(title, address) for title, address in more if address]
+    for title, address in pages:
         if address in visited:  # on some sites similar titles share a page
             store.mark_searched(portal, title)
             continue
@@ -269,6 +276,7 @@ def _listing(posting: JobPosting) -> Listing:
         posting.location,
         posting.work_mode,
         posting.posted_at,
+        posting.job_type,
     )
 
 
@@ -335,7 +343,7 @@ def oldest_allowed(config: Config) -> dict[str, datetime]:
 
 def show_waiting(store: JobStore, config: Config, profile: Profile) -> None:
     rows = store.waiting(filter_hash(config, profile), oldest_allowed(config))
-    jobs = {row["id"]: row for row in rows}
+    jobs = {row["id"]: row for row in rows if not is_other_type(row, config)}
     say(f"\n{len(jobs)} job(s) waiting, the best match first.")
     rated = best_first(jobs.values(), config, profile)
     for job, found in rated[:MAX_SHOWN]:

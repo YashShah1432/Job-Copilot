@@ -5,7 +5,7 @@ import pytest
 
 from job_copilot.core import database
 from job_copilot.core.database import open_database, transaction
-from job_copilot.core.jobs import JobPosting, JobStore
+from job_copilot.core.jobs import JobStore
 
 
 def test_reopening_keeps_data(db_path: Path) -> None:
@@ -43,10 +43,16 @@ def test_an_older_database_is_brought_up_to_date(
     with monkeypatch.context() as older:
         older.setattr(database, "MIGRATIONS", database.MIGRATIONS[:2])
         conn = open_database(db_path)
-    job_id = JobStore(conn).record(JobPosting(portal="naukri", url="https://naukri.com/1")).job_id
-    conn.execute("UPDATE jobs SET posted_at = '2026-12-23'")
+    conn.execute(
+        "INSERT INTO jobs (company, title, location, company_norm, title_norm, location_norm,"
+        " posted_at, status, created_at, updated_at)"
+        " VALUES ('Acme', 'Engineer', '', 'acme', 'engineer', '', '2026-12-23', 'DISCOVERED',"
+        " 'now', 'now')"
+    )
     conn.close()
     conn = open_database(db_path)
+    job_id = conn.execute("SELECT id FROM jobs").fetchone()[0]
+    assert JobStore(conn).get(job_id)["job_type"] is None
     assert JobStore(conn).get(job_id)["posted_at"] == "2026-12-23T00:00:00+00:00"
     assert conn.execute("SELECT count(*) FROM replies").fetchone()[0] == 0
     conn.close()

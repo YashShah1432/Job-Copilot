@@ -81,7 +81,9 @@ def saved_verdict(job: sqlite3.Row, config: Config, profile: Profile) -> Verdict
     """
     if CLOSED_MEANWHILE in (job["notes"] or "").splitlines():
         return Verdict(Reason.CLOSED, CLOSED_MEANWHILE)
-    listing = Listing(job["company"], job["title"], job["location"], job["work_mode"])
+    listing = Listing(
+        job["company"], job["title"], job["location"], job["work_mode"], job_type=job["job_type"]
+    )
     text = job["jd_text"] or ""
     verdict = _free_checks(listing, text, config)
     needs = _load_requirements(job["requirements_json"])
@@ -121,6 +123,7 @@ class JobVerifier:
             location=job["location"],
             work_mode=job["work_mode"],
             posted_at=datetime.fromisoformat(job["posted_at"]) if job["posted_at"] else None,
+            job_type=job["job_type"],
         )
 
     def _config_for(self, job_id: int) -> Config:

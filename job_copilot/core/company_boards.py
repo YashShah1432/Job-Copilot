@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import httpx2
 
+from job_copilot.core.job_types import as_text, types_named
 from job_copilot.core.job_url import identify_site
 from job_copilot.core.jobs import CITY_ALIASES, JobPosting
 from job_copilot.core.text import contains_phrase, html_to_text, normalise
@@ -283,6 +284,7 @@ def _lever(board: Board, job: dict[str, Any]) -> Opening:
         title=job.get("text"),
         location=_places(places, job.get("country")),
         mode=job.get("workplaceType"),
+        kind=groups.get("commitment"),
         published=datetime.fromtimestamp(created / 1000, UTC).isoformat() if created else None,
         description="\n\n".join(filter(None, map(html_to_text, text))),
     )
@@ -299,6 +301,7 @@ def _ashby(board: Board, job: dict[str, Any]) -> Opening:
         title=job.get("title"),
         location=_places(places),
         mode=job.get("workplaceType") or ("Remote" if job.get("isRemote") else None),
+        kind=job.get("employmentType"),
         published=job.get("publishedAt"),
         description=html_to_text(str(job.get("descriptionHtml") or "")),
     )
@@ -331,6 +334,7 @@ def _read_smartrecruiters(board: Board, http: httpx2.Client) -> list[Opening]:
                     title=job.get("name"),
                     location=", ".join(filter(None, [place.get("city"), "India"])),
                     mode=smartrecruiters_mode(place),
+                    kind=(job.get("typeOfEmployment") or {}).get("label"),
                     published=job.get("releasedDate"),
                 )
             )
@@ -349,6 +353,7 @@ def _opening(
     location: object,
     published: object,
     mode: str | None = None,
+    kind: object = None,
     description: str = "",
 ) -> Opening:
     modes = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "Onsite", "on site": "Onsite"}
@@ -360,6 +365,7 @@ def _opening(
         title=str(title or ""),
         location=str(location or ""),
         work_mode=modes.get(normalise(mode or "")),
+        job_type=as_text(types_named(kind)),
     )
     return Opening(posting, _moment(published), description)
 

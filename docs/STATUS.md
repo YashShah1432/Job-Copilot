@@ -194,6 +194,9 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-31: **Kinds of jobs can be ticked** on the Today page and in the settings: full-time, internship, contract,
+  part-time, temporary, freelance. Only those are searched for, listed and prepared; none ticked means every kind. The
+  database has a new column for it (version 8). Tried on 381 known jobs without a wrong hit, and on six real postings.
 - 2026-12-31: **Workday's login and sign-up are told apart where a link leads from one to the other.** The user's second
   test at Medline got to the login form behind "Sign in with email", but an unseen "Submit" lies over its button, so the
   "Create Account" link below counted as the button: the login was typed and then the link pressed. No account was made,

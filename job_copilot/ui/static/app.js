@@ -16,7 +16,7 @@ const REASONS = {
   BLACKLISTED_COMPANY: "Company you excluded", SENIORITY_TAG: "Senior role", TITLE_MISMATCH: "Different role",
   TOO_OLD: "Posted too long ago", EXCLUDED_KEYWORD: "Has a word you excluded", EXPERIENCE_MISMATCH: "Experience",
   EDUCATION_MISMATCH: "Education", WORK_MODE_MISMATCH: "Work mode", LOCATION_MISMATCH: "Location",
-  AUTHORISATION_MISMATCH: "Work permit", NOTICE_MISMATCH: "Notice period", PAY_MISMATCH: "Pay too low", SKILLS_MISMATCH: "Missing skills",
+  AUTHORISATION_MISMATCH: "Work permit", NOTICE_MISMATCH: "Notice period", PAY_MISMATCH: "Pay too low", JOB_TYPE_MISMATCH: "Other kind of job", SKILLS_MISMATCH: "Missing skills",
   NO_DESCRIPTION: "No description", NOTHING_STATED: "Says nothing about what it needs", LOW_MATCH: "Match too low", CLOSED: "Closed",
 };
 const STANDINGS = {
@@ -164,6 +164,11 @@ async function todayPage() {
     const go = () => start("next");
     const check = () => start("check");
     const later = info.unchecked > 0;
+    const kinds = h("fieldset", { class: "types" }, h("legend", { class: "label" }, "Kinds of jobs"),
+      h("div", { class: "row checks" }, info.job_types.map(({ name, chosen }) => h("label", { class: "check" },
+        h("input", { type: "checkbox", value: name, checked: chosen, onchange: press(chooseKinds) }), name))),
+      h("p", { class: "soft small" }, info.job_types.some((kind) => kind.chosen)
+        ? "Only these are searched for and listed." : "Nothing is ticked, so every kind is searched for and listed."));
     now.className = "card now";
     fill(now, 
       h("h1", {}, ready ? `${plural(info.waiting, "new job")} ${info.waiting === 1 ? "is" : "are"} waiting for you`
@@ -173,6 +178,7 @@ async function todayPage() {
         : later ? "JobCopilot has not read yet what they ask for. It then shows you only the ones that suit you."
           : "Look for new jobs that fit your roles, cities and age limit."),
       ready && later && h("p", { class: "soft small" }, `${plural(info.unchecked, "more job")} not checked yet, so not counted here.`),
+      kinds,
       h("div", { class: "row choices" }, ready
         ? [button("Start applying", go, "go"), info.prepared < info.waiting && button("Prepare resumes", () => start("prepare")), later && button("Check the others", check), button("Find new jobs", find)]
         : [later && button("Check them now", check, "go"), button("Find new jobs", find, later ? "" : "go")]),
@@ -180,6 +186,15 @@ async function todayPage() {
         h("div", {}, h("div", { class: "label" }, "Or start from the link of one job"),
           h("div", { class: "paste" }, link, h("button", {}, "Open")))),
       run.lines.length ? h("div", {}, h("div", { class: "label" }, "Last run"), log) : null);
+  }
+
+  /** Also decides which of the jobs found before are listed. */
+  async function chooseKinds() {
+    const boxes = [...now.querySelectorAll(".types input")];
+    const types = boxes.filter((box) => box.checked).map((box) => box.value);
+    boxes.forEach((box) => { box.disabled = true; });
+    try { info = await api("PUT", "/job-types", { types }); } finally { shown = ""; drawSide(); draw(); }
+    now.querySelector(".types input").focus();
   }
 
   function drawBusy() {
@@ -364,7 +379,7 @@ async function jobsPage(chosen) {
   h("b", {}, job.title || "Job without a title"),
   h("span", {}, [job.company, job.location].filter(Boolean).join(", ") || "Company not shown"),
   h("span", { class: "small soft" }, [
-    job.match && matchText(job.match), job.needs, job.portals.map(portal).join(", "),
+    job.match && matchText(job.match), job.job_type, job.needs, job.portals.map(portal).join(", "),
     ["waiting", "unchecked"].includes(kind) ? ago(job.posted_at) : (STANDINGS[job.standing] ?? REASONS[job.reason_code] ?? STATUSES[job.status]),
   ].filter(Boolean).join(" · ")),
   job.doubt && h("span", { class: "small doubt" }, `Does not suit you: ${job.doubt.split(/(?<=\.) /)[0]}`));
@@ -403,7 +418,7 @@ async function jobsPage(chosen) {
     }).map(([name, text]) => [h("dt", {}, name), h("dd", {}, text || "Not mentioned")]);
     fill(detail, 
       h("div", {}, h("h2", {}, job.title || "Job without a title"),
-        h("p", {}, [job.company, job.location, job.work_mode].filter(Boolean).join(", "))),
+        h("p", {}, [job.company, job.location, job.work_mode, job.job_type].filter(Boolean).join(", "))),
       h("div", { class: "row" },
         h("span", { class: `badge ${applied ? "" : job.status === "AWAITING_REVIEW" ? "wait" : "no"}` }, STATUSES[job.status]),
         job.standing && h("span", { class: `badge ${standingClass(job.standing)}` }, STANDINGS[job.standing]),
@@ -854,6 +869,9 @@ async function settingsPage() {
     tags(config, "preferred_locations", "Cities", "Leave empty to accept every city."),
     h("div", { class: "wide" }, h("div", { class: "label" }, "Work mode"), h("div", { class: "row checks" },
       ["Remote", "Hybrid", "Onsite"].map((mode) => check(mode, config.work_modes.includes(mode), toggle(config.work_modes, mode))))),
+    h("div", { class: "wide" }, h("div", { class: "label" }, "Kinds of jobs"), h("div", { class: "row checks" },
+      info.job_types.map(({ name }) => check(name, config.job_types.includes(name), toggle(config.job_types, name)))),
+      h("p", { class: "hint" }, "Tick none to look for every kind. The Today page has the same boxes, for each search.")),
     number(config, "posted_within_hours", "Posted within (hours)", "Older jobs are always skipped.", { min: "1" }),
     h("details", { class: "wide" }, h("summary", {}, "A different limit for some sites"),
       h("div", { class: "stack" },

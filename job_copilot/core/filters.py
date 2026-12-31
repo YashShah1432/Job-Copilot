@@ -1,10 +1,14 @@
 """Decide whether a job suits the user. Unknown values never cause a skip."""
 
 import re
+import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import Any
 
+from job_copilot.core.job_types import JobType, as_text, job_types
 from job_copilot.core.jobs import CITY_ALIASES, normalise_company, normalise_location
 from job_copilot.core.pay import find_pay
 from job_copilot.core.requirements import (
@@ -33,6 +37,7 @@ class Reason(StrEnum):
     LOCATION_MISMATCH = "LOCATION_MISMATCH"
     AUTHORISATION_MISMATCH = "AUTHORISATION_MISMATCH"
     NOTICE_MISMATCH = "NOTICE_MISMATCH"
+    JOB_TYPE_MISMATCH = "JOB_TYPE_MISMATCH"
     PAY_MISMATCH = "PAY_MISMATCH"
     SKILLS_MISMATCH = "SKILLS_MISMATCH"
     NO_DESCRIPTION = "NO_DESCRIPTION"
@@ -50,6 +55,7 @@ class Listing:
     location: str = ""
     work_mode: str | None = None
     posted_at: datetime | None = None
+    job_type: str | None = None
 
 
 @dataclass
@@ -144,6 +150,7 @@ def check_listing(listing: Listing, jd_text: str, config: Config, now: datetime)
         _check_company(listing.company, config)
         _check_title(listing.title, config)
         _check_age(listing.posted_at, config, now)
+        _check_type(listing, jd_text, config)
         _check_keywords(f"{listing.title}\n{jd_text}", config)
         _check_pay(jd_text, config)
     except _Mismatch as mismatch:
@@ -206,7 +213,13 @@ def _check_title(title: str, config: Config) -> None:
         raise _Mismatch(Reason.EXPERIENCE_MISMATCH, f'"{title}" asks for {years[0].strip()}.')
 
     words = title_words(title)
-    if config.job_titles and not any(title_words(target) <= words for target in config.job_titles):
+    targets = [title_words(target) for target in config.job_titles]
+    if JobType.INTERNSHIP in config.job_types and job_types(title, None, "") == [
+        JobType.INTERNSHIP
+    ]:
+        # "Machine Learning Intern" is what an engineer for machine learning looks for then.
+        targets += [target - {"engineer"} for target in targets if len(target) > 1]
+    if targets and not any(target <= words for target in targets):
         raise _Mismatch(Reason.TITLE_MISMATCH, f'"{title}" matches none of your job titles.')
 
 
@@ -220,6 +233,23 @@ def _check_age(posted_at: datetime | None, config: Config, now: datetime) -> Non
     limit = config.posted_within_hours
     if posted_at and limit is not None and now - posted_at >= timedelta(hours=limit):
         raise _Mismatch(Reason.TOO_OLD, f"Posted over {limit} hours ago.")
+
+
+def _check_type(listing: Listing, jd_text: str, config: Config) -> None:
+    found = job_types(listing.title, listing.job_type, jd_text)
+    if found and config.job_types and not set(found) & set(config.job_types):
+        raise _Mismatch(
+            Reason.JOB_TYPE_MISMATCH,
+            f"The job type is {as_text(found)}; you look for {as_text(config.job_types)}.",
+        )
+
+
+def is_other_type(job: Mapping[str, Any] | sqlite3.Row, config: Config) -> bool:
+    """Whether a job is known to be of a type that the user does not look for now."""
+    if not config.job_types:
+        return False
+    found = job_types(job["title"], job["job_type"], job["jd_text"] or "")
+    return bool(found) and not set(found) & set(config.job_types)
 
 
 def _check_keywords(text: str, config: Config) -> None:

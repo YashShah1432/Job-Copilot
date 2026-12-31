@@ -53,10 +53,11 @@ from job_copilot.core.documents import (
     load_document,
     save_document,
 )
-from job_copilot.core.filters import Verdict
+from job_copilot.core.filters import Verdict, is_other_type
 from job_copilot.core.health import code_state
 from job_copilot.core.insights import insights
 from job_copilot.core.job_list import VIEWS, export_csv, job_details, list_jobs
+from job_copilot.core.job_types import JobType
 from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.match_score import Match, best_first, match, needs_in_short
@@ -142,6 +143,10 @@ class AnswerText(BaseModel):
 
 class Company(BaseModel):
     text: str = Field(min_length=2, max_length=300)
+
+
+class ChosenTypes(BaseModel):
+    types: list[JobType]
 
 
 class DailyTime(BaseModel):
@@ -238,6 +243,7 @@ def overview() -> dict[str, Any]:
             "unconfirmed": [job.company for job in resume.unconfirmed] if resume else [],
             "new_versions": len(load_versions(data_dir).unconfirmed),
             "has_titles": bool(config.job_titles),
+            "job_types": [{"name": t, "chosen": t in config.job_types} for t in JobType],
             "ai_ready": _works(lambda: load_ai_settings(data_dir)),
             "gmail": _works(lambda: load_gmail_account(data_dir, "")),
             "counts": store.count_by_status(),
@@ -268,16 +274,23 @@ def _waiting(
     """The jobs whose description was read and suits the user, and those not read yet."""
     current_hash = filter_hash(config, _profile())
     rows = JobStore(conn).waiting(current_hash, oldest_allowed(config))
+    rows = [row for row in rows if not is_other_type(row, config)]
     checked = {row["id"]: row for row in rows if is_checked(row, current_hash)}
     return checked, {row["id"]: row for row in rows if row["id"] not in checked}
 
 
 def _doubts(conn: sqlite3.Connection, config: Config) -> dict[int, Verdict]:
     """The started applications to jobs that do not suit the user, and why not."""
+    config = _for_started(config)
     query = "SELECT * FROM jobs WHERE status = ?"
     rows = conn.execute(query, (JobStatus.AWAITING_REVIEW,)).fetchall()
     verdicts = {row["id"]: saved_verdict(row, config, _profile()) for row in rows}
     return {job_id: verdict for job_id, verdict in verdicts.items() if not verdict.passed}
+
+
+def _for_started(config: Config) -> Config:
+    """The kinds of jobs are chosen for the next search, so they say nothing of a started one."""
+    return config.model_copy(update={"job_types": []})
 
 
 def _with_match(details: dict[str, Any], found: Match) -> dict[str, Any]:
@@ -412,7 +425,9 @@ def job(job_id: int) -> dict[str, Any]:
         details = job_details(conn, job_id)
         row = JobStore(conn).get(job_id)
         if row["status"] == JobStatus.AWAITING_REVIEW:
-            details["doubt"] = saved_verdict(row, _config(), _profile()).detail or None
+            details["doubt"] = (
+                saved_verdict(row, _for_started(_config()), _profile()).detail or None
+            )
         return _with_match(details, match(row, _config(), _profile()))
 
 
@@ -544,6 +559,16 @@ def write_config(config: Config) -> Config:
     save_settings(get_user_data_dir() / "config.json", config)
     judge_again()
     return config
+
+
+@router.put("/job-types")
+def choose_job_types(chosen: ChosenTypes) -> dict[str, Any]:
+    """Look only for these kinds of jobs from now on, or for every kind if there is none."""
+    config = _config()
+    config.job_types = [kind for kind in JobType if kind in chosen.types]
+    write_config(config)
+    judge_again()
+    return overview()
 
 
 @router.get("/daily")

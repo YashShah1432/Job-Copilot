@@ -12,6 +12,7 @@ from playwright.sync_api import Error, Page
 
 from job_copilot.automation.job_page import posted_time
 from job_copilot.core.filters import work_mode
+from job_copilot.core.job_types import JobType, as_text, types_named
 from job_copilot.core.jobs import JobPosting
 from job_copilot.core.settings import Config, Profile
 from job_copilot.core.text import normalise
@@ -37,16 +38,44 @@ class SearchPage:
     dated_by_number: bool = False
     # One page lists the new jobs of every title, so one visit is enough.
     has_every_title: bool = False
+    # A second page for the same title, where the site keeps some kinds of jobs apart.
+    more: Callable[[str, Config, Profile], str | None] | None = None
+
+
+# LinkedIn and Indeed can be asked for some kinds of jobs. LinkedIn has no word for freelance.
+_LINKEDIN_TYPES = {
+    JobType.FULL_TIME: "F",
+    JobType.INTERNSHIP: "I",
+    JobType.CONTRACT: "C",
+    JobType.PART_TIME: "P",
+    JobType.TEMPORARY: "T",
+    JobType.FREELANCE: "C",
+}
+_INDEED_TYPES = {
+    JobType.FULL_TIME: "fulltime",
+    JobType.INTERNSHIP: "internship",
+    JobType.CONTRACT: "contract",
+    JobType.PART_TIME: "parttime",
+    JobType.TEMPORARY: "temporary",
+}
+
+
+def _with_kind(title: str, config: Config) -> str:
+    """What to search for on a site that has no filter for internships."""
+    return f"{title} Intern" if config.job_types == [JobType.INTERNSHIP] else title
 
 
 def _linkedin_address(title: str, config: Config, _: Profile) -> str:
     query = {"keywords": title, "location": "India", "sortBy": "DD"}
     if config.posted_within_hours is not None:
         query["f_TPR"] = f"r{config.posted_within_hours * 3600}"
+    if config.job_types:
+        query["f_JT"] = ",".join(dict.fromkeys(_LINKEDIN_TYPES[t] for t in config.job_types))
     return f"https://www.linkedin.com/jobs/search/?{urlencode(query, quote_via=quote)}"
 
 
 def _naukri_address(title: str, config: Config, profile: Profile) -> str:
+    title = _with_kind(title, config)
     # Naukri ignores every filter unless the path matches the title.
     path = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
     query = {"k": title.lower()}
@@ -59,7 +88,7 @@ def _naukri_address(title: str, config: Config, profile: Profile) -> str:
 
 
 def _hirist_address(title: str, config: Config, profile: Profile) -> str:
-    words = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    words = re.sub(r"[^a-z0-9]+", "-", _with_kind(title, config).lower()).strip("-")
     query = {"query": words}
     if profile.years_experience is not None:
         # Jobs that ask for at most this many years.
@@ -87,6 +116,9 @@ def _indeed_address(title: str, config: Config, _: Profile) -> str:
     query = {"q": title, "l": "India"}
     if config.posted_within_hours is not None:
         query["fromage"] = str(math.ceil(config.posted_within_hours / 24))
+    # It takes one kind only. With more of them the cards tell which to keep.
+    if len(config.job_types) == 1 and (kind := _INDEED_TYPES.get(config.job_types[0])):
+        query["jt"] = kind
     # Only the first page: its robots.txt rules out the others.
     return f"https://in.indeed.com/jobs?{urlencode(query | {'sort': 'date'})}"
 
@@ -107,11 +139,22 @@ _UNSTOP_ROLES = (
 )
 
 
-def _unstop_address(title: str, _config: Config, _profile: Profile) -> str:
+def _unstop_address(title: str, config: Config, _profile: Profile) -> str:
+    # Internships have a list of their own.
+    kind = "internship" if config.job_types == [JobType.INTERNSHIP] else "job"
+    return _unstop_list(title, kind)
+
+
+def _unstop_internships(title: str, config: Config, _profile: Profile) -> str | None:
+    is_wanted = JobType.INTERNSHIP in config.job_types and len(config.job_types) > 1
+    return _unstop_list(title, "internship") if is_wanted else None
+
+
+def _unstop_list(title: str, kind: str) -> str:
     words = normalise(title)
     role = next((r for terms, r in _UNSTOP_ROLES if re.search(rf"\b(?:{terms})\b", words)), None)
     query = {"roles": role} if role else {"searchTerm": title}
-    return f"https://unstop.com/job?{urlencode(query | {'oppstatus': 'open'})}"
+    return f"https://unstop.com/{kind}?{urlencode(query | {'oppstatus': 'open'})}"
 
 
 def _ycombinator_address(_title: str, _config: Config, _profile: Profile) -> str:
@@ -208,6 +251,7 @@ SEARCH_PAGES = {
             title: job.title, company: job.company,
             location: [mode, place !== 'Remote' && place].filter(Boolean).join(' - '),
             posted: job.createDate && new Date(job.createDate).toISOString(),
+            kind: job.jobTypes,
           };
         }""",
         pause_factor=4,  # it checks for robots when pages follow each other quickly
@@ -215,7 +259,7 @@ SEARCH_PAGES = {
     ),
     "unstop": SearchPage(
         _unstop_address,
-        "a.item[href*='/jobs/']",
+        "a.item:is([href*='/jobs/'], [href*='/internships/'])",
         """card => {
           const text = name => card.querySelector(name)?.textContent.trim();
           const modes = { 'in office': 'On-site', hybrid: 'Hybrid', 'work from home': 'Remote' };
@@ -227,12 +271,15 @@ SEARCH_PAGES = {
             location: place && mode ? `${place} (${mode})` : place || mode,
             posted: [...card.querySelectorAll('label')].map(label => label.textContent.trim())
               .find(label => label.startsWith('Posted')),
+            kind: card.pathname.startsWith('/internships/') ? 'Internship'
+              : /\\b(?:full|part) time\\b/i.exec(card.textContent)?.[0],
             minYears: Number(
               /(\\d+)\\s*(?:-\\s*\\d+\\s*)?years?/.exec(card.textContent)?.[1]
             ) || null,
           };
         }""",
         is_public=True,
+        more=_unstop_internships,
     ),
     "ycombinator": SearchPage(
         _ycombinator_address,
@@ -244,7 +291,7 @@ SEARCH_PAGES = {
           return {
             url: card.origin + job.url, title: job.title, company: job.companyName,
             location: job.location?.replace(/\\bIN\\b/g, 'India'),
-            posted: job.createdAt && job.createdAt + ' ago',
+            posted: job.createdAt && job.createdAt + ' ago', kind: job.type,
             minYears: parseInt(job.minExperience) || null,
           };
         }""",
@@ -299,4 +346,5 @@ def _posting(portal: str, card: dict[str, Any], now: datetime) -> JobPosting:
         work_mode=work_mode(shown),
         posted_at=posted_time(card.get("posted") or "", portal, now),
         min_years=card.get("minYears"),
+        job_type=as_text(types_named(card.get("kind"))) or None,
     )

@@ -16,6 +16,7 @@ from playwright.sync_api import BrowserContext, Error, Page, Response
 from job_copilot.automation.ending import How, describe, page_ending, portal_gone
 from job_copilot.core.company_boards import smartrecruiters_mode, smartrecruiters_text
 from job_copilot.core.filters import work_mode
+from job_copilot.core.job_types import as_text, types_named
 from job_copilot.core.job_url import (
     LOGIN_HOSTS,
     PORTAL_DOMAINS,
@@ -312,6 +313,7 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
         title = title.removeprefix(f"{name} - ")
     location = cities[1] if cities else ", ".join(_cities(data.get("jobLocation")))
     mode = "Remote" if data.get("jobLocationType") == "TELECOMMUTE" else None
+    kind = as_text(types_named(data.get("employmentType")))
     if site == "workday":
         # The legal name can come with a country or a number: "India: Acme", "0042 Acme".
         name = re.sub(r"^(?:[A-Z]\w+:|\d+)\s+(?=\S)", "", name)
@@ -328,6 +330,7 @@ def _from_job_data(page: Page, link: str) -> JobPage | None:
             company=name,
             location=location,
             work_mode=mode,
+            job_type=kind,
             # Only a portal's date shows how fresh the listing is. Company sites often keep the
             # date of the first posting.
             posted_at=_published(data.get("datePosted")) if site in PORTAL_DOMAINS else None,
@@ -429,6 +432,7 @@ def _from_smartrecruiters(page: Page, link: str) -> JobPage | None:
                 r"(?:,\s*)+", ", ", place.get("fullLocation") or place.get("city") or ""
             ),
             work_mode=smartrecruiters_mode(place),
+            job_type=as_text(types_named((job.get("typeOfEmployment") or {}).get("label"))),
             is_priority=True,
         ),
         smartrecruiters_text(job),
@@ -535,6 +539,7 @@ def _from_ycombinator(page: Page, link: str) -> JobPage | None:
             company=str(company.get("name") or ""),
             location=location,
             work_mode=work_mode(location),
+            job_type=as_text(types_named(job.get("type") or data.get("employmentType"))),
             posted_at=_published(data.get("datePosted")),
             is_priority=True,
         ),
@@ -687,6 +692,8 @@ def _from_text(page_title: str, text: str, link: str) -> JobPage | None:
         return None
     # "Pune, Maharashtra, India · 2 weeks ago · Over 100 applicants"
     summary = next((line for line in lines[:start] if re.search(r"·.*\bago\b", line)), "")
+    # LinkedIn shows "Full-time" or "Internship" as a line of its own.
+    kinds = [kind for line in lines[:start] if len(line) < 20 for kind in types_named(line)]
     return JobPage(
         JobPosting(
             portal=identify_site(link),
@@ -694,6 +701,7 @@ def _from_text(page_title: str, text: str, link: str) -> JobPage | None:
             title=title,
             company=company,
             location=summary.split("·")[0],
+            job_type=as_text(dict.fromkeys(kinds)),
             posted_at=posted_time(summary, identify_site(link), datetime.now(UTC)),
             is_priority=True,
         ),

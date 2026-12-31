@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from job_copilot.core.documents import CoverLetter, InterviewSheet, load_document
+from job_copilot.core.job_types import as_text, job_types
 from job_copilot.core.jobs import JobStatus
 from job_copilot.core.replies import ReplyStore
 
@@ -21,7 +22,7 @@ VIEWS: dict[str, tuple[JobStatus, ...]] = {
 }
 _COLUMNS = (
     "id, company, title, location, work_mode, posted_at, status, reason_code, reason_detail,"
-    " updated_at"
+    " updated_at, job_type, jd_text"
 )
 
 
@@ -53,9 +54,12 @@ def list_jobs(
     ).fetchall()
     replies = ReplyStore(conn)
     jobs = [
-        dict(row) | _sources(conn, row["id"]) | {"standing": replies.standing(row["id"])}
+        dict(row)
+        | _sources(conn, row["id"])
+        | {"standing": replies.standing(row["id"]), "job_type": _type(row)}
         for row in rows
     ]
+    jobs = [{name: value for name, value in job.items() if name != "jd_text"} for job in jobs]
     return {"total": total, "pages": max(1, -(-total // page_size)), "jobs": jobs}
 
 
@@ -64,7 +68,7 @@ def job_details(conn: sqlite3.Connection, job_id: int) -> dict[str, Any]:
     row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if row is None:
         raise KeyError(job_id)
-    job = dict(row) | _sources(conn, job_id)
+    job = dict(row) | _sources(conn, job_id) | {"job_type": _type(row)}
     job["requirements"] = json.loads(job.pop("requirements_json") or "null")
     job["notes"] = (job["notes"] or "").splitlines()
     job["resumes"] = _all(
@@ -89,6 +93,7 @@ def export_csv(conn: sqlite3.Connection) -> str:
         "company",
         "title",
         "location",
+        "job_type",
         "status",
         "standing",
         "reason_code",
@@ -103,6 +108,10 @@ def export_csv(conn: sqlite3.Connection) -> str:
         job["portals"] = ", ".join(job["portals"])
         writer.writerow({field: _safe_cell(job[field]) for field in fields})
     return text.getvalue()
+
+
+def _type(row: sqlite3.Row) -> str:
+    return as_text(job_types(row["title"], row["job_type"], row["jd_text"] or ""))
 
 
 def _safe_cell(value: object) -> str:

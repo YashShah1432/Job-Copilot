@@ -116,6 +116,8 @@ MIGRATIONS = (
     ALTER TABLE qa_memory ADD COLUMN meaning TEXT NOT NULL DEFAULT '';
     UPDATE qa_memory SET meaning = question_norm;
     """,
+    # What the site says, such as "Full-time" or "Internship". The description can say otherwise.
+    "ALTER TABLE jobs ADD COLUMN job_type TEXT;",
 )
 
 

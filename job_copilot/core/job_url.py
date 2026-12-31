@@ -58,7 +58,7 @@ _JOB_PATHS = {
     "cutshort": re.compile(r"/job/(?:[^/]*-)?([A-Za-z0-9]{8})/?"),
     "greenhouse": re.compile(r"/[^/]+/jobs/(\d+)/?"),
     "workday": re.compile(r"/(?:[^/]+/)*job/(?:[^/]+/)*[^/]*_([A-Za-z0-9-]+)(?:/apply(?:/.*)?)?/?"),
-    "unstop": re.compile(r"/jobs/(?:[^/]*-)?(\d+)/?"),
+    "unstop": re.compile(r"/(?:jobs|internships)/(?:[^/]*-)?(\d+)/?"),
     # The company's page on ycombinator.com, or a number on workatastartup.com.
     "ycombinator": re.compile(
         r"/(?:companies/[^/]+/jobs/(?=\w{7}\b)|jobs/(?=\d+/?$))(\w+)(?:-[^/]*)?/?"

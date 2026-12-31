@@ -65,6 +65,8 @@ class JobPosting(BaseModel):
     title: str = ""
     location: str = ""
     work_mode: str | None = None
+    # As the site says it, such as "Full-time, Contract".
+    job_type: str | None = None
     # The latest time it can have been posted, as sites often show only a day.
     posted_at: AwareDatetime | None = None
     deadline_at: date | None = None
@@ -414,8 +416,8 @@ class JobStore:
         cursor = self._conn.execute(
             """INSERT INTO jobs
                  (company, title, location, company_norm, title_norm, location_norm,
-                  work_mode, posted_at, deadline_at, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                  work_mode, job_type, posted_at, deadline_at, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (*self._details(posting), status, now, now),
         )
         job_id = cursor.lastrowid
@@ -434,6 +436,7 @@ class JobStore:
                  title_norm = COALESCE(NULLIF(title_norm, ''), ?),
                  location_norm = COALESCE(NULLIF(location_norm, ''), ?),
                  work_mode = COALESCE(work_mode, ?),
+                 job_type = COALESCE(job_type, ?),
                  posted_at = NULLIF(MAX(COALESCE(posted_at, ''), COALESCE(?, '')), ''),
                  deadline_at = COALESCE(deadline_at, ?),
                  updated_at = ?
@@ -451,6 +454,7 @@ class JobStore:
             normalise(posting.title),
             normalise_location(posting.location),
             posting.work_mode,
+            posting.job_type or None,
             utc_text(posting.posted_at) if posting.posted_at else None,
             posting.deadline_at.isoformat() if posting.deadline_at else None,
         )

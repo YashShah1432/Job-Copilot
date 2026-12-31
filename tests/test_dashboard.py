@@ -501,6 +501,68 @@ def test_only_resumes_in_their_folder_are_served(client: TestClient, data_dir: P
     assert client.get("/api/resumes/3.pdf").status_code == 404
 
 
+def test_only_the_ticked_kinds_of_jobs_are_listed(client: TestClient, data_dir: Path) -> None:
+    save_settings(data_dir / "profile.json", PROFILE.model_copy(update={"skills": ["Python"]}))
+    read_as(data_dir, 1, JobStatus.READY, max_years=2)
+    read_as(data_dir, 2, JobStatus.AWAITING_REVIEW, max_years=2)
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        conn.execute("UPDATE jobs SET title = 'AI Engineer' WHERE id = 2")
+        conn.execute("UPDATE jobs SET job_type = 'Internship' WHERE id = 3")
+
+    def tick(*types: str) -> dict[str, Any]:
+        response = client.put("/api/job-types", json={"types": types})
+        assert response.status_code == 200
+        overview: dict[str, Any] = response.json()
+        chosen = [kind["name"] for kind in overview["job_types"] if kind["chosen"]]
+        assert sorted(chosen) == sorted(types)
+        return overview
+
+    def waiting(view: str = "waiting") -> list[int]:
+        found = client.get("/api/jobs", params={"view": view}).json()["jobs"]
+        return [job["id"] for job in found]
+
+    assert not any(kind["chosen"] for kind in client.get("/api/overview").json()["job_types"])
+    assert (waiting(), waiting("unchecked")) == ([1], [3])
+    jobs = client.get("/api/jobs", params={"view": "waiting"}).json()["jobs"]
+    assert jobs[0]["job_type"] == "Full-time"
+    assert "jd_text" not in jobs[0]
+    overview = tick("Internship")
+    assert (overview["waiting"], overview["unchecked"]) == (0, 1)
+    assert (waiting(), waiting("unchecked")) == ([], [3])
+    assert client.get("/api/jobs/1").json()["reason_code"] == "JOB_TYPE_MISMATCH"
+    # What was begun goes on, whatever is searched for now.
+    assert client.get("/api/jobs/2").json()["status"] == "AWAITING_REVIEW"
+    assert client.get("/api/jobs/2").json()["doubt"] is None
+    assert client.get("/api/jobs", params={"view": "review"}).json()["doubts"] == 0
+    tick("Full-time", "Contract")
+    assert (waiting(), waiting("unchecked")) == ([1], [])
+    tick()
+    assert (waiting(), waiting("unchecked")) == ([1], [3])
+    assert client.put("/api/job-types", json={"types": ["Volunteer"]}).status_code == 422
+
+
+def test_kinds_of_jobs_are_ticked_on_the_page(
+    address: tuple[str, Runner], browser: Browser, data_dir: Path
+) -> None:
+    url, _ = address
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    kinds = page.get_by_role("group", name="Kinds of jobs")
+    expect(kinds).to_contain_text("Nothing is ticked")
+    kinds.get_by_label("Internship").check()
+    expect(kinds).to_contain_text("Only these are searched for")
+    kinds.get_by_label("Contract").check()
+    expect(kinds.get_by_label("Contract")).to_be_enabled()
+    page.reload()
+    expect(kinds.get_by_label("Internship")).to_be_checked()
+    expect(kinds.get_by_label("Contract")).to_be_checked()
+    expect(kinds.get_by_label("Full-time")).not_to_be_checked()
+    assert load_settings(data_dir / "config.json", Config).job_types == ["Internship", "Contract"]
+    page.goto(f"{url}/#settings")
+    expect(page.get_by_label("Internship")).to_be_checked()
+    page.close()
+
+
 def test_changed_settings_sort_the_known_jobs_at_once(client: TestClient, data_dir: Path) -> None:
     config = client.get("/api/config").json()
     client.put("/api/profile", json=client.get("/api/profile").json() | {"skills": ["Python"]})

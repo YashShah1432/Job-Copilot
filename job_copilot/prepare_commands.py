@@ -49,7 +49,7 @@ from job_copilot.console import console, say
 from job_copilot.core.ai_models import AiTask
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
-from job_copilot.core.filters import Listing
+from job_copilot.core.filters import Listing, is_other_type
 from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.match_score import Match, best_first, match
@@ -109,6 +109,7 @@ class Desk:
             for row in rows
             if row["portal"] in self.config.enabled_portals or row["portal"] not in PORTAL_DOMAINS
         ]
+        offered = [row for row in offered if not is_other_type(row, self.config)]
         rated = best_first(offered, self.config, self.profile)
         return [row for row, _ in rated]
 

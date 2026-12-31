@@ -12,6 +12,7 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from job_copilot.core.company_boards import board_from_link
+from job_copilot.core.job_types import JobType
 from job_copilot.core.job_url import PORTAL_DOMAINS
 
 SENIORITY_TAGS = [
@@ -48,6 +49,8 @@ class Config(_Settings):
     job_titles: list[str] = []
     preferred_locations: list[str] = []
     work_modes: list[Literal["Remote", "Hybrid", "Onsite"]] = ["Remote", "Hybrid", "Onsite"]
+    # Internship, contract and so on, chosen for each search. Empty means every kind.
+    job_types: list[JobType] = []
     min_experience: float = Field(default=0, ge=0)
     max_experience: float | None = Field(default=None, ge=0)
     posted_within_hours: int | None = Field(default=None, ge=1)

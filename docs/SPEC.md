@@ -323,6 +323,7 @@ skills, education, graduation year, location, notice period, work authorisation)
 | Blacklist | Company is blacklisted | `BLACKLISTED_COMPANY` |
 | Fresher mode | Title carries a seniority tag | `SENIORITY_TAG` |
 | Title | Matches no target title | `TITLE_MISMATCH` |
+| Job type | None of its types is ticked, if any is (free check) | `JOB_TYPE_MISMATCH` |
 | Location / work mode | JD location or mode is not accepted | `LOCATION_MISMATCH`, `WORK_MODE_MISMATCH` |
 | Experience | User's years fall outside the range in the JD, or below the years in the title | `EXPERIENCE_MISMATCH` |
 | Education / batch | Required degree or graduation year not met | `EDUCATION_MISMATCH` |
@@ -334,6 +335,13 @@ skills, education, graduation year, location, notice period, work authorisation)
 | No description | The text only has headings, the title and facts such as place, pay or type (free check) | `NO_DESCRIPTION` |
 | Nothing stated | Skills, experience, education and notice period are all missing | `NOTHING_STATED` |
 | Match | The match score of the read job is below `min_match_percent` (default 50, 0 turns it off) | `LOW_MATCH` |
+
+**Job types:** full-time, internship, contract, part-time, temporary and freelance, ticked on the Today page or in the
+settings (`job_types`; none ticked means every kind). `core/job_types.py` finds the type without AI: the title wins, then
+what the description says of the job itself, then what the site states. A description that says nothing is of a full-time
+job, and a job that was not read yet stays in the list if nothing is known. LinkedIn is asked for the ticked types, Indeed
+for one, and Unstop has a separate list of internships. On Naukri and Hirist "Intern" is added to the title if only
+internships are ticked. Changed ticks sort the known jobs again at once, but never touch an application that was begun.
 
 A closed job is left out as well, see "Closed jobs" below.
 
@@ -530,7 +538,7 @@ CREATE TABLE jobs (
   id INTEGER PRIMARY KEY,
   company TEXT NOT NULL, title TEXT NOT NULL, location TEXT NOT NULL,
   company_norm TEXT NOT NULL, title_norm TEXT NOT NULL, location_norm TEXT NOT NULL,
-  work_mode TEXT, posted_at TEXT, deadline_at TEXT,
+  work_mode TEXT, job_type TEXT, posted_at TEXT, deadline_at TEXT,
   jd_text TEXT, requirements_json TEXT,
   status TEXT NOT NULL, reason_code TEXT, reason_detail TEXT,
   filter_hash TEXT, notes TEXT,
