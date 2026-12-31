@@ -9,8 +9,9 @@ from enum import StrEnum
 from typing import Any
 
 from job_copilot.core.job_types import JobType, as_text, job_types
-from job_copilot.core.jobs import CITY_ALIASES, normalise_company, normalise_location
+from job_copilot.core.jobs import normalise_company, normalise_location
 from job_copilot.core.pay import find_pay
+from job_copilot.core.places import CITY_ALIASES
 from job_copilot.core.requirements import (
     AnyOfSkills,
     Authorisation,

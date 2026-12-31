@@ -19,6 +19,7 @@ from job_copilot.core.job_url import (
     external_id_from_url,
     identify_site,
 )
+from job_copilot.core.places import CITY_ALIASES
 from job_copilot.core.text import normalise
 
 _COMPANY_SUFFIXES = {
@@ -34,12 +35,6 @@ _COMPANY_SUFFIXES = {
     "ltd",
     "private",
     "pvt",
-}
-CITY_ALIASES = {
-    "bangalore": "bengaluru",
-    "bombay": "mumbai",
-    "gurgaon": "gurugram",
-    "madras": "chennai",
 }
 
 

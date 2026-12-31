@@ -15,7 +15,8 @@ import httpx2
 
 from job_copilot.core.job_types import as_text, types_named
 from job_copilot.core.job_url import identify_site
-from job_copilot.core.jobs import CITY_ALIASES, JobPosting
+from job_copilot.core.jobs import JobPosting
+from job_copilot.core.places import CITY_ALIASES
 from job_copilot.core.text import contains_phrase, html_to_text, normalise
 
 TIMEOUT_SECONDS = 20
@@ -240,7 +241,7 @@ _INDIAN_CITIES = frozenset(
     ghaziabad goa gurugram hyderabad indore jaipur kochi kolkata lucknow mohali mumbai mysuru nagpur
     nashik noida pune surat thane trivandrum vadodara visakhapatnam
     """.split()  # noqa: SIM905 - easier to read and extend
-) | {old for old, new in CITY_ALIASES.items()}
+) | {name for names in CITY_ALIASES.items() for name in names}
 
 
 def _get(http: httpx2.Client, address: str, params: dict[str, str] | None = None) -> Any:
