@@ -94,15 +94,27 @@ class AccountForm:
         return len(self.code) if len(self.code) > 1 else 0
 
 
-def read_account_form(page: Page) -> AccountForm | None:
-    """The login, sign-up, email or code form that is open, if the page is one."""
-    fields = [
+def is_application(page: Page) -> bool:
+    return _asks_for_application(_open_fields(page))
+
+
+def _open_fields(page: Page) -> list[Field]:
+    return [
         f
         for f in read_form(page, everywhere=True)
         if f.kind != "file" or not f.element.evaluate(_IN_HIDDEN_STEP)
     ]
-    if any(f.kind in ("file", "long_text") for f in fields):
-        return None  # part of an application
+
+
+def _asks_for_application(fields: list[Field]) -> bool:
+    return any(f.kind in ("file", "long_text") for f in fields)
+
+
+def read_account_form(page: Page) -> AccountForm | None:
+    """The login, sign-up, email or code form that is open, if the page is one."""
+    fields = _open_fields(page)
+    if _asks_for_application(fields):
+        return None
     passwords = [
         p for p in page.locator("input[type=password]").element_handles() if p.evaluate(_IS_SHOWN)
     ]

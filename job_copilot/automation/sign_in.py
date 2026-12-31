@@ -16,7 +16,12 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import BrowserContext, ElementHandle, Error, Page
 
-from job_copilot.automation.account_page import AccountForm, AccountPage, read_account_form
+from job_copilot.automation.account_page import (
+    AccountForm,
+    AccountPage,
+    is_application,
+    read_account_form,
+)
 from job_copilot.automation.assistant import RunState, close_cookie_notice, find_problem
 from job_copilot.automation.browser import current_page
 from job_copilot.automation.click_guard import (
@@ -436,7 +441,7 @@ class SignIn:
             parts = urlsplit(page.url)
             what = f"{form.kind}, {len(form.code)} code boxes" if form else "no form recognised"
             self.note(f"{parts.hostname}{parts.path}: {what}, needs a login: {needs_login}")
-            if form is None and _MENTIONS_CODE.search(_text(page)):
+            if form is None and _MENTIONS_CODE.search(_text(page)) and not is_application(page):
                 self.note(f"unknown page about a code: {json.dumps(page.evaluate(_SKELETON))}")
 
     def _may_use(self, url: str, host: str, site: _Site) -> bool:

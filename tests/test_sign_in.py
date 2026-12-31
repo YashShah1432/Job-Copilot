@@ -523,6 +523,17 @@ def test_what_was_not_understood_is_written_down_without_what_is_typed(
     assert "secret-text" not in " ".join(noted)
 
 
+def test_an_application_is_not_written_down_as_an_unknown_page(
+    site: Callable[..., Page], make: Make
+) -> None:
+    text = "<p>We may send a verification code by SMS.</p>"
+    page = site({ORACLE: f"{text}<label>Name <input></label><label>Resume <input type=file>"})
+    noted = list[str]()
+    make(Inbox(), noted=noted)(page.context)
+    assert any("no form recognised" in line for line in noted)
+    assert not any("unknown page" in line for line in noted)
+
+
 # Like Microsoft's sign-up, which Accenture uses. The password only appears after the code.
 STAGES = f"""
 <div id=whole><form onsubmit="return false"><h1>Sign In Details</h1>
