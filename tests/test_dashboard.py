@@ -871,11 +871,11 @@ def test_changing_an_answer_changes_all_wordings_of_the_question(
         book.remember("Shifts?", "Any")
     rows = {row["question"]: row for row in client.get("/api/answers").json()}
     changed = client.put(f"/api/answers/{rows['Notice period']['id']}", json={"answer": "60"})
-    assert {row["question"]: row["answer"] for row in changed.json()} == {
-        "Notice period": "60",
-        "Official notice period": "60",
-        "Shifts?": "Any",
-    }
+    [notice, shifts] = changed.json()
+    assert (notice["question"], notice["also"]) == ("Notice period", ["Official notice period"])
+    assert (notice["answer"], shifts["answer"]) == ("60", "Any")
+    left = client.delete(f"/api/answers/{notice['id']}").json()
+    assert [row["question"] for row in left] == ["Shifts?"]
 
 
 def test_a_profile_saved_later_replaces_corrected_answers(
@@ -997,6 +997,48 @@ def test_a_long_page_lists_its_parts(address: tuple[str, Runner], browser: Brows
     parts.get_by_role("button", name="Pace and cost").click()
     expect(pace).to_be_in_viewport()
     assert page.url.endswith("#settings")
+
+
+def test_cities_and_roles_are_suggested(
+    address: tuple[str, Runner], browser: Browser, data_dir: Path
+) -> None:
+    url, _ = address
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    config = page.evaluate("fetch('/api/config').then((r) => r.json())")
+    config |= {"job_titles": ["AI Engineer"], "preferred_locations": ["Pune"]}
+    save_settings(data_dir / "config.json", Config.model_validate(config))
+    page.goto(f"{url}/#settings")
+
+    cities = page.get_by_label("Add to Cities")
+    expect(page.get_by_role("button", name="Add Bengaluru")).to_be_visible()
+    expect(page.get_by_role("button", name="Add Pune")).to_have_count(0)
+    cities.fill("bang")  # the old name finds the city too
+    options = page.get_by_role("option")
+    expect(options).to_have_text(["Bengalurualso Bangalore \u00b7 Karnataka"])
+    cities.press("Enter")
+    expect(page.get_by_role("button", name="Remove Bengaluru")).to_be_visible()
+    expect(page.get_by_role("button", name="Add Bengaluru")).to_have_count(0)
+    cities.fill("ban")
+    options.filter(has_text="Varanasi").click()
+    cities.fill("pun")
+    expect(page.get_by_text("Already in your list: Pune.")).to_be_visible()
+    cities.fill("London")
+    expect(page.get_by_text("No city in India by that name")).to_be_visible()
+
+    roles = page.get_by_label("Add to Roles")
+    roles.click()  # what is half typed among the cities is not added
+    expect(page.get_by_role("button", name="Remove London")).to_have_count(0)
+    page.get_by_role("button", name="Add LLM Engineer").click()
+    expect(page.get_by_role("button", name="Add LLM Engineer")).to_have_count(0)
+    roles.fill("Barista")
+    roles.press("Enter")
+    page.get_by_role("button", name="Save settings").click()
+    expect(page.locator("#toast")).to_contain_text("Saved")
+    saved = load_settings(data_dir / "config.json", Config)
+    assert saved.preferred_locations == ["Pune", "Bengaluru", "Varanasi"]
+    assert saved.job_titles == ["AI Engineer", "LLM Engineer", "Barista"]
+    page.close()
 
 
 def test_unsuitable_applications_are_moved_only_after_a_confirmation(

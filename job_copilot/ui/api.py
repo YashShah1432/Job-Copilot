@@ -40,8 +40,9 @@ from job_copilot.core.ai_models import (
 from job_copilot.core.answers import (
     change_answer,
     facts_known,
+    forget_answer,
     forget_corrections,
-    is_personal,
+    saved_answers,
 )
 from job_copilot.core.application_email import EmailError, load_gmail_account
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
@@ -62,6 +63,7 @@ from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.match_score import Match, best_first, match, needs_in_short
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.places import indian_cities
 from job_copilot.core.replies import ReplyKind, ReplyStore
 from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
@@ -71,6 +73,7 @@ from job_copilot.core.resume_versions import (
     load_versions,
     save_versions,
 )
+from job_copilot.core.roles import all_roles, suggest_roles
 from job_copilot.core.run_lock import BusyError
 from job_copilot.core.schedule import ScheduleError, schedule, scheduled_time, unschedule
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
@@ -143,6 +146,10 @@ class AnswerText(BaseModel):
 
 class Company(BaseModel):
     text: str = Field(min_length=2, max_length=300)
+
+
+class ChosenRoles(BaseModel):
+    chosen: list[str]
 
 
 class ChosenTypes(BaseModel):
@@ -561,6 +568,18 @@ def write_config(config: Config) -> Config:
     return config
 
 
+@router.get("/suggestions")
+def suggestions() -> dict[str, Any]:
+    """Cities in India and job titles to choose from while typing."""
+    return {"cities": indian_cities(), "roles": all_roles()}
+
+
+@router.post("/suggestions/roles")
+def similar_roles(roles: ChosenRoles) -> list[str]:
+    """Titles close to the chosen ones that would find further jobs. Nothing is saved."""
+    return suggest_roles(roles.chosen, _profile().skills)
+
+
 @router.put("/job-types")
 def choose_job_types(chosen: ChosenTypes) -> dict[str, Any]:
     """Look only for these kinds of jobs from now on, or for every kind if there is none."""
@@ -688,10 +707,7 @@ def write_points(index: int, points: Points) -> Resume:
 @router.get("/answers")
 def answers() -> list[dict[str, Any]]:
     with _database() as conn:
-        rows = conn.execute(
-            "SELECT id, question, answer, company_norm AS company FROM qa_memory ORDER BY question"
-        )
-        return [dict(row) | {"personal": is_personal(row["question"])} for row in rows]
+        return saved_answers(conn)
 
 
 @router.put("/answers/{answer_id}")
@@ -705,7 +721,7 @@ def write_answer(answer_id: int, answer: AnswerText) -> list[dict[str, Any]]:
 @router.delete("/answers/{answer_id}")
 def delete_answer(answer_id: int) -> list[dict[str, Any]]:
     with _database() as conn:
-        conn.execute("DELETE FROM qa_memory WHERE id = ?", (answer_id,))
+        forget_answer(conn, answer_id)
     return answers()
 
 

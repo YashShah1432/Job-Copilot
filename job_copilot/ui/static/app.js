@@ -772,11 +772,11 @@ async function resumePage() {
 async function answersPage(answers) {
   answers = Array.isArray(answers) ? answers : await api("GET", "/answers");
   fill(view, 
-    head("Answers", "What you typed into forms before. JobCopilot fills it in when a question means the same, and works out answers to new questions from it. What it worked out is listed for you to check before you submit."),
+    head("Answers", "What you typed into forms before. JobCopilot fills it in when a question means the same, however it is worded, and works out answers to new questions from it. What it worked out is listed for you to check before you submit."),
     h("section", { class: "card stack" }, answers.length ? answers.map((saved) => {
       const text = h("textarea", { rows: "1", "aria-label": saved.question, value: saved.answer });
       return h("div", { class: "answer" },
-        h("div", {}, h("b", {}, saved.question), h("p", { class: "small soft" }, saved.company ? `Only for ${saved.company}` : saved.personal ? "Personal. Stays on this computer" : "Used everywhere")),
+        h("div", {}, h("b", {}, saved.question), saved.also.length > 0 && h("p", { class: "small soft" }, `Also asked as ${saved.also.join(", ")}`), h("p", { class: "small soft" }, saved.company ? `Only for ${saved.company}` : saved.personal ? "Personal. Stays on this computer" : "Used everywhere")),
         text, h("div", { class: "row" },
           button("Save", async () => { await api("PUT", `/answers/${saved.id}`, { answer: text.value }); toast("Saved."); }),
           button("Forget", async () => answersPage(await api("DELETE", `/answers/${saved.id}`)), "quiet")));
@@ -902,6 +902,88 @@ function tagEditor(values, label) {
   return box;
 }
 
+const MAX_SUGGESTED = 7;
+let pickers = 0;
+
+/**
+ * A list of words with suggestions. `options` are {name, about, also}: offered while typing, also by another name.
+ * `similar` returns what to suggest next, from what is chosen. With `strict`, a half-typed word is never added by itself.
+ */
+function pickEditor(values, label, { options, similar, strict, more }) {
+  const id = `picker-${++pickers}`;
+  const fold = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9+#]+/g, " ").trim();
+  const known = options.map((option) => ({ ...option, words: [option.name, ...(option.also ? option.also.split(", ") : [])].map(fold) }));
+  const has = (name) => values.some((value) => fold(value) === fold(name));
+  const exact = (text) => known.find((option) => option.words.includes(fold(text)));
+  const input = h("input", { placeholder: strict ? "Type a city" : "Type a role", "aria-label": `Add to ${label}`, role: "combobox", "aria-expanded": "false", "aria-autocomplete": "list", "aria-controls": id, autocomplete: "off" });
+  const list = h("div", { class: "options", role: "listbox", id, "aria-label": `${label} to choose from`, hidden: true });
+  const box = h("div", { class: "tags" });
+  const next = h("div", { class: "row pills next" });
+  let shown = [], taken = [], at = -1, asked = 0;
+
+  function add(name) {
+    input.value = "";
+    if (name && !has(name)) { values.push(name); draw(); }
+    find();
+  }
+  /** Names that start with the text come first, then other names that do, then those with a later word that does. */
+  function find() {
+    const text = fold(input.value);
+    const rank = ({ words }) => words[0].startsWith(text) ? 0 : words.some((word) => word.startsWith(text)) ? 1 : words.some((word) => word.includes(` ${text}`)) ? 2 : 3;
+    const fitting = text ? known.filter((option) => rank(option) < 3).sort((a, b) => rank(a) - rank(b)) : [];
+    shown = fitting.filter(({ name }) => !has(name)).slice(0, MAX_SUGGESTED);
+    taken = shown.length ? [] : fitting.filter(({ name }) => has(name)).map(({ name }) => name);
+    at = strict && shown.length ? 0 : -1;
+    drawOptions(text);
+  }
+  function drawOptions(text) {
+    const isNew = text && !shown.length && !taken.length && !has(input.value);
+    fill(list, shown.map((option, n) => h("div", { class: "option", role: "option", id: `${id}-${n}`, "aria-selected": String(n === at), onpointerdown: (event) => { event.preventDefault(); add(option.name); } },
+      h("span", {}, option.name), h("span", { class: "soft small" }, [option.also && `also ${option.also}`, option.about].filter(Boolean).join(" · ")))),
+    taken.length > 0 && h("p", { class: "soft small" }, `Already in your list: ${taken.join(", ")}.`),
+    isNew && h("p", { class: "soft small" }, strict ? "No city in India by that name is known here. Check the spelling, or press Enter to add it anyway." : "Press Enter to add it."));
+    list.hidden = !list.childElementCount;
+    input.setAttribute("aria-expanded", String(!list.hidden));
+    if (at >= 0) input.setAttribute("aria-activedescendant", `${id}-${at}`); else input.removeAttribute("aria-activedescendant");
+  }
+  const close = () => { shown = []; taken = []; at = -1; drawOptions(""); };
+
+  function draw(focus) {
+    fill(box, values.map((value, index) => h("span", {}, value,
+      h("button", { type: "button", "aria-label": `Remove ${value}`, onclick: () => { values.splice(index, 1); draw(true); } }, "×"))), input);
+    if (focus) input.focus();
+    drawNext();
+  }
+  async function drawNext() {
+    const turn = ++asked;
+    const names = (await similar(values)).filter((name) => !has(name)).slice(0, MAX_SUGGESTED);
+    if (turn !== asked) return; // something else was chosen meanwhile
+    fill(next, names.length > 0 && h("span", { class: "soft small" }, more), names.map((name) => h("button", { type: "button", class: "add", "aria-label": `Add ${name}`, onclick: () => { values.push(name); draw(); } }, name)));
+  }
+
+  input.addEventListener("input", find);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const text = input.value.trim();
+      add((at >= 0 ? shown[at] : exact(text))?.name ?? text);
+      input.focus();
+    } else if (event.key === "Escape") close();
+    else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && shown.length) {
+      event.preventDefault();
+      at = (at + (event.key === "ArrowDown" ? 1 : shown.length - 1 + (at < 0))) % shown.length;
+      drawOptions(input.value);
+    }
+  });
+  input.addEventListener("blur", () => {
+    const option = exact(input.value);
+    if (option) add(option.name); else if (!strict) add(input.value.trim());
+    close();
+  });
+  draw();
+  return h("div", { class: "picker" }, box, list, next);
+}
+
 const boardName = (link) => decodeURIComponent(new URL(link).pathname.split("/")[1] ?? link);
 
 /** Career pages to watch: found by name or link, or picked from the suggestions. */
@@ -935,7 +1017,7 @@ function companyEditor(links, suggestions) {
 }
 
 async function settingsPage() {
-  const [config, profile, info, suggestions, daily] = await Promise.all([api("GET", "/config"), api("GET", "/profile"), api("GET", "/overview"), api("GET", "/companies"), api("GET", "/daily")]);
+  const [config, profile, info, suggestions, daily, known] = await Promise.all([api("GET", "/config"), api("GET", "/profile"), api("GET", "/overview"), api("GET", "/companies"), api("GET", "/daily"), api("GET", "/suggestions")]);
   const at = h("input", { type: "time", value: daily.time ?? "09:00", required: true });
   const isDaily = h("input", { type: "checkbox", checked: daily.time !== null });
   const tags = (data, key, label, hint) => h("div", { class: "wide" }, h("div", { class: "label" }, label), tagEditor(data[key], label), hint && h("p", { class: "hint" }, hint));
@@ -959,8 +1041,14 @@ async function settingsPage() {
   }) },
   head("Settings", "These decide which jobs are kept and what is filled in for you."),
   parted([group("Jobs you want",
-    tags(config, "job_titles", "Roles"),
-    tags(config, "preferred_locations", "Cities", "Leave empty to accept every city."),
+    h("div", { class: "wide" }, h("div", { class: "label" }, "Roles"), pickEditor(config.job_titles, "Roles", {
+      options: known.roles.map((name) => ({ name })), more: "Like yours:",
+      similar: (chosen) => api("POST", "/suggestions/roles", { chosen }).catch(() => []),
+    }), h("p", { class: "hint" }, "Each role is searched on every site, so more roles make a search longer.")),
+    h("div", { class: "wide" }, h("div", { class: "label" }, "Cities"), pickEditor(config.preferred_locations, "Cities", {
+      options: known.cities.map(({ name, state, also }) => ({ name, also, about: state })), more: "Add a city:", strict: true,
+      similar: async () => known.cities.map(({ name }) => name),
+    }), h("p", { class: "hint" }, "Leave empty to accept every city.")),
     h("div", { class: "wide" }, h("div", { class: "label" }, "Work mode"), h("div", { class: "row pills" },
       ["Remote", "Hybrid", "Onsite"].map((mode) => check(mode, config.work_modes.includes(mode), toggle(config.work_modes, mode))))),
     h("div", { class: "wide" }, h("div", { class: "label" }, "Kinds of jobs"), h("div", { class: "row pills" },

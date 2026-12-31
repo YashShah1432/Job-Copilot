@@ -195,6 +195,15 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-31: **Questions that mean the same are one answer now** (user's request: "Pin Code" and "Postal Code" were listed
+  twice). Common questions are known in their usual wordings without the AI, the others are compared by it as before.
+  Two checks behind the AI were wrong: "House No." counted as "not", and "per year" as years of experience. With the
+  real AI, 16 of 18 made-up pairs came out right, two were left open and none was wrong. "Medline Careers Page" as the
+  place where a job was found had been saved for every company; such an answer now stays with its company.
+- 2026-12-31: **The settings suggest Indian cities and similar roles**, while typing and as buttons. More old city names
+  count as the same city ("Trivandrum" and "Thiruvananthapuram"), which the filter needs once those can be picked.
+- 2026-12-31: **Medline's login works** (the user's third test): the account was recognised, the login typed and the form
+  filled in.
 - 2026-12-31: **The dashboard has a new look and simpler pages** (user's request; described in SPEC section 2). Today
   has one main button and a rising path with the number of jobs at each step, instead of the totals of all time. A job's
   match is a dial, the job sites are one list instead of a card each, and Accounts and Settings list their parts beside

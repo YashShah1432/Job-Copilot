@@ -47,7 +47,7 @@ docs/                     SPEC.md (design), STATUS.md (current state)
 job_copilot/main.py       command-line options; *commands.py files do the work
 job_copilot/console.py    messages and questions, for the terminal or the dashboard
 job_copilot/packaged.py   what is different in the Windows program: no terminal, errors.log
-job_copilot/core/         paths, health, database, jobs, company boards, settings, AI models and budget, filters, verifier, import,
+job_copilot/core/         paths, health, database, jobs, places, roles, company boards, settings, AI models and budget, filters, verifier, import,
                           resume and its versions, answers, application emails, mailbox (reads Gmail), replies, documents, insights,
                           vault (encrypted logins), site login and codes from emails, run lock, schedule (Windows task), notification
 job_copilot/ai/           AI client, providers (their formats), JD extraction, tailoring, email and letter writing, interview questions

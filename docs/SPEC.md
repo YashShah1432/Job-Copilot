@@ -55,6 +55,9 @@ which sends them to whichever one started the run.
   loaded from the internet.
 - Today shows one main button and the way of the jobs: to check, suit you, resume ready, to confirm, applied. The
   numbers lead to those lists. During a run a light moves along the part it works on, below it the latest message.
+- **Settings suggest** cities (`core/places.py`: 494 in India, also by old names such as "Bangalore") and roles
+  (`core/roles.py`), while typing and as buttons below. Roles come from the kinds the user has chosen most, and only
+  if they would find further jobs and the user has the skill they are named after. Nothing is looked up online.
 - The window works from 900 x 600. Movements stop where Windows is set to show none.
 
 **Window and program (`ui/window.py`, `packaged.py`, `packaging/`):**
@@ -513,6 +516,8 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
 ### Answer memory (`core/answers.py`, `ai/answer_matcher.py`, `ai/answer_reasoner.py`)
 An unknown question goes through these steps, and stays blank if none of them settles it:
 1. **The same question** was answered before, ignoring case and punctuation, or asks for a fact of the resume or profile.
+   About a dozen questions that nearly every form has (postal code, street, gender, date of birth, pay, moving, where
+   the job was found) are known in their usual wordings, so one answer is enough and the AI is not needed.
 2. **A question with the same meaning** was answered before. The AI compares them, at confidence >= 0.85, and gets only
    the questions. Code then checks that numbers, units, countries, "current" or "expected", "not", and the skill in a
    question about experience are the same in both.
@@ -528,6 +533,9 @@ An unknown question goes through these steps, and stays blank if none of them se
   ask for the same fact, also in what the AI gets. A fact that depends on a corrected one is no longer used ("When can
   you start?" after a new notice period). Another range that the known number also fits is only kept for that wording.
   The same goes for a change on the Answers page. A fact that is changed later in the profile or resume wins again.
+- **One entry for each question:** wordings with the same meaning and answer are joined, also those saved by older
+  versions, and the Answers page lists them once. Changing or forgetting it counts for all of them.
+- "Acme Careers Page" as the place where a job was found is used only at Acme. A state is known by its code too ("MH").
 - **Personal answers** (gender, date of birth, nationality, visas, disability and so on) are remembered on this computer.
 - Worked-out and personal answers are listed for the user to check, since visas for example depend on the country. A
   personal answer itself does not appear in messages.
@@ -664,6 +672,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/jobs/export` | CSV; cells that Excel would run as formulas are defused |
 | `GET /api/resumes/{id}.pdf` | A tailored resume |
 | `GET, PUT /api/config` and `/api/profile` | Filters and user profile |
+| `GET /api/suggestions`; `POST /api/suggestions/roles` | Cities in India and job titles; titles like the chosen ones |
 | `GET, PUT /api/daily` | When the daily search runs, or `null` for off, and its last result |
 | `POST, PUT, DELETE /api/jobs/{id}/letter`; `GET .../letter.pdf` | Write, change or forget the cover letter |
 | `POST /api/jobs/{id}/interview` | Make the interview sheet |

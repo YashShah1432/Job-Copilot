@@ -106,6 +106,21 @@ label b, .label { display: block; margin-bottom: .35rem; font-weight: 600; }
 .tags input:not([type=checkbox]) { flex: 1 1 9rem; width: 9rem; min-height: 32px; padding: 0 .5rem; border: 0;
   outline: 0; background: none; }
 
+/* Words to choose from, below the field one types in */
+.picker { position: relative; }
+.options { position: absolute; z-index: 3; left: 0; right: 0; margin-top: .3rem; padding: .35rem; border-radius: 12px;
+  border: 1px solid var(--ice); background: var(--raised); box-shadow: 0 10px 30px #0a0f2ab0; }
+.option { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: .5rem .75rem;
+  border-radius: 8px; cursor: pointer; }
+.option:hover { background: #ffffff12; }
+.option[aria-selected=true] { background: var(--ice-tint); box-shadow: inset 3px 0 var(--ice); }
+.options p { padding: .5rem .75rem; }
+.next { margin-top: .6rem; }
+.next .add { min-height: 36px; padding: .25rem .9rem; border-radius: 18px; border-style: dashed; background: none;
+  color: var(--soft); font-weight: 500; }
+.next .add::before { content: "+"; margin-right: .4rem; color: var(--ice); font-weight: 700; }
+.next .add:hover { color: var(--ink); border-style: solid; background: var(--ice-tint); }
+
 /* Today: what to do next, and the way of the jobs from found to applied */
 .now { display: grid; gap: 1.5rem; align-content: start; padding-bottom: .5rem; }
 .now h1 { font-size: clamp(2.1rem, 4vw, 3.1rem); font-weight: 600; line-height: 1.1; }
