@@ -13,12 +13,12 @@ from job_copilot.automation.click_guard import (
     choose_option,
     click_next,
     close_list,
-    decline_cookies,
     open_form,
     open_list,
     pass_notice,
     press_choice,
     press_lone_button,
+    press_notice_button,
     submissions_blocked,
     type_code,
     upload_with_button,
@@ -241,36 +241,20 @@ def test_a_cookie_notice_does_not_stop_the_way_to_the_form(
     assert clicks(page) == 1
 
 
-COOKIES = "We use cookies and similar technologies to improve your experience on this website."
-
-
-@pytest.mark.parametrize(
-    "label",
-    ["Reject All", "Decline all non-necessary cookies", "Only Necessary Cookies", "Decline"],
-)
-def test_only_needed_cookies_are_allowed(site: Callable[..., Page], label: str) -> None:
-    accept = "<button type=button onclick='window.accepted = true'>Accept All Cookies</button>"
-    refuse = f"<button type=button {COUNT}>{label}</button>"
-    page = site({URL: f"<main><input></main><div><p>{COOKIES}</p>{accept}{refuse}</div>"})
-    decline_cookies(page)
-    assert clicks(page) == 1
-    assert not page.evaluate("window.accepted")
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        f"<p>{COOKIES}</p><button type=button {COUNT}>Accept all</button>",
-        # "Decline" can also be the answer to an offer or a question.
-        f"<div><p>Do you accept this invitation to an interview at our office?</p>"
-        f"<button type=button {COUNT}>Decline</button></div>",
-        f"<div><p>{COOKIES}</p><input type=text><button type=button {COUNT}>Reject</button></div>",
-    ],
-)
-def test_nothing_else_is_declined(site: Callable[..., Page], content: str) -> None:
-    page = site({URL: content})
-    decline_cookies(page)
+def test_a_notice_is_only_left_by_its_own_buttons(site: Callable[..., Page]) -> None:
+    labels = ("Submit application", "Delete my account", "Close account", "Reject all")
+    form = f"<form><button {COUNT}>Reject all</button></form>"
+    page = site({URL: "".join(f"<button {COUNT}>{label}</button>" for label in labels) + form})
+    *unsafe, refuse, in_form = page.locator("button").element_handles()
+    for kind in click_guard.NOTICE_BUTTONS:
+        for element, label in zip([*unsafe, in_form], labels, strict=True):
+            is_allowed = label == "Reject all"  # but it would send its form
+            assert is_allowed or not click_guard.NOTICE_BUTTONS[kind].fullmatch(label.lower())
+            with pytest.raises(UnsafeClickError):
+                press_notice_button(element, kind, label.lower())
     assert clicks(page) == 0
+    press_notice_button(refuse, "refuses", "reject all")
+    assert clicks(page) == 1
 
 
 def test_the_job_is_found_on_a_page_with_several(site: Callable[..., Page]) -> None:

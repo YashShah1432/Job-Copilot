@@ -22,7 +22,7 @@ from job_copilot.automation.account_page import (
     is_application,
     read_account_form,
 )
-from job_copilot.automation.assistant import RunState, close_cookie_notice, find_problem
+from job_copilot.automation.assistant import RunState, clear_the_way, find_problem
 from job_copilot.automation.browser import current_page
 from job_copilot.automation.click_guard import (
     accept_terms,
@@ -172,7 +172,7 @@ class SignIn:
             wait = FORM_WAIT_SECONDS if needs_login else STEADY_LOOKS * LOOK_MS / 1000 * went_on
             form = _form_within(page, wait)
             if form or needs_login:
-                close_cookie_notice(page)
+                clear_the_way(page)
             self._note_page(page, form, needs_login=needs_login)
             if find_problem(page) is RunState.PAUSED_BLOCKED:
                 return False
@@ -305,7 +305,7 @@ class SignIn:
             if is_late:
                 self.note(f"could not press: {button or 'no button found'}")
                 return ""
-            close_cookie_notice(page)  # it can come late, and lie over the button
+            clear_the_way(page)  # it can come late, and lie over the button
             page.wait_for_timeout(LOOK_MS)
 
     def _goes_to_phone(self, page: Page) -> bool:

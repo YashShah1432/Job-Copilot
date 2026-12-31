@@ -41,13 +41,52 @@ MAX_NOTICE = 500
 _UPLOADS_RESUME = re.compile(
     r"(?:upload|attach|add)(?: (?:a|your|new|a new))? (?:resume|cv)(?: (?:or )?cv)?(?: file)?"
 )
-_DECLINES_COOKIES = re.compile(
-    r"(?:reject|decline|refuse|deny)(?: all)?(?: (?:non|un) ?(?:essential|necessary)| optional)?"
-    r"(?: cookies)?"
-    r"|(?:use |accept |allow )?(?:only )?(?:strictly )?(?:essential|necessary)"
-    r"(?: cookies)?(?: only)?"
-    r"|continue without accepting"
-)
+_COOKIES = r"(?: (?:the )?cookies)?"
+_THEN = r"(?: and (?:close|continue|proceed|exit))?"
+# What may be pressed in a notice about cookies, or in a window that lies in the way. The full
+# wording must match, and `notices.py` makes sure that it is such a notice.
+NOTICE_BUTTONS = {
+    "refuses": re.compile(
+        r"(?:i )?(?:reject|decline|refuse|deny|disagree|opt out|(?:do not|don t) (?:accept|allow"
+        r"|agree|consent))(?: to| of)?(?: all| any)?(?: (?:(?:non|un) ?(?:essential|necessary"
+        rf"|required)|optional|additional|other))?{_COOKIES}{_THEN}"
+        r"|(?:i )?(?:use|accept|allow|agree to|keep|continue with)(?: only)?(?: the)?(?: strictly)?"
+        rf" (?:essential|necessary|required){_COOKIES}(?: only)?{_THEN}"
+        rf"|only (?:the )?(?:strictly )?(?:essential|necessary|required){_COOKIES}"
+        rf"|(?:strictly )?(?:essential|necessary|required){_COOKIES} only"
+        r"|continue without (?:accepting|agreeing|consent)"
+    ),
+    "settings": re.compile(
+        r"(?:manage|modify|change|customi[sz]e|adjust|set|edit|choose|review|open)"
+        r"(?: (?:my|your|all))?(?: (?:cookies?|privacy|consent))?"
+        r"(?: (?:settings|preferences|choices|options|consent))?"
+        r"|(?:cookies?|privacy|consent)(?: consent)? (?:settings|preferences|choices|options)"
+        r"|(?:more |other )?(?:options|settings|preferences|choices)|let me choose"
+    ),
+    "saves": re.compile(
+        r"(?:confirm|save|submit|apply|accept|allow)(?: (?:my|your|these|this|the))?"
+        r"(?: (?:current|cookies?|privacy))? (?:choices?|selections?|selected|preferences|settings)"
+        rf"{_COOKIES}{_THEN}|(?:save|confirm){_THEN}"
+    ),
+    "accepts": re.compile(
+        rf"(?:yes )?(?:ok )?(?:i )?(?:accept|agree|allow|consent)(?: to)?(?: all| optional)?"
+        rf"{_COOKIES}{_THEN}"
+    ),
+    "got_it": re.compile(
+        r"ok(?:ay)?(?: (?:thanks|got it|continue))?|got it|i understand|understood|continue|dismiss"
+        r"|i acknowledge|acknowledge"
+    ),
+    "closes": re.compile(
+        r"close(?: (?:this |the )?(?:(?:cookies? |privacy )?(?:banner|notice|message)|window|dialog"
+        r"|modal|pop ?up|overlay))?|dismiss(?: (?:this )?(?:banner|notice|message))?|hide"
+    ),
+    "no_thanks": re.compile(
+        r"no(?: thanks| thank you)?|not (?:now|interested|today)"
+        r"|(?:maybe |ask me |remind me )?later"
+        r"|skip(?: for now)?|(?:don t|do not|never) (?:allow|share|show(?: this)?(?: again)?)|deny"
+        r"|block|decline|stay (?:here|on this (?:site|page))|continue to (?:the )?(?:web)?site"
+    ),
+}
 _FINAL = re.compile(r"\b(?:submit|apply|send|finish|complete|confirm|pay|post)\b")
 
 _DESCRIBE_BUTTON = """el => ({
@@ -81,14 +120,9 @@ _AROUND_EACH = """buttons => buttons.map(button => {
 })"""
 _IS_BESIDE = """(el, heading) => Math.abs(
   el.getBoundingClientRect().top - heading.getBoundingClientRect().bottom) < 300"""
-_IN_COOKIE_NOTICE = r"""el => {
-  for (let box = el; box && box !== document.body; box = box.parentElement) {
-    const text = box.innerText;
-    if (/\bcookies?\b/i.test(text) && text.length > 60)
-      return text.length < 3000 && !box.querySelector('input[type=text], input[type=email]');
-  }
-  return false;
-}"""
+_SWITCH_OFF = """box => box.querySelectorAll(
+  'input[type=checkbox]:checked:not(:disabled), [role=switch][aria-checked=true]:not(:disabled)'
+).forEach(option => { if (option.getAttribute('aria-disabled') !== 'true') option.click(); })"""
 _PUBLISHED_JOBS = """() => [...document.querySelectorAll('script[type="application/ld+json"]')]
   .flatMap(script => script.textContent.match(/"JobPosting"/g) || []).length
   || document.querySelectorAll('[itemtype$="schema.org/JobPosting"]').length"""
@@ -206,18 +240,26 @@ def click_next(page: Page, *, in_dialog: bool = False) -> bool:
     return True
 
 
-def decline_cookies(page: Page) -> None:
-    """Close cookie notices that cover the page, by refusing all that is not needed."""
-    for button in page.locator("button, [role=button]").element_handles():
-        with contextlib.suppress(Error):  # closing one notice can remove another button
-            about = button.evaluate(_DESCRIBE_BUTTON)
-            if (
-                not about["submits"]
-                and _DECLINES_COOKIES.fullmatch(normalise(about["texts"][0]))
-                and button.is_visible()
-                and button.evaluate(_IN_COOKIE_NOTICE)
-            ):
-                button.click(timeout=CLICK_WAIT_MS)
+def press_notice_button(
+    button: ElementHandle, kind: str, wording: str, page: Page | None = None
+) -> None:
+    """Press a button of a notice that lies over a page. Nothing can be sent with it.
+
+    `wording` is what it says, or the label of one that only shows a cross. With `page`, forms are
+    kept from being sent meanwhile.
+    """
+    if not NOTICE_BUTTONS[kind].fullmatch(wording) or button.evaluate(_DESCRIBE_BUTTON)["submits"]:
+        raise UnsafeClickError("Not a button of a notice")
+    with submissions_blocked(page) if page else contextlib.nullcontext():
+        try:
+            button.click(timeout=CLICK_WAIT_MS, no_wait_after=True)
+        except Error:  # another notice lies over it
+            button.evaluate("el => el.click()")
+
+
+def switch_off_cookies(settings: ElementHandle) -> None:
+    """Untick what is optional in the cookie settings of a site."""
+    settings.evaluate(_SWITCH_OFF)
 
 
 def upload_with_button(page: Page, file: FilePayload, *, in_dialog: bool = False) -> bool:

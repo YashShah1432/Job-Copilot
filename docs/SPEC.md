@@ -11,7 +11,7 @@ resume to it, and fills in the application. **The user always submits.**
    Only `automation/click_guard.py` may click. It also refuses any button that submits a form,
    whatever its wording, and blocks submit events while the automation is working.
    On a company's own site it may also press "Apply now", if that only opens the form, "Upload resume", and the
-   button that refuses cookies. It never does the first on a portal, and never accepts cookies.
+   buttons of cookie notices and pop-ups described in "Notices and pop-ups". It never does the first on a portal.
    A notice that Apply opens may be passed with its OK only if it says to log in first or what to know "before you
    apply": not if it asks something, wants an agreement, has a field or speaks of sending.
    With a login the user saved, it may also press the button of a page that only logs in, signs up or takes an emailed
@@ -307,6 +307,22 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - Portals are keyed by registrable domain. Multi-tenant ATS sites (Workday, Keka...) are keyed by
   **exact host**, since each employer has separate accounts.
 - An expired session pauses the run with `PAUSED_LOGIN`.
+
+### Notices and pop-ups
+
+`automation/notices.py` clears the way before Apply is pressed, and again on each page after it.
+
+- **Cookies**, in this order: refuse them, or allow only the necessary ones; open the settings, switch off what is
+  optional and save; close the notice; press "OK" or "I understand". They are accepted only if a site offers nothing
+  else, and the user is told. This also works for notices in frames and shadow roots. On a portal, where the user is
+  logged in, they are never accepted.
+- **Other windows** such as newsletters, job alerts, surveys or app adverts are closed with "Close", "No thanks" and the
+  like. After Apply was pressed, only those with such a known subject and no word about an application, resume or code
+  are, since an application can be a window too.
+  Windows with a password, an upload, more than two fields, terms to agree to or unsaved changes stay open. On portals
+  all of them do.
+- **The browser's own questions** about the location and notifications are answered with no before any page opens. If a
+  company's page says that it does not go on without the location, that site alone may see it, until the window closes.
 
 ## 3. Verification
 

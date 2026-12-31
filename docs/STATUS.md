@@ -40,6 +40,7 @@ weekday there may be more, so count again before deciding:
 | Date | Decision | Why |
 | --- | --- | --- |
 | 2026-12-22 | SQLite is the source of truth; JSON/CSV are exports | Safe concurrent writes, real queries |
+| 2026-12-31 | Cookies are accepted as the last resort, the location shared only with a site that demands it | User decision |
 | 2026-12-22 | Click allowlist, not a submit-button blocklist | Unknown labels fail safe |
 | 2026-12-22 | JD is verified against filters and profile; it wins over portal metadata | Portal cards are often wrong |
 | 2026-12-22 | Optional fresher mode skips seniority-tagged titles | User requirement |
@@ -150,8 +151,8 @@ weekday there may be more, so count again before deciding:
 - **Workday:** its first page was filled in at an employer that needs no account (Clio, 2026-12-30, made-up applicant,
   a draft that was never submitted). "How did you hear about us?", the type of phone and the lists of jobs and schools are
   left to the user. After about ten visits in an hour Workday asked for a check for robots.
-- **Left to the user on real forms:** a cookie notice that has no way to decline and wipes the form until it is answered
-  (Channable), and forms in other languages than English.
+- **Left to the user on real forms:** a cookie notice that wipes the form until it is answered (Channable, not tried
+  since pop-ups are cleared), and forms in other languages than English.
 - A login saved for a Workday employer is used when the link itself leads there, not when Apply on LinkedIn
   or another portal opens it.
 - **Company logins were followed on the real pages up to the last button of the sign-up** (2026-12-29), with nothing
@@ -194,6 +195,12 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-31: **Cookie notices and other pop-ups are cleared before applying**, and the browser's question about the
+  location is refused. Cookies are accepted only where a site offers nothing else (user's decision; before, never). On 16
+  real career sites, 14 notices were refused or switched off in their settings, and Qualcomm's "I Understand" was pressed.
+  Siemens's came later than the check waited, but was recognised. At Quest Global, Cisco and FlexTrade the way from the
+  advert to the form was followed with it. No site that demands the location was found, so
+  allowing it once was only tried on a made-up page.
 - 2026-12-31: **Kinds of jobs can be ticked** on the Today page and in the settings: full-time, internship, contract,
   part-time, temporary, freelance. Only those are searched for, listed and prepared; none ticked means every kind. The
   database has a new column for it (version 8). Tried on 381 known jobs without a wrong hit, and on six real postings.

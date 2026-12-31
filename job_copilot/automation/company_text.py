@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 from playwright.sync_api import BrowserContext, Error
 
 from job_copilot.automation.assistant import (
-    close_cookie_notice,
+    clear_the_way,
     is_unreachable,
     open_page,
     wait_until_shown,
@@ -83,7 +83,7 @@ def _read(context: BrowserContext, link: str, title: str) -> str:
     if ending := lost_job(page, link) or steady_ending(page, by_words=True):
         kind = JobClosedError if ending.how is How.CLOSED else JobPageError
         raise kind(f"On the company's page: {describe(ending)}")
-    close_cookie_notice(page)
+    clear_the_way(page)
     text = ""
     try:
         text = read_job(page, page.url).description

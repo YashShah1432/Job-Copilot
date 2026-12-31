@@ -62,6 +62,7 @@ def site(browser: Browser, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable
     monkeypatch.setattr(assistant, "FORM_WAIT_MS", 300)
     monkeypatch.setattr(assistant, "SETTLE_MS", 200)
     monkeypatch.setattr(assistant, "RETRY_MS", 10)
+    monkeypatch.setattr(assistant, "NOTICE_WAIT_MS", 0)
     monkeypatch.setattr(assistant, "EMPTY_WAIT_MS", 3000)
     monkeypatch.setattr(ending, "STEADY_SECONDS", dict.fromkeys(ending.How, 0.0))
     monkeypatch.setattr(ending, "SURE_SECONDS", 0.0)

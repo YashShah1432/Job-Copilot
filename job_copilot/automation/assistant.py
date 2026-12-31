@@ -16,7 +16,6 @@ from job_copilot.automation.account_page import AccountPage, is_application, rea
 from job_copilot.automation.browser import current_page
 from job_copilot.automation.click_guard import (
     click_next,
-    decline_cookies,
     open_form,
     pass_notice,
     shows_account_link,
@@ -43,6 +42,7 @@ from job_copilot.automation.form_filler import (
     upload_file,
 )
 from job_copilot.automation.form_reader import Field, has_form, read_form
+from job_copilot.automation.notices import close_notices, give_location, wait_for_notices
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import find_application_email
 from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
@@ -62,6 +62,7 @@ CHECK_PATIENCE_SECONDS = 180.0  # until a site whose check nobody does is left
 _CHECK_NOT_PASSED = "Its check for robots was not passed"
 _NO_PASSWORD = (AccountPage.PHONE, AccountPage.SEND_CODE, AccountPage.CODE)
 RETRY_MS = 3000
+NOTICE_WAIT_MS = 2000
 _REDRAWN = re.compile(r"destroyed|detached|DOM\.describeNode|not attached")
 _NOT_REACHED = re.compile(r"net::ERR_(?!ABORTED)|Timeout \d+ms exceeded")
 
@@ -184,7 +185,7 @@ def fill_open_form(
                 return problem
             continue
 
-        close_cookie_notice(page)
+        clear_the_way(page)
         result = fill_form(page, book, company, resume, letter)
         is_begun = is_begun or bool(result.filled)
         # Uploading once is enough, even if a step is shown again.
@@ -312,11 +313,10 @@ class _Step:
         return len(self._questions & shown) * 2 < len(self._questions)
 
 
-def close_cookie_notice(page: Page) -> None:
-    # On a portal the user is logged in and decides about it themselves.
-    if identify_site(page.url) not in PORTAL_DOMAINS:
-        with contextlib.suppress(Error):  # some sites load the page again after it
-            _steady(page, decline_cookies)
+def clear_the_way(page: Page) -> None:
+    """Close cookie notices and other windows that lie over the page."""
+    with contextlib.suppress(Error):  # some sites load the page again after it
+        _steady(page, close_notices)
 
 
 def _steady[T](page: Page, look: Callable[[Page], T]) -> T:
@@ -388,7 +388,11 @@ def go_to_form(context: BrowserContext, title: str = "") -> bool:
         page = current_page(context)
         _settle(page)
         _require_https(page.url)
-        close_cookie_notice(page)
+        if pressed:
+            clear_the_way(page)
+        else:
+            with contextlib.suppress(Error):  # some sites load the page again after it
+                _steady(page, partial(wait_for_notices, milliseconds=NOTICE_WAIT_MS))
         address = page.url
         ending = page_ending(page, by_words=True)
         if ending and ending.how is not How.BROKEN:
@@ -398,7 +402,7 @@ def go_to_form(context: BrowserContext, title: str = "") -> bool:
         if text:
             pressed.add((address, text))
             _wait_for_change(context, page, address)
-        elif current_page(context) == page and page.url == address:
+        elif current_page(context) == page and page.url == address and not give_location(page):
             break  # and otherwise the page went on by itself
     return bool(pressed)
 

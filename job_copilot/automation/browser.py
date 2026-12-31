@@ -5,6 +5,7 @@ import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright._impl._driver import compute_driver_executable, get_driver_env
 from playwright.sync_api import BrowserContext, Error, Page, StorageState, sync_playwright
@@ -14,6 +15,9 @@ from job_copilot.packaged import NO_WINDOW
 
 TIMEOUT_MS = 15_000
 PAGE_TIMEOUT_MS = 40_000  # some companies' pages are slow
+_QUESTIONS = ("geolocation", "notifications")
+_MAY_SEE_LOCATION = """async () =>
+  (await navigator.permissions.query({name: 'geolocation'})).state === 'granted'"""
 
 
 class BrowserError(Exception):
@@ -57,11 +61,48 @@ def open_browser(session: SessionState | None = None) -> Iterator[BrowserContext
             context.set_default_navigation_timeout(PAGE_TIMEOUT_MS)
             # Without a listener Playwright closes a site's own "Are you sure?" boxes by itself.
             context.on("dialog", lambda _: None)
+            refuse_questions(context)
             yield context
         finally:
             # The user may have closed the window already.
             with contextlib.suppress(Error):
                 browser.close()
+
+
+def refuse_questions(context: BrowserContext) -> None:
+    """Answer the browser's own questions with no, such as whether a site may see the location.
+
+    Otherwise they stay open over the page, and the site waits for the answer.
+    """
+    with contextlib.suppress(Error):  # then the user answers them
+        for name in _QUESTIONS:
+            _permit(context, name, "denied")
+
+
+def allow_location(page: Page) -> bool:
+    """Let this site see the location while the window is open. Returns whether that is new."""
+    if page.evaluate(_MAY_SEE_LOCATION):
+        return False
+    parts = urlsplit(page.url)
+    _permit(page.context, "geolocation", "granted", f"{parts.scheme}://{parts.netloc}")
+    return bool(page.evaluate(_MAY_SEE_LOCATION))
+
+
+def _permit(context: BrowserContext, name: str, setting: str, origin: str | None = None) -> None:
+    """Playwright's own way to do this would change all the other permissions too."""
+    if context.browser is None:
+        return
+    is_empty = not context.pages
+    page = context.new_page() if is_empty else context.pages[0]
+    session = context.new_cdp_session(page)
+    owner = session.send("Target.getTargetInfo")["targetInfo"]["browserContextId"]
+    asked = {"permission": {"name": name}, "setting": setting, "browserContextId": owner}
+    # Stays open, because the browser forgets the answer when this ends.
+    browser = context.browser.new_browser_cdp_session()
+    browser.send("Browser.setPermission", asked | ({"origin": origin} if origin else {}))
+    session.detach()
+    if is_empty:
+        page.close()
 
 
 def _is_installed(chromium: Path) -> bool:
