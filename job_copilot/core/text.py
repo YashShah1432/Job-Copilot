@@ -3,6 +3,7 @@
 import html
 import re
 import unicodedata
+from functools import lru_cache
 from html.parser import HTMLParser
 
 _PLAIN = str.maketrans(
@@ -24,6 +25,7 @@ def plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
+@lru_cache(maxsize=2048)  # the same descriptions and skills are compared again and again
 def normalise(text: str) -> str:
     """Lower-case words separated by single spaces, ignoring punctuation."""
     text = unicodedata.normalize("NFKC", text).casefold()
