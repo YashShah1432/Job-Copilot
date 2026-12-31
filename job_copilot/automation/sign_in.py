@@ -606,22 +606,25 @@ def _state(page: Page) -> tuple[str, int, str]:
     return page.url, passwords, _text(page)
 
 
+def _without_digits(state: tuple[str, int, str]) -> tuple[str, int, str]:
+    """A countdown to the next code changes a page all the time, but means nothing."""
+    return *state[:2], _DIGITS.sub("", state[2])
+
+
 def _has_changed(page: Page, before: tuple[str, int, str]) -> bool:
-    """Whether there is something new, other than a countdown to the next code."""
-    address, passwords, text = _state(page)
-    is_same = _DIGITS.sub("", text) == _DIGITS.sub("", before[2])
-    return (address, passwords) != before[:2] or not is_same
+    return _without_digits(_state(page)) != _without_digits(before)
 
 
 def _wait_for_answer(context: BrowserContext, page: Page, before: tuple[str, int, str]) -> None:
     """Wait for another page, or for a message on this one."""
     deadline = time.monotonic() + ANSWER_WAIT_SECONDS
-    last, looks = before, 0
+    before = last = _without_digits(before)
+    looks = 0
     while time.monotonic() < deadline:
         if current_page(context) != page:
             return
         page.wait_for_timeout(LOOK_MS)
-        now = _state(page)
+        now = _without_digits(_state(page))
         looks = looks + 1 if now == last else 0
         last = now
         # "Please wait" also changes the page, so only what stays counts.

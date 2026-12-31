@@ -3,6 +3,7 @@
 import contextlib
 import itertools
 import sqlite3
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -575,6 +576,19 @@ def test_an_application_can_begin_with_a_code_to_the_email_address(
     make(Inbox(mail("Your OTP is 482913")), said=said, noted=noted)(page.context)
     assert page.evaluate("steps") == ["get asha@example.com", *steps], [said, noted]
     assert page.locator("#after").is_visible()
+
+
+def test_a_countdown_to_the_next_code_does_not_hold_it_up(
+    site: Callable[..., Page], make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "ANSWER_WAIT_SECONDS", 30)
+    ticks = """<p>Resend OTP in <b id=left>900</b> seconds</p>
+<script>setInterval(() => left.innerText -= 1, 20)</script>"""
+    page = site({URL: OTP_FIRST % ticks})
+    began = time.monotonic()
+    make(Inbox(mail("Your OTP is 482913")))(page.context)
+    assert page.evaluate("steps") == ["get asha@example.com", "next"]
+    assert time.monotonic() - began < 20
 
 
 def test_an_upload_that_only_looks_different_is_part_of_an_application(

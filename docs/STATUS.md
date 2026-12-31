@@ -84,9 +84,9 @@ weekday there may be more, so count again before deciding:
 
 ## Known Issues / Tech Debt
 
-- **The saved login was used on two real sites so far** (2026-12-29): a Workday, where the account was created, and
-  Accenture's Microsoft login, where the user still had to type the emailed code. That was changed since, and tested only
-  on a page built like it. Read-only,
+- **The saved login was used on four real sites so far:** a Workday, where the account was created, Accenture's
+  Microsoft login, where the user still had to type the emailed code (changed since, and tested only on a page built
+  like it), and American Express (Oracle) and Virtusa (Phenom), where the emailed code was entered. Read-only,
   the real login pages of LinkedIn, Naukri, Unstop, Indeed and Y Combinator and the sign-up page of Oracle are
   recognised, with their buttons. Unstop shows its
   button only after typing, so that one was not seen. Hirist's login opens over its home page and is not recognised;
@@ -194,6 +194,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-31: **Emailed code confirmed with the user's real login** at Virtusa (Phenom), the second system after Oracle.
+  The code was found 6 seconds after the search for the email began and typed into six boxes, and the page went on.
+  Before that JobCopilot waited 20 seconds too long after "Get OTP", most likely because of a countdown to the next
+  code. Such a countdown no longer counts as a page that is still changing.
 - 2026-12-31: **More company logins are found, tried on real pages without logging in.** Followed Apply at Oracle,
   L&T (PeopleStrong), Virtusa (Phenom), Medline (Workday), Accenture, Qualcomm (Eightfold), Harman (Avature) and
   Milestone (Taleo). New: "Register and Apply"; a notice after Apply ("Before you apply", "Please log in to apply") is
