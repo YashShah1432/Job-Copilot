@@ -194,6 +194,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
   a page is still empty, and looks again when a page loads anew. If a page lists several jobs, it only presses the
   button beside this job's title. It never does this on a portal. A notice in between ("Please log in to apply") is
   passed, see section 1.
+- **A page counts as a login** if it asks for a password, a phone number or a code, if its address says so, or if it has
+  no fields but a heading such as "Sign In" and a way in by email. The way by email is always the one that is taken.
 - **Steps:** after each step it presses Next itself. If it may not (the button sends the page, as one does that emails
   a code) or the site wants something more, it shows what is left (`PAUSED_NEXT_STEP`). As soon as the user has moved
   on, or has finished a login, it goes on by itself. That also holds while it asks "Did you submit this

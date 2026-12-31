@@ -61,6 +61,11 @@ WORKDAY = """
         <label>Password* <input type=password id=one></label>
         ${over('Sign In', 'in')}</form>
         <button onclick="show('up')">Create Account</button>`,
+      choice: `<h1>Careers</h1><h2>Data Analyst</h2><h2>Sign In</h2>
+        <div style="height:1500px">By selecting Social Sign-In, you consent to a lot.</div>
+        <button type=button onclick="sent.push('google')">Sign in with Google</button>
+        <button type=button onclick="sent.push('linkedin')">Sign in with LinkedIn</button>
+        <button onclick="show('up')">Sign in with email</button>`,
       form,
     }[page];
   }
@@ -162,6 +167,43 @@ def test_an_account_is_created_where_there_is_none(
     assert page.locator("[name=website]").input_value() == ""
     assert accounts.state(HOST) is AccountState.CREATED
     assert said == [f"Created an account at {HOST}."]
+
+
+def test_the_way_by_email_is_taken_where_a_page_only_offers_ways_to_log_in(
+    site: Callable[..., Page], make: Make
+) -> None:
+    """Medline's Workday has nothing to fill in there, and the button is below what is shown."""
+    page = site({URL: workday(first="choice")})
+    assert find_problem(page) is RunState.PAUSED_LOGIN
+    assert make()(page.context)
+    assert page.evaluate("sent") == ["up"]
+    assert page.locator("#first").is_visible()
+
+
+def test_a_sign_up_before_hidden_later_steps_is_a_login(site: Callable[..., Page]) -> None:
+    """Milestone's Taleo has all steps in the page, and shows only the first one."""
+    first = "<label>Email <input type=email></label><label>Password <input type=password></label>"
+    later = "<div hidden><div><label>Resume <input type=file></label></div></div>"
+    assert find_problem(site({URL: f"<h1>Register</h1>{first}{later}"})) is RunState.PAUSED_LOGIN
+
+
+BY_EMAIL = "<button type=button>Sign in with email</button>"
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        f"<h1>Data Analyst</h1><p>The advert</p><a href=/apply>Apply now</a>{BY_EMAIL}",
+        f"<h1>Login Systems Engineer</h1><p>The advert</p>{BY_EMAIL}",
+        "<h1>Sign in</h1><button type=button>Sign in with Google</button>",  # nothing it may press
+        # After the login the way to it can still be there, beside the application.
+        f"<h2>Log in to apply</h2><label>First name <input></label>{BY_EMAIL}",
+    ],
+)
+def test_other_pages_with_a_way_to_log_in_are_no_login(
+    site: Callable[..., Page], html: str
+) -> None:
+    assert find_problem(site({URL: html})) is None
 
 
 def test_a_known_account_is_logged_in_even_if_the_sign_up_comes_first(

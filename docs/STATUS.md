@@ -194,6 +194,12 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-31: **A job that is clicked in the dashboard stays open.** The first job of a list opens by itself, and if its
+  answer came after the click, it replaced the job that was clicked.
+- 2026-12-31: **Pages that only offer ways to log in are recognised.** The user's test at Medline (Workday) stopped there:
+  the page has no field yet, only "Sign in with Google", "with LinkedIn" and "with email", so it did not count as a
+  login. The earlier check had pressed that button directly and missed this. Now the whole login path was followed on the
+  real pages of Medline, Qualcomm, Accenture, Milestone (Taleo) and L&T, up to where the login would be typed.
 - 2026-12-31: **Oracle's own careers site confirmed with the user's real login**, including the "Before you apply"
   notice: the code was found 6 seconds into the search and accepted. A whole application is no longer written to the
   login log as an "unknown page about a code".

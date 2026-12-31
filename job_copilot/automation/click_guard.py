@@ -126,7 +126,8 @@ _ACCOUNT_LINKS = {
     rf"(?:create {_ACCOUNT}(?:account|profile)|sign ?up|register)(?: now| here| for free)?"
     r"|(?:i m a )?new (?:user|candidate|applicant)s?(?: registration)?"
     r"|start (?:an |a new |your |new )?application",  # beside Accenture's login
-    "with_password": r"(?:sign ?in|log ?in|continue) with (?:e ?mail(?: address)?|(?:a )?password)"
+    "with_password": r"(?:sign ?in|log ?in|sign ?up|register|continue)"
+    r" with (?:e ?mail(?: address)?|(?:a )?password)"
     r"|use (?:a )?password(?: instead)?"
     r"|(?:use|try|with) (?:your |an )?e ?mail(?: address| id)?(?: instead)?",
     "new_code": rf"(?:re ?send|send|get|request)(?: me)? {_ACCOUNT}"
@@ -404,22 +405,32 @@ def follow_account_link(page: Page, to: str, field: ElementHandle | None = None)
 
     Takes the one closest to `field`. Never follows a link to another site.
     """
-    wording = re.compile(_ACCOUNT_LINKS[to])
     found: list[tuple[int, ElementHandle]] = []
-    links = page.locator(_LINKS).element_handles()
-    for link in links:
-        with contextlib.suppress(Error, ValueError):  # the page can redraw meanwhile
-            if not wording.fullmatch(_wording(link)) or not link.is_visible():
-                continue
-            address = link.evaluate("el => el.closest('a[href]')?.href || ''")
-            if address.startswith("http") and _main(address) != _main(page.url):
-                continue
+    for link in _account_links(page, to):
+        with contextlib.suppress(Error):  # the page can redraw meanwhile
             found.append((link.evaluate(_STEPS_BETWEEN, field) if field else 0, link))
     for _, link in sorted(found, key=lambda entry: entry[0]):
         with contextlib.suppress(Error):
             link.click(timeout=CLICK_WAIT_MS, no_wait_after=True)
             return True
     return False
+
+
+def shows_account_link(page: Page, to: str) -> bool:
+    return bool(_account_links(page, to))
+
+
+def _account_links(page: Page, to: str) -> list[ElementHandle]:
+    wording = re.compile(_ACCOUNT_LINKS[to])
+    found = []
+    for link in page.locator(_LINKS).element_handles():
+        with contextlib.suppress(Error, ValueError):  # the page can redraw meanwhile
+            if not wording.fullmatch(_wording(link)) or not link.is_visible():
+                continue
+            address = link.evaluate("el => el.closest('a[href]')?.href || ''")
+            if not address.startswith("http") or _main(address) == _main(page.url):
+                found.append(link)
+    return found
 
 
 def type_code(page: Page, first: ElementHandle, code: str) -> None:

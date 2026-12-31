@@ -12,13 +12,14 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import BrowserContext, Error, Page
 
-from job_copilot.automation.account_page import AccountPage, read_account_form
+from job_copilot.automation.account_page import AccountPage, is_application, read_account_form
 from job_copilot.automation.browser import current_page
 from job_copilot.automation.click_guard import (
     click_next,
     decline_cookies,
     open_form,
     pass_notice,
+    shows_account_link,
     shows_next,
     submissions_blocked,
     upload_with_button,
@@ -45,7 +46,7 @@ from job_copilot.automation.form_reader import Field, has_form, read_form
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import find_application_email
 from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
-from job_copilot.core.text import without_accents
+from job_copilot.core.text import normalise, without_accents
 
 MAX_STEPS = 15
 MAX_LOGIN_FIELDS = 12
@@ -73,6 +74,14 @@ _BLOCKED_TITLE = re.compile(
 _CHECK_TITLE = re.compile(r"just a moment", re.IGNORECASE)
 _CHECK_HOST = "captcha-delivery.com"  # shows a slider in place of the page, as on SmartRecruiters
 _STILL_LOADING = re.compile(r"(?:loading|please wait|redirecting)\b.{0,40}$", re.I | re.DOTALL)
+_QUESTIONS_SHOWN = (
+    "input:visible:not([type=search], [type=button], [type=submit]), select:visible,"
+    " textarea:visible"
+)
+_LOGIN_HEADING = re.compile(
+    r"(?:please )?(?:sign ?in|log ?in|sign ?up|register|create (?:an |your )?account|welcome back)"
+    r"(?: (?:or|and|to|with|now|here|sign ?in|log ?in)\b.*)?"  # not "Login Systems Engineer"
+)
 _LOGIN_PATH = re.compile(r"/(?:log-?in|sign-?in|authwall)\b", re.IGNORECASE)
 
 
@@ -497,7 +506,7 @@ def _find_problem(page: Page) -> RunState | None:
         return RunState.PAUSED_BLOCKED
     address = urlsplit(page.url)
     is_login = address.hostname in LOGIN_HOSTS or _LOGIN_PATH.search(address.path)
-    if is_login or _wants_password(page) or _wants_phone_or_code(page):
+    if is_login or _wants_password(page) or _wants_phone_or_code(page) or _offers_logins(page):
         return RunState.PAUSED_LOGIN
     return None
 
@@ -515,7 +524,7 @@ def _wants_password(page: Page) -> bool:
     if not any(p.is_visible() for p in passwords):
         return False
     # Some companies show a login only beside the upload that starts an application.
-    return not any(f.kind == "file" for f in read_form(page))
+    return not is_application(page)
 
 
 def _wants_phone_or_code(page: Page) -> bool:
@@ -524,6 +533,18 @@ def _wants_phone_or_code(page: Page) -> bool:
         return False
     form = read_account_form(page)
     return form is not None and form.kind in _NO_PASSWORD
+
+
+def _offers_logins(page: Page) -> bool:
+    """A page that asks nothing yet, but lets one choose between Google, LinkedIn and an email."""
+    if identify_site(page.url) in PORTAL_DOMAINS:
+        return False
+    if page.locator(_QUESTIONS_SHOWN).count():
+        return False
+    headings = page.locator("h1:visible, h2:visible, h3:visible, [role=heading]:visible")
+    if not any(_LOGIN_HEADING.fullmatch(normalise(text)) for text in headings.all_inner_texts()):
+        return False
+    return shows_account_link(page, "with_password")
 
 
 def _questions(page: Page) -> list[str]:
