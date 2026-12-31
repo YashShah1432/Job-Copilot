@@ -56,6 +56,7 @@ from job_copilot.core.site_login import (
 
 MAX_PAGES = 12
 MAX_CODES = 2
+MAX_MESSAGE = 200
 ANSWER_WAIT_SECONDS = 20
 FORM_WAIT_SECONDS = 10
 BUTTON_WAIT_SECONDS = 3
@@ -82,8 +83,10 @@ _WANTS_LINK = re.compile(
     r"|\bcheck your (?:e-?mail|inbox)",
     re.IGNORECASE,
 )
+# Not "Already have an account?", which every sign-up page asks.
 _ACCOUNT_EXISTS = re.compile(
-    r"already (?:exists?|registered|in use|have an account|been (?:used|registered|taken))"
+    r"already (?:exists?|registered|in use|an account|have an account|associated"
+    r"|been (?:used|registered|taken))\b(?!\s*\?)"
     r"|e-?mail (?:address )?is (?:already )?(?:taken|registered|in use)|account exists",
     re.IGNORECASE,
 )
@@ -127,6 +130,8 @@ class _Site:
     # Whether the site said that there is an account, or confirmed the new one.
     has_account: bool = False
     is_created: bool = False
+    # The lines on the page before a form was sent.
+    lines: set[str] = field(default_factory=set)
 
 
 def _is_login(page: Page) -> bool:
@@ -202,7 +207,9 @@ class SignIn:
             return self._confirm_by_link(context, page, site)
         before = _state(page)
         if form is None or form.kind is AccountPage.PHONE:
-            moved = self._once(site, "with_password") and follow_account_link(page, "with_password")
+            # The way from the sign-up to the login can lead there once more.
+            is_open = self._once(site, "with_password") or self._once(site, "with_password again")
+            moved = is_open and follow_account_link(page, "with_password")
             if form and not moved:
                 self.say(f"{host} only lets people in with a phone number and a code sent to it.")
         elif form.kind is AccountPage.SEND_CODE:
@@ -223,14 +230,15 @@ class SignIn:
     def _log_in_or_sign_up(self, page: Page, form: AccountForm, site: _Site, host: str) -> bool:
         may_create = self._may_create_at(page.url)
         if form.kind is AccountPage.LOG_IN:
-            if self._once(site, form.kind):
+            is_new = site.is_created and self._once(site, "log_in to the new account")
+            if self._once(site, form.kind) or is_new:
                 return self._send(page, form, site)
             may_create = may_create and not site.has_account
             if may_create and AccountPage.SIGN_UP not in site.done:
                 return follow_account_link(page, "sign_up", form.passwords[0])
             return self._was_refused(host)
 
-        if AccountPage.SIGN_UP in site.done and _ACCOUNT_EXISTS.search(_text(page)):
+        if AccountPage.SIGN_UP in site.done and _ACCOUNT_EXISTS.search(_news(page, site)):
             site.has_account, site.is_created = True, False
         is_known = self.accounts.state(host) in (AccountState.USED, AccountState.CREATED)
         if site.has_account or is_known or not may_create:
@@ -240,12 +248,21 @@ class SignIn:
         if self._once(site, form.kind):
             site.is_created = True
             return self._send(page, form, site)
-        self.say(f"{host} did not create the account. Its page says why.")
+        why = self._hidden(_news(page, site))
+        self.note(f"no account was created: {why or 'the page says nothing new'}")
+        self.say(f"{host} did not create the account. " + (f"It says: {why}" if why else ""))
         return False
+
+    def _hidden(self, text: str) -> str:
+        """A site's message without the login, short enough to show."""
+        for secret in (self.login.password, self.login.email):
+            text = re.sub(re.escape(secret), "\u2026", text, flags=re.IGNORECASE)
+        return " ".join(text.split())[:MAX_MESSAGE]
 
     def _was_refused(self, host: str) -> bool:
         """Trying a wrong password again and again would lock the account."""
         self.accounts.record(host, self.login.email, AccountState.REFUSED)
+        self.note("the login was refused")
         self.say(f"{host} did not accept your saved login. Log in there yourself this time.")
         return False
 
@@ -270,7 +287,7 @@ class SignIn:
         if _shows_captcha(page):
             self.say("Your saved login is filled in. Do the check for robots, then go on.")
             return False
-        site.asked_at = datetime.now(UTC)
+        site.asked_at, site.lines = datetime.now(UTC), _lines(page)
         if self._press_button(page, form):
             return True
         self.say("Your saved login is filled in, but its button has to be pressed by you.")
@@ -602,6 +619,16 @@ def _text(page: Page) -> str:
     with contextlib.suppress(Error):
         return page.locator("body").inner_text()
     return ""
+
+
+def _lines(page: Page) -> set[str]:
+    return {line.strip() for line in _text(page).splitlines()}
+
+
+def _news(page: Page, site: _Site) -> str:
+    """What the page says now that it did not say before the form was sent."""
+    lines = (line.strip() for line in _text(page).splitlines())
+    return "\n".join(line for line in lines if line and line not in site.lines)
 
 
 def _state(page: Page) -> tuple[str, int, str]:

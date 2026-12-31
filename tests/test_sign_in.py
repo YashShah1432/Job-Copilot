@@ -93,6 +93,27 @@ def workday(first: str = "up", account: str = "", then: str = "form", message: s
     return WORKDAY % (accounts, FORM, then, message, first)
 
 
+def medline(account: str = "") -> str:
+    """As seen on 2026-12-31: buttons that only say "Submit" to a screen reader, lie over the real
+    ones, and a link to the sign-up below a login that is reached with "Sign in with email".
+    """
+    page = workday("choice", account)
+    typed = "<input type=password%s id=one></label>"
+    for old, new in (
+        ('position:absolute;inset:0">${text}</div>', 'position:absolute;inset:0"></div>'),
+        ('aria-label="${text}"', "aria-label=\"${name === 'in' ? 'Submit' : text}\""),
+        ("show('up')\">Sign in with email", "show('in')\">Sign in with email"),
+        ("<h2>Create Account</h2>", "<h3>Create Account</h3>"),
+        ("<h2>Sign In</h2><form", "<h3>Sign In</h3><form"),
+        (typed % "", typed % " autocomplete=current-password"),
+        ("<label><input type=checkbox id=terms>", "<p>As the privacy statement says.</p>\\0"),
+        ("Yes, I have read and consent to the Privacy\n          Policy.", "I Agree"),
+    ):
+        assert page.count(old) == 1, old
+        page = page.replace(old, new.replace("\\0", old))
+    return "<button onclick=\"show('choice')\">Sign In</button>" + page
+
+
 class Inbox:
     def __init__(self, *mails: Mail) -> None:
         self.mails = list(mails)
@@ -178,6 +199,49 @@ def test_the_way_by_email_is_taken_where_a_page_only_offers_ways_to_log_in(
     assert make()(page.context)
     assert page.evaluate("sent") == ["up"]
     assert page.locator("#first").is_visible()
+
+
+def test_a_login_with_a_link_to_the_sign_up_is_told_apart_from_it(
+    site: Callable[..., Page], make: Make, accounts: SiteAccounts
+) -> None:
+    """At Medline the login was typed, and then the link below it pressed in place of its button."""
+    page = site({URL: medline()})
+    assert make()(page.context)
+    assert page.evaluate("sent") == ["in", "up"]
+    assert page.evaluate("ticked") == [True, False]
+    assert page.locator("#first").is_visible()
+    assert accounts.state(HOST) is AccountState.CREATED
+
+
+def test_a_new_account_is_logged_in_where_the_site_asks_for_it(
+    site: Callable[..., Page], make: Make, accounts: SiteAccounts
+) -> None:
+    """After a first login that failed, since there was no account yet."""
+    page = site({URL: medline().replace("show('form', '');", "show('choice', '');")})
+    assert make()(page.context)
+    assert page.evaluate("sent") == ["in", "up", "in"]
+    assert accounts.state(HOST) is AccountState.CREATED
+
+
+def test_the_question_whether_one_has_an_account_is_no_answer(
+    site: Callable[..., Page], make: Make
+) -> None:
+    """Every sign-up page asks "Already have an account?", also when it refuses something else."""
+    refuses = "if (true) return show('up', 'The password is too common');"
+    page = site({URL: workday().replace("if (accounts[email])", refuses + " if (0)")})
+    said: list[str] = []
+    assert not make(said=said)(page.context)
+    assert page.evaluate("sent") == ["up"]
+    assert "The password is too common" in said[-1]
+
+
+def test_a_second_choice_of_ways_to_log_in_is_passed_too(
+    site: Callable[..., Page], make: Make
+) -> None:
+    page_again = medline(PASSWORD).replace("<button onclick=\"show('in')\">Sign In</button>", "")
+    page = site({URL: page_again.replace("show('choice');", "show('up');")})
+    assert make()(page.context)
+    assert page.evaluate("sent") == ["up", "in"]
 
 
 def test_a_sign_up_before_hidden_later_steps_is_a_login(site: Callable[..., Page]) -> None:

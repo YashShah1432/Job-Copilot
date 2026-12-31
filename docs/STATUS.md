@@ -194,6 +194,12 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-31: **Workday's login and sign-up are told apart where a link leads from one to the other.** The user's second
+  test at Medline got to the login form behind "Sign in with email", but an unseen "Submit" lies over its button, so the
+  "Create Account" link below counted as the button: the login was typed and then the link pressed. No account was made,
+  so no code or email came. Also: a bare "I Agree" on a sign-up counts as its terms if the form speaks of them, "Already
+  have an account?" no longer means that there is one, a new account is logged in if the site asks for it, and the log
+  and the user get to see why a site did not create an account. All four pages checked at Medline without typing.
 - 2026-12-31: **A job that is clicked in the dashboard stays open.** The first job of a list opens by itself, and if its
   answer came after the click, it replaced the job that was clicked.
 - 2026-12-31: **Pages that only offer ways to log in are recognised.** The user's test at Medline (Workday) stopped there:

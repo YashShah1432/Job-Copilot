@@ -167,6 +167,19 @@ _STEPS_BETWEEN = """(el, field) => {
   return steps;
 }"""
 _BUTTONS = "button, input[type=button], input[type=submit], [role=button]:not(a)"
+# Workday lays an empty button over the real one, and calls it "Submit" or like the real one.
+_TEXT_BELOW = """el => {
+  if ((el.innerText || el.value || '').trim()) return '';
+  const middle = (box => [box.x + box.width / 2, box.y + box.height / 2])(
+    el.getBoundingClientRect());
+  const below = [...(el.parentElement?.children || [])].find(other => {
+    const box = other.getBoundingClientRect();
+    return other !== el && other.matches('button, input[type=submit]') && box.width
+      && Math.abs(box.x + box.width / 2 - middle[0]) < 5
+      && Math.abs(box.y + box.height / 2 - middle[1]) < 5;
+  });
+  return below ? below.innerText || below.value || '' : '';
+}"""
 MAX_LEVELS = 15
 WINDOW_WAIT_MS = 8000
 # A cookie notice may cover the button.
@@ -371,6 +384,7 @@ def _account_buttons(kind: str, fields: list[ElementHandle]) -> list[tuple[Eleme
         texts = [(b, _wording(b)) for b in box.query_selector_all(_BUTTONS) if b.is_visible()]
         if any(_SENDS_APPLICATION.search(text) for _, text in texts):
             return []
+        texts = [(b, normalise(b.evaluate(_TEXT_BELOW)) or text) for b, text in texts]
         found = [(b, text) for b, text in texts if wording.fullmatch(text) and b.is_enabled()]
         if kind == "code":  # beside "Next", the one that checks the code comes first
             found = [(b, text) for b, text in found if _NAMES_CODE.search(text)] or found

@@ -38,6 +38,7 @@ _CHECKS_CODE = re.compile(r"(?:verify|confirm|validate) (?:the )?(?:\w+ )?(?:cod
 _NEW_ACCOUNT = re.compile(r"\b(?:create (?:an |your |a )?(?:account|profile)|sign ?up|register)\b")
 _LOGS_IN = re.compile(r"\b(?:sign|log) ?in\b")
 _TERMS = re.compile(r"\b(?:terms|privacy|polic(?:y|ies)|conditions|data protection|consent)\b")
+_AGREES = re.compile(r"(?:yes )?(?:i )?(?:have read and )?(?:agree|accept|consent)")
 _ADVERTS = re.compile(
     r"\b(?:newsletters?|marketing|offers|promotion\w*|alerts?|sms|whats ?app|text messages"
     r"|similar|future|recommend\w*|updates|talent (?:community|network|pool)|partners)\b"
@@ -228,6 +229,7 @@ def _with_password(
     )
     if len(passwords) == 2 or _is_sign_up(page, form, names[0]):
         form.kind = AccountPage.SIGN_UP
+        form.terms += _bare_terms(form.others, passwords[0])
     return form
 
 
@@ -235,10 +237,13 @@ def _is_sign_up(page: Page, form: AccountForm, password_name: str) -> bool:
     """With a single password, the button tells whether an account is made or used."""
     if _LOGS_IN.search(account_button("log_in", form.fields)):
         return False
+    heading = normalise(" ".join(page.locator("h1, h2").all_inner_texts()[:3]))
+    is_named = bool(_NEW_ACCOUNT.search(heading))
+    if "current password" in password_name and not is_named:
+        return False  # the button that was found may only lead to the sign-up
     if _NEW_ACCOUNT.search(account_button("sign_up", form.fields)):
         return True
-    heading = normalise(" ".join(page.locator("h1, h2").all_inner_texts()[:3]))
-    return "new password" in password_name or bool(_NEW_ACCOUNT.search(heading))
+    return "new password" in password_name or is_named
 
 
 def _is_email(field: Field, about: dict[int, dict[str, object]]) -> bool:
@@ -273,3 +278,10 @@ def _terms(fields: list[Field]) -> list[ElementHandle]:
         if _TERMS.search(text) and not _ADVERTS.search(text):
             found.append(box.element)
     return found
+
+
+def _bare_terms(fields: list[Field], password: ElementHandle) -> list[ElementHandle]:
+    """A single "I agree", if the form around it tells that this is about the site's terms."""
+    bare = [f.element for f in _unticked(fields) if _AGREES.fullmatch(normalise(f.question))]
+    around = normalise(password.evaluate("el => el.form?.innerText || ''"))
+    return bare if len(bare) == 1 and _TERMS.search(around) else []
