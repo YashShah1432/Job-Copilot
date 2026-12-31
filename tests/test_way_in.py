@@ -63,6 +63,21 @@ def test_a_page_with_words_can_also_go_on_by_itself(
     assert page.url == LOGIN
 
 
+def test_a_notice_between_the_advert_and_the_form_is_passed(site: Callable[..., Page]) -> None:
+    text = "Before you apply: your resume and your application should say the same."
+    page = site(
+        {
+            URL: "<h1>Engineer</h1>"
+            "<button type=button onclick='box.showModal()'>Apply now</button>"
+            f"<dialog id=box><p>{text}</p>"
+            f"<button type=button onclick=\"location.href = '{FORM}'\">OK</button></dialog>",
+            FORM: FIELDS,
+        }
+    )
+    assert go_to_form(page.context)
+    assert page.url == FORM
+
+
 # How SuccessFactors builds it, at the top and at the bottom of the page.
 MENU = f"""<span itemscope itemtype="http://schema.org/JobPosting"><h1>Data Scientist</h1>
 <label>Select how often (in days) to receive an alert: <input value=7></label>

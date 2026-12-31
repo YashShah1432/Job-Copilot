@@ -20,7 +20,24 @@ _OPENS_FORM = re.compile(
     r"|apply (?:now )?(?:for|to) (?:(?:this|the) )?"
     r"(?:job|position|role|vacancy|opening|opportunity)(?: (?:now|online|here))?"
     r"|(?:start|begin) (?:your |my |an |the )?application|i m interested"
+    r"|(?:register|sign ?up|sign ?in|log ?in) (?:(?:and|to) )?apply(?: now)?"
 )
+# Some sites show a notice after "Apply now". Only these two kinds are passed, since elsewhere OK
+# can mean "yes, send it" or "I agree".
+_NOTICES = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]"
+_PASSES_NOTICE = re.compile(r"ok|okay|got it|continue|proceed|i understand|understood")
+_CLOSES_NOTICE = re.compile(r"|cancel|close|x|dismiss|not now")
+_IS_NOTICE = re.compile(
+    r"\b(?:log ?in|sign ?in|register|sign ?up)\b(?: \w+){0,4} (?:to|before) "
+    r"(?:apply|applying|continue|proceed)\b"
+    r"|\bbefore (?:you )?(?:apply|applying|start|begin)\b"
+)
+_ASKS_CONSENT = re.compile(
+    r"\b(?:agree\w*|accept\w*|consent\w*|terms|privacy|polic(?:y|ies)|confirm\w*|declare|certify"
+    r"|are you sure|do you (?:want|wish)|would you like|by (?:clicking|pressing|continuing)"
+    r"|(?:will|is going to|to) be (?:sent|submitted|shared)|(?:submit|send) (?:your|the|my|this))\b"
+)
+MAX_NOTICE = 500
 _UPLOADS_RESUME = re.compile(
     r"(?:upload|attach|add)(?: (?:a|your|new|a new))? (?:resume|cv)(?: (?:or )?cv)?(?: file)?"
 )
@@ -77,6 +94,7 @@ _PUBLISHED_JOBS = """() => [...document.querySelectorAll('script[type="applicati
   || document.querySelectorAll('[itemtype$="schema.org/JobPosting"]').length"""
 _ACCOUNT = r"(?:an |a |your |my |the |new )*"
 _CODE_WORD = r"(?:code|otp|pin|passcode)"
+_NAMES_CODE = re.compile(rf"\b{_CODE_WORD}\b")
 # What sends a login, a sign-up, an email address or an emailed code. The full wording must match.
 _ACCOUNT_BUTTONS = {
     "log_in": r"(?:sign ?in|log ?in)(?: now| securely)?|continue|next|submit",
@@ -258,6 +276,36 @@ def open_form(page: Page, pressed: frozenset[str] = frozenset(), title: str = ""
     return text
 
 
+def pass_notice(page: Page) -> bool:
+    """Press OK in a notice that a company's "Apply now" opened, such as "Please log in to apply".
+
+    Never one that asks something, needs an agreement or could send anything. The rest is left to
+    the user.
+    """
+    if identify_site(page.url) in PORTAL_DOMAINS:
+        return False
+    for window in page.locator(_NOTICES).element_handles():
+        with contextlib.suppress(Error):  # the page can redraw meanwhile
+            shown = window.inner_text()
+            text = normalise(shown)
+            if not window.is_visible() or "?" in shown or len(text) > MAX_NOTICE:
+                continue
+            if not _IS_NOTICE.search(text) or _ASKS_CONSENT.search(text):
+                continue
+            if window.query_selector("form, input:not([type=button]), textarea, select"):
+                continue
+            buttons = [(b, _wording(b)) for b in window.query_selector_all(_WAYS_IN)]
+            shown_ones = [(b, wording) for b, wording in buttons if b.is_visible()]
+            goes_on = [b for b, wording in shown_ones if _PASSES_NOTICE.fullmatch(wording)]
+            others = [w for _, w in shown_ones if not _PASSES_NOTICE.fullmatch(w)]
+            if len(goes_on) != 1 or not all(_CLOSES_NOTICE.fullmatch(w) for w in others):
+                continue
+            with submissions_blocked(page):
+                goes_on[0].click(timeout=CLICK_WAIT_MS, no_wait_after=True)
+            return True
+    return False
+
+
 def _beside_heading(
     page: Page, title: str, ways: list[tuple[str, str, ElementHandle]]
 ) -> list[tuple[str, str, ElementHandle]]:
@@ -323,6 +371,8 @@ def _account_buttons(kind: str, fields: list[ElementHandle]) -> list[tuple[Eleme
         if any(_SENDS_APPLICATION.search(text) for _, text in texts):
             return []
         found = [(b, text) for b, text in texts if wording.fullmatch(text) and b.is_enabled()]
+        if kind == "code":  # beside "Next", the one that checks the code comes first
+            found = [(b, text) for b, text in found if _NAMES_CODE.search(text)] or found
         if found:
             return found if len({text for _, text in found}) == 1 else []
     return []

@@ -16,6 +16,7 @@ from job_copilot.automation.click_guard import (
     decline_cookies,
     open_form,
     open_list,
+    pass_notice,
     press_choice,
     press_lone_button,
     submissions_blocked,
@@ -173,6 +174,7 @@ JOB = '<script type=\'application/ld+json\'>{"@type": "JobPosting"}</script>'
         "<a href='/apply' {}>Apply for Position</a>",
         "<button type=button {}>Apply to this role now</button>",
         "<button type=button {}>Start your application</button>",
+        "<button type=button {}>Register And Apply</button>",
         # The same button at the top and the bottom of a page about one job.
         JOB
         + "<button type=button {0}>Apply now</button><button type=button {0}>Apply now</button>",
@@ -380,3 +382,60 @@ def test_only_letters_and_digits_are_typed_as_a_code(site: Callable[..., Page], 
     type_code(page, box, "4A8")
     assert box.input_value() == "4A8"
     assert page.evaluate("window.sent") is None
+
+
+def notice(text: str, more: str = "", tag: str = "dialog open") -> str:
+    closing = tag.split()[0]
+    return f"<{tag}><p>{text}</p>{more}<button type=button {COUNT}>OK</button></{closing}>"
+
+
+CANCEL = "<button type=button onclick=\"document.title = 'cancelled'\">Cancel</button>"
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        # Oracle's own careers site
+        notice(
+            "<h2>Before you apply</h2>Important: Ensure your resume and job application contain"
+            " accurate and identical information. You will not be able to edit after submission.",
+            "<button type=button aria-label=Close></button>",
+        ),
+        notice("Please login to apply for this job", CANCEL, "div role=dialog"),  # PeopleStrong
+        notice("You need to sign in with your account to continue.", CANCEL, "div aria-modal=true"),
+    ],
+)
+def test_a_notice_after_apply_is_passed(site: Callable[..., Page], window: str) -> None:
+    page = site({URL: window})
+    assert pass_notice(page)
+    assert clicks(page) == 1
+    assert page.title() != "cancelled"
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        notice("Do you want to apply for this job?", CANCEL),
+        notice("Before you apply: your profile will be sent to the company."),
+        notice("Before you apply, note that by continuing you accept our terms."),
+        notice("Please log in to apply. Do you agree to our privacy policy?"),
+        notice("Your session has ended."),
+        notice("Please log in to apply.", "<input type=email>"),
+        notice("Please log in to apply.", "<button type=button>Send application</button>"),
+        notice("Please log in to apply.", f"<button type=button {COUNT}>Continue</button>"),
+        notice("Please log in to apply.", tag="div"),  # a part of the page, not a window over it
+        notice("Please log in to apply.", tag="div role=dialog hidden"),
+        notice("Before you apply, read this. " + "It is long. " * 60),
+    ],
+)
+def test_any_other_window_is_left_to_the_user(site: Callable[..., Page], window: str) -> None:
+    page = site({URL: window})
+    assert not pass_notice(page)
+    assert clicks(page) == 0
+
+
+def test_a_notice_of_a_portal_is_never_passed(site: Callable[..., Page]) -> None:
+    address = "https://www.linkedin.com/jobs/view/1"
+    page = site({address: notice("Please log in to apply.")})
+    assert not pass_notice(page)
+    assert clicks(page) == 0

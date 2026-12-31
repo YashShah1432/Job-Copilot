@@ -194,6 +194,14 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2026-12-31: **More company logins are found, tried on real pages without logging in.** Followed Apply at Oracle,
+  L&T (PeopleStrong), Virtusa (Phenom), Medline (Workday), Accenture, Qualcomm (Eightfold), Harman (Avature) and
+  Milestone (Taleo). New: "Register and Apply"; a notice after Apply ("Before you apply", "Please log in to apply") is
+  passed; a form that begins with a code to the email address ("Get OTP") is recognised although later steps with an
+  upload are already in the page; "Verify OTP" is pressed before "Next". Harman needs no login, and Taleo's arrow
+  without words is left to the user. Still open: real logins there, which the user starts.
+- 2026-12-31: **A pasted link to a company's own page is read directly** (`automation/job_page.py`): title, company and
+  description, without other jobs listed below it. Tried at Honeywell, Oracle, Accenture, L&T and Harman.
 - 2026-12-30: **Five conditions of the user to skip a job.** Closed, match below 50% (a setting), asks for more
   years than the user has (now also in the title), no description, or none of skills, experience, education and notice
   stated. Closed jobs are recognised by the words of each portal and by its "not found" page, and jobs read earlier

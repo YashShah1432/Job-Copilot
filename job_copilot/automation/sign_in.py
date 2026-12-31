@@ -328,7 +328,7 @@ class SignIn:
         self.say("Entered the code from your email.")
         if page.url == before[0] and _still_hold(form.code, code):
             button = self._press_button(page, form)
-            if "code" in button:
+            if "code" in button or "otp" in button:
                 _go_on_after(page, form.code)
             if not button and _still_hold(form.code, code):
                 self.say("Its button has to be pressed by you.")

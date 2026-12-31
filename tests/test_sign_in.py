@@ -551,6 +551,40 @@ def test_a_sign_up_can_check_the_email_address_first(site: Callable[..., Page], 
     assert page.evaluate("made") == ["asha@example.com", "Asha", "India"]
 
 
+# Like the first step of Virtusa's application (Phenom). The upload belongs to a later step.
+OTP_FIRST = f"""
+<h1>Associate (CREQ1)</h1><ol><li>Email Verification</li><li>Upload Resume</li></ol>
+<div id=later hidden><div><input type=file><button type=button>Upload Resume</button></div></div>
+<div id=whole><form onsubmit="event.preventDefault(); if (otp.value === '482913') {{
+  steps.push('next'); whole.hidden = true; after.hidden = false; }}">
+<div><label for=mail>Email Address</label><input id=mail name=email type=text>
+<button type=button id=get onclick="window.steps = ['get ' + mail.value]; enter.hidden = false">
+Get OTP</button></div>
+<div id=enter hidden><label for=otp>Enter OTP</label><input id=otp type=text>%s</div>
+<button type=submit>Next</button></form></div><div id=after hidden>{FORM}</div>"""
+VERIFY = """<button type=button onclick="if (otp.value !== '482913') return;
+  steps.push('verify'); enter.hidden = get.hidden = mail.disabled = true">Verify OTP</button>"""
+
+
+@pytest.mark.parametrize(("more", "steps"), [("", ["next"]), (VERIFY, ["verify", "next"])])
+def test_an_application_can_begin_with_a_code_to_the_email_address(
+    site: Callable[..., Page], make: Make, more: str, steps: list[str]
+) -> None:
+    page = site({URL: OTP_FIRST % more})
+    said, noted = list[str](), list[str]()
+    make(Inbox(mail("Your OTP is 482913")), said=said, noted=noted)(page.context)
+    assert page.evaluate("steps") == ["get asha@example.com", *steps], [said, noted]
+    assert page.locator("#after").is_visible()
+
+
+def test_an_upload_that_only_looks_different_is_part_of_an_application(
+    site: Callable[..., Page],
+) -> None:
+    hidden = "<label>Resume<input type=file style='display:none'></label>"
+    page = site({URL: f"<form>{hidden}<label>Email <input></label><button>Next</button></form>"})
+    assert read_account_form(page) is None
+
+
 B2C = "https://acmeprejoiner.b2clogin.com/acme.onmicrosoft.com/oauth2/v2.0/authorize"
 # Microsoft's login for customers: the password first, then a code by email, on pages of one form.
 B2C_LOGIN = f"""

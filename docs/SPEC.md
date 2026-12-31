@@ -12,6 +12,8 @@ resume to it, and fills in the application. **The user always submits.**
    whatever its wording, and blocks submit events while the automation is working.
    On a company's own site it may also press "Apply now", if that only opens the form, "Upload resume", and the
    button that refuses cookies. It never does the first on a portal, and never accepts cookies.
+   A notice that Apply opens may be passed with its OK only if it says to log in first or what to know "before you
+   apply": not if it asks something, wants an agreement, has a field or speaks of sending.
    With a login the user saved, it may also press the button of a page that only logs in, signs up or takes an emailed
    code. Before that it checks that nothing around those fields belongs to an application: no upload, no long text,
    no other question, and no button that sends an application.
@@ -125,6 +127,8 @@ cannot be automated, hand it to the user and carry on with the run.
   tab of its own and before the AI is asked, so both texts cost one request. The company's words come first; its years
   replace those of the portal. If the page shows no description, needs a login or is about another job, the portal's
   text counts alone and the notes of the job say so. A job that is closed at the company is marked `FAILED`.
+- A pasted link can also lead to a company's own page. It is read the same way, if it names one job in a visible
+  heading and has a description.
 - **To confirm** names started applications that do not suit the user by today's settings, with the reason. The user
   can move them to Skipped together. JobCopilot never does that by itself, since one of them may have been sent.
 - Years in a title, such as "10+ Years", are compared without the AI.
@@ -188,7 +192,8 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **From an advert to its form:** on a company's site JobCopilot presses "Apply", "Apply now" or the like, up to four
   times in a row, also into new tabs or in the menu that Apply opens, until a form or a login is open. It waits while
   a page is still empty, and looks again when a page loads anew. If a page lists several jobs, it only presses the
-  button beside this job's title. It never does this on a portal.
+  button beside this job's title. It never does this on a portal. A notice in between ("Please log in to apply") is
+  passed, see section 1.
 - **Steps:** after each step it presses Next itself. If it may not (the button sends the page, as one does that emails
   a code) or the site wants something more, it shows what is left (`PAUSED_NEXT_STEP`). As soon as the user has moved
   on, or has finished a login, it goes on by itself. That also holds while it asks "Did you submit this

@@ -33,8 +33,8 @@ _FOR_LOGIN = re.compile(
     r"\b(?:(?:sign|log) ?in|sign ?up|register|otp|one time|verif(?:y|ication)"
     r"|create (?:an )?account)\b"
 )
-_SENDS_CODE = re.compile(r"send (?:me )?(?:a |the )?(?:\w+ )?code")
-_CHECKS_CODE = re.compile(r"(?:verify|confirm|validate) (?:the )?(?:\w+ )?code")
+_SENDS_CODE = re.compile(r"(?:send|get|request|email) (?:me )?(?:an? |the )?(?:\w+ )?(?:code|otp)")
+_CHECKS_CODE = re.compile(r"(?:verify|confirm|validate) (?:the )?(?:\w+ )?(?:code|otp)")
 _NEW_ACCOUNT = re.compile(r"\b(?:create (?:an |your |a )?(?:account|profile)|sign ?up|register)\b")
 _LOGS_IN = re.compile(r"\b(?:sign|log) ?in\b")
 _TERMS = re.compile(r"\b(?:terms|privacy|polic(?:y|ies)|conditions|data protection|consent)\b")
@@ -53,6 +53,12 @@ _IS_SHOWN = """el => {
   return box.width > 1 && box.height > 1 && box.right + scrollX > 0 && box.bottom + scrollY > 0
     && !el.disabled && !el.readOnly && !el.closest('[aria-hidden=true], [inert]')
     && el.checkVisibility({visibilityProperty: true, opacityProperty: true});
+}"""
+# An upload is often hidden behind its button. In a later step, everything around it is hidden too.
+_IN_HIDDEN_STEP = """el => {
+  let box = el.parentElement;
+  while (box && getComputedStyle(box).display === 'contents') box = box.parentElement;
+  return Boolean(box) && !box.checkVisibility();
 }"""
 _OLD_PASSWORD = re.compile(r"\b(?:current|old|existing) password\b")
 MIN_CODE_BOXES = 4
@@ -90,7 +96,11 @@ class AccountForm:
 
 def read_account_form(page: Page) -> AccountForm | None:
     """The login, sign-up, email or code form that is open, if the page is one."""
-    fields = read_form(page, everywhere=True)
+    fields = [
+        f
+        for f in read_form(page, everywhere=True)
+        if f.kind != "file" or not f.element.evaluate(_IN_HIDDEN_STEP)
+    ]
     if any(f.kind in ("file", "long_text") for f in fields):
         return None  # part of an application
     passwords = [
@@ -115,9 +125,11 @@ def read_account_form(page: Page) -> AccountForm | None:
     boxes = _code_boxes(page, typed, about)
     code = boxes or [f for f in typed if _is_code(f, about)]
     # An address that is there already is the one that the code went to.
-    others = [f for f in typed if f not in code and not (_is_email(f, about) and "@" in f.value)]
-    if code and not others and (len(code) == 1 or code is boxes):
-        return AccountForm(AccountPage.CODE, code=[f.element for f in code])
+    sent_to = [f for f in typed if f not in code and _is_email(f, about) and "@" in f.value]
+    others = [f for f in typed if f not in code and f not in sent_to]
+    if code and not others and len(sent_to) < 2 and (len(code) == 1 or code is boxes):
+        email = sent_to[0].element if sent_to else None
+        return AccountForm(AccountPage.CODE, email, code=[f.element for f in code])
     questions = [f for f in fields if f.kind != "checkbox"]
     if len(questions) == 1 and typed and _is_email(typed[0], about):
         return AccountForm(

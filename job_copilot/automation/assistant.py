@@ -18,6 +18,7 @@ from job_copilot.automation.click_guard import (
     click_next,
     decline_cookies,
     open_form,
+    pass_notice,
     shows_next,
     submissions_blocked,
     upload_with_button,
@@ -417,13 +418,18 @@ def wait_until_shown(context: BrowserContext) -> None:
 
 
 def _wait_for_change(context: BrowserContext, page: Page, address: str) -> None:
-    """A form can open in a new tab, on a new page, in a pop-up or further down."""
-    deadline = time.monotonic() + FORM_WAIT_MS / 1000
+    """A form can open in a new tab, on a new page, in a pop-up or further down.
+
+    Some sites show a notice first.
+    """
+    deadline, is_passed = time.monotonic() + FORM_WAIT_MS / 1000, False
     while time.monotonic() < deadline:
         with contextlib.suppress(Error):  # between two pages
             is_new = current_page(context) != page or page.url != address
             if is_new or page.locator("[role=menuitem]:visible").count() or has_form(page):
                 return
+            if not is_passed:
+                is_passed = pass_notice(page)
         page.wait_for_timeout(250)
 
 
