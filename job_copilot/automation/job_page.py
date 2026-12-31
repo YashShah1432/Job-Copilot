@@ -19,11 +19,12 @@ from job_copilot.core.filters import work_mode
 from job_copilot.core.job_url import (
     LOGIN_HOSTS,
     PORTAL_DOMAINS,
+    employer_host,
     external_id_from_url,
     identify_site,
 )
 from job_copilot.core.jobs import JobPosting
-from job_copilot.core.text import html_to_text
+from job_copilot.core.text import html_to_text, normalise
 
 # Only shown to visitors who are not logged in.
 _INVITATIONS = {
@@ -43,6 +44,7 @@ _COUNTS_CALENDAR_DAYS = {"naukri", "hirist"}
 _PUBLISHES_MONTHS = {"hirist", "instahyre", "cutshort", "unstop"}
 # Pages often load the description after everything else.
 JOB_WAIT_SECONDS = 10
+MAX_TEXT = 20_000
 GONE_SECONDS = 2.0
 # Hirist first shows every page as it does to visitors.
 LOGIN_CHECK_SECONDS = 5
@@ -105,6 +107,45 @@ _END = re.compile(
     r"|job search faster with premium.*|apply for this job|create a job alert)$",
     re.I,
 )
+
+
+# At least two of these are in every description, but not in a list of jobs or a login.
+_ABOUT_WORK = re.compile(
+    r"\b(?:responsibilit\w+|requirements?|qualifications?|experience|skills?|you will|you'll"
+    r"|what you|about the (?:role|job|team)|job description|degree|duties)\b",
+    re.I,
+)
+MIN_TEXT = 500  # characters; a shorter text is a menu or a notice
+# What surrounds the text is left out. Nothing on the page is changed.
+_MAIN_TEXT = """() => {
+  const around = 'nav, header, footer, aside, form, dialog, script, style, noscript, [role=dialog],'
+    + ' [role=navigation], [role=banner], [role=contentinfo], [class*=cookie i], [id*=cookie i]';
+  const text = box => {
+    const lines = [];
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let block = null;
+    while (walk.nextNode()) {
+      const parent = walk.currentNode.parentElement, words = walk.currentNode.data.trim();
+      if (!words || !parent.checkVisibility() || parent.closest(around)) continue;
+      const own = parent.closest('p, li, div, td, h1, h2, h3, h4, h5, section, article');
+      if (own === block && lines.length) lines[lines.length - 1] += ' ' + words;
+      else lines.push(words);
+      block = own;
+    }
+    return lines.join('\\n');
+  };
+  const boxes = [...document.querySelectorAll('main, [role=main], article')].map(text);
+  return boxes.sort((a, b) => b.length - a.length)[0] || text(document.body);
+}"""
+_OTHER_JOBS = re.compile(
+    r"^\s*(?:similar|related|recommended|other|more) (?:jobs|roles|positions|openings)\W*$",
+    re.I | re.M,
+)
+# How a page names its job for links that are shared.
+_SHARED_TITLES = "meta[property='og:title'], meta[name=title]"
+_HEADINGS = "h1:visible, h2:visible, [role=heading]:visible"
+_CAREERS = re.compile(r"\W*\b(?:careers?|jobs?)\b.*$", re.I)
+_SITE_OF_CAREERS = re.compile(r"(?:www|(?:my)?careers?|jobs?|jobsearch|apply|recruit\w*)\d*", re.I)
 
 
 class JobPageError(Exception):
@@ -189,6 +230,8 @@ def read_job(page: Page, link: str) -> JobPage:
             if ending := page_ending(page):
                 kind = JobClosedError if ending.how is How.CLOSED else JobPageError
                 raise kind(describe(ending))
+            if not is_portal and (job := _from_company(page, link)):
+                return job
             raise JobPageError(
                 "The job description could not be read from this page. "
                 "Copy it into a text file and use --tailor instead."
@@ -581,6 +624,47 @@ def _published(value: object) -> datetime | None:
 def _end_of(day: date, now: datetime) -> datetime:
     """The last moment of a day, local time, but never in the future."""
     return min(datetime.combine(day, clock.max).astimezone(), now)
+
+
+def main_text(page: Page) -> str:
+    """The text of the page without menus, forms, notices and other jobs around it."""
+    text = str(page.evaluate(_MAIN_TEXT))
+    others = _OTHER_JOBS.search(text)
+    # Such a heading can also stand above the description, as a link to what is below.
+    before = text[: others.start()].rstrip() if others else ""
+    return before if is_description(before) else text
+
+
+def is_description(text: str) -> bool:
+    about = {word.lower() for word in _ABOUT_WORK.findall(text)}
+    return len(text) >= MIN_TEXT and len(about) >= 2
+
+
+def _from_company(page: Page, link: str) -> JobPage | None:
+    """A company's own page without job data, as from Oracle, Avature and PeopleStrong.
+
+    Its title counts only if it is a heading too, since a list of jobs has another one.
+    """
+    text = main_text(page)
+    named = [x.get_attribute("content") or "" for x in page.locator(_SHARED_TITLES).all()]
+    headings = [heading.text_content() or "" for heading in page.locator(_HEADINGS).all()]
+    shown = {normalise(heading) for heading in headings}
+    title = next((x.strip() for x in named if normalise(x) and normalise(x) in shown), "")
+    if not title or not is_description(text):
+        return None
+    site_names = page.locator("meta[property='og:site_name']").all()
+    company = next((x.get_attribute("content") or "" for x in site_names), "")
+    company = _CAREERS.sub("", company).strip() or _company_in_address(link)
+    posting = JobPosting(
+        portal=identify_site(link), url=link, title=title, company=company, is_priority=True
+    )
+    return JobPage(posting, text[:MAX_TEXT])
+
+
+def _company_in_address(link: str) -> str:
+    """ "Acme" for careers.acme.com and for acmecareers.jobsystem.com."""
+    labels = [x for x in employer_host(link).split(".") if not _SITE_OF_CAREERS.fullmatch(x)]
+    return re.sub(r"(?:careers?|jobs?)$", "", labels[0]).capitalize() if labels else ""
 
 
 def _from_text(page_title: str, text: str, link: str) -> JobPage | None:

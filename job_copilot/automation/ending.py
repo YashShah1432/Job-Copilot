@@ -127,6 +127,7 @@ _CLOSED = _any(
     r"\bno (?:job )?(?:listings|openings|vacancies|(?:open|available|current) (?:jobs|roles"
     r"|positions|openings|vacancies))\b.{0,20}\b(?:at (?:the|this) (?:moment|time)|right now"
     r"|available|currently)\b",
+    rf"\b(?:can't|cannot) view this {_JOB} (?:because|as|since) (?:it's|it is) (?:not|no longer)\b",
     r"\bcurrently (?:have )?no (?:job )?(?:openings|vacancies|open (?:jobs|roles|positions))\b",
     rf"\bpage\b[^,;]{{0,90}}(?:{_MISSING}|no longer available|been removed)",
     r"^\W?(?:error )?404(?:\W*(?:$|error|not|page)| [|\u2013\u2014-] )",

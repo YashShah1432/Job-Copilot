@@ -5,9 +5,16 @@ from collections.abc import Callable
 import pytest
 from playwright.sync_api import Page
 
+from job_copilot.automation import job_page
 from job_copilot.automation.company_text import joined, posting_address, read_company_text
-from job_copilot.automation.job_page import JobClosedError, JobPageError
+from job_copilot.automation.job_page import JobClosedError, JobPageError, read_job
 from tests.test_job_page import job_data
+
+
+@pytest.fixture
+def quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(job_page, "JOB_WAIT_SECONDS", 0.5)
+
 
 START = "https://www.linkedin.com/jobs/view/123/"
 ACME = "https://careers.acme.example/jobs/7"
@@ -72,6 +79,62 @@ def test_pages_without_the_description(
         read_company_text(page.context, ACME, "Data Scientist" if "Nurse" in content else "")
     assert type(raised.value) is error
     assert page.context.pages == [page]
+
+
+@pytest.mark.parametrize(
+    ("link", "head", "company"),
+    [
+        # As on real pages of Oracle, Accenture and PeopleStrong on 2026-12-31.
+        (
+            "https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/7",
+            "<meta property='og:title' content='AI Engineer'>"
+            "<meta property='og:site_name' content='Acme Careers'>",
+            "Acme",
+        ),
+        (
+            "https://www.acme.com/in-en/careers/jobdetails?id=7_en",
+            "<meta property='og:title' content='AI Engineer'>",
+            "Acme",
+        ),
+        (
+            "https://acmecareers.peoplestrong.com/job/detail/ACME_7",
+            "<title>Candidate Portal</title><meta name=title content='AI Engineer'>",
+            "Acme",
+        ),
+    ],
+)
+def test_a_link_to_a_companys_own_page_is_read_directly(
+    site: Callable[..., Page], quick: None, link: str, head: str, company: str
+) -> None:
+    others = "<h2>Similar jobs</h2><p>Lead Engineer, 12+ years</p>"
+    job = read_job(site({link: f"{head}<nav>Jobs</nav><main>{WORK}{others}</main>"}), link)
+    assert (job.posting.title, job.posting.company) == ("AI Engineer", company)
+    assert "5+ years of experience with Python" in job.description
+    assert "12+ years" not in job.description
+    assert job.posting.url == link
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"<meta property='og:title' content='Jobs at Acme'><main>{WORK}</main>",  # another heading
+        f"<main>{WORK}</main>",
+        "<meta property='og:title' content='AI Engineer'><h1>AI Engineer</h1><p>Loading</p>",
+    ],
+)
+def test_a_page_that_does_not_name_one_job_is_not_taken_for_one(
+    site: Callable[..., Page], quick: None, content: str
+) -> None:
+    with pytest.raises(JobPageError, match="could not be read"):
+        read_job(site({ACME: content}), ACME)
+
+
+def test_a_company_that_cannot_show_the_job_has_closed_it(
+    site: Callable[..., Page], quick: None
+) -> None:
+    text = "<p>You can’t view this job because it's not available at this time.</p>"
+    with pytest.raises(JobClosedError):
+        read_job(site({ACME: f"<title>Job Details | Acme</title>{text}"}), ACME)
 
 
 def test_a_company_that_lets_nobody_in_is_named_as_such(site: Callable[..., Page]) -> None:

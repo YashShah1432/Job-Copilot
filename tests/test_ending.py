@@ -148,6 +148,7 @@ CLOSED = [
     "This job is no longer available.",
     "The job you are looking for is no longer open.",
     "Sorry, this position has been filled.",
+    "You can\u2019t view this job because it's not available at this time.",
     "This job posting has expired",
     "The requisition you requested is closed",
     "We are not currently accepting applications for this role",
