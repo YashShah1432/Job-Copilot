@@ -51,8 +51,8 @@ _LINKEDIN_TYPES = {
     JobType.TEMPORARY: "T",
     JobType.FREELANCE: "C",
 }
+# Indeed would leave out jobs that state no kind. Those are full-time, so it is not asked for that.
 _INDEED_TYPES = {
-    JobType.FULL_TIME: "fulltime",
     JobType.INTERNSHIP: "internship",
     JobType.CONTRACT: "contract",
     JobType.PART_TIME: "parttime",

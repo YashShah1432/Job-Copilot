@@ -161,6 +161,10 @@ class ChosenTypes(BaseModel):
     types: list[JobType]
 
 
+class ChosenLook(BaseModel):
+    look: Literal["night", "day"]
+
+
 class DailyTime(BaseModel):
     time: clock | None
 
@@ -582,6 +586,7 @@ def read_config() -> Config:
 
 @router.put("/config")
 def write_config(config: Config) -> Config:
+    config.job_types_chosen = True  # the page shows them, so saving it confirms them
     save_settings(get_user_data_dir() / "config.json", config)
     judge_again()
     return config
@@ -606,6 +611,15 @@ def choose_job_types(chosen: ChosenTypes) -> dict[str, Any]:
     config.job_types = [kind for kind in JobType if kind in chosen.types]
     write_config(config)
     return overview()
+
+
+@router.put("/look")
+def choose_look(chosen: ChosenLook) -> dict[str, str]:
+    """Show the dashboard by night or by day from now on."""
+    config = _config()
+    config.look = chosen.look
+    save_settings(get_user_data_dir() / "config.json", config)
+    return {"look": config.look}
 
 
 @router.get("/daily")

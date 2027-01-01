@@ -54,7 +54,9 @@ class Config(_Settings):
     preferred_locations: list[str] = []
     work_modes: list[Literal["Remote", "Hybrid", "Onsite"]] = ["Remote", "Hybrid", "Onsite"]
     # Internship, contract and so on, chosen for each search. Empty means every kind.
-    job_types: list[JobType] = []
+    job_types: list[JobType] = [JobType.FULL_TIME]
+    # Whether the user chose them. Only then does an empty list mean every kind.
+    job_types_chosen: bool = False
     min_experience: float = Field(default=0, ge=0)
     max_experience: float | None = Field(default=None, ge=0)
     posted_within_hours: int | None = Field(default=None, ge=1)
@@ -95,6 +97,8 @@ class Config(_Settings):
     watched_companies: list[str] = []
     # Companies leave openings online for months, and old ones are rarely worth the time.
     watched_within_days: int | None = Field(default=30, ge=1)
+    # How the dashboard looks.
+    look: Literal["night", "day"] = "night"
 
     @model_validator(mode="before")
     @classmethod
@@ -106,6 +110,13 @@ class Config(_Settings):
             if isinstance(days, int):
                 data.setdefault("posted_within_hours", max(days, 1) * 24)
         return data
+
+    @model_validator(mode="after")
+    def _full_time_at_first(self) -> Self:
+        """Older files have an empty list, although nobody chose that."""
+        if not self.job_types and not self.job_types_chosen:
+            self.job_types = [JobType.FULL_TIME]
+        return self
 
     @field_validator(
         "posted_within_hours_by_site", "max_applications_per_day_by_site", mode="before"
@@ -234,6 +245,8 @@ def filter_hash(config: Config, profile: Profile) -> str:
             "forms_at_once",
             "replace_naukri_resume",
             "follow_up_days",
+            "job_types_chosen",
+            "look",
         },
     )
     data = json.dumps([filters, profile.model_dump(mode="json"), RULES], sort_keys=True)

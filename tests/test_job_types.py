@@ -2,6 +2,7 @@
 
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -9,14 +10,14 @@ from job_copilot.automation.job_search import SEARCH_PAGES
 from job_copilot.core.filters import Listing, Reason, check_listing, is_other_type
 from job_copilot.core.job_types import JobType, as_text, job_types, types_named
 from job_copilot.core.jobs import JobPosting, JobStore
-from job_copilot.core.settings import Config, Profile
+from job_copilot.core.settings import Config, Profile, load_settings, save_settings
 
 NOW = datetime(2026, 12, 31, 12, tzinfo=UTC)
 FULL, INTERN, CONTRACT = JobType.FULL_TIME, JobType.INTERNSHIP, JobType.CONTRACT
 
 
 def looking_for(*types: JobType) -> Config:
-    return Config(job_titles=["Software Engineer"], job_types=list(types))
+    return Config(job_titles=["Software Engineer"], job_types=list(types), job_types_chosen=True)
 
 
 @pytest.mark.parametrize(
@@ -110,6 +111,11 @@ def test_the_sites_are_asked_for_the_ticked_types(
     assert part in SEARCH_PAGES[portal].address("AI Engineer", looking_for(*chosen), Profile())
 
 
+def test_indeed_is_not_asked_for_full_time_jobs() -> None:
+    # It would leave out the ones that do not say so.
+    assert "jt=" not in SEARCH_PAGES["indeed"].address("AI Engineer", looking_for(FULL), Profile())
+
+
 def test_several_types_are_not_narrowed_to_one() -> None:
     config = looking_for(FULL, INTERN)
     assert "jt=" not in SEARCH_PAGES["indeed"].address("AI Engineer", config, Profile())
@@ -120,3 +126,14 @@ def test_several_types_are_not_narrowed_to_one() -> None:
     assert internships.startswith("https://unstop.com/internship?")
     assert more("AI Engineer", looking_for(INTERN), Profile()) is None  # it is the first page then
     assert more("AI Engineer", looking_for(), Profile()) is None
+
+
+def test_full_time_is_chosen_until_the_user_decides(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    assert load_settings(path, Config).job_types == [JobType.FULL_TIME]
+    path.write_text('{"job_types": []}', encoding="utf-8")  # from before this was known
+    assert load_settings(path, Config).job_types == [JobType.FULL_TIME]
+    path.write_text('{"job_types": ["Contract"]}', encoding="utf-8")
+    assert load_settings(path, Config).job_types == [JobType.CONTRACT]
+    save_settings(path, Config(job_types=[], job_types_chosen=True))
+    assert load_settings(path, Config).job_types == []
