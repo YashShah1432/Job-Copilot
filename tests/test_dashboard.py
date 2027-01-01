@@ -529,8 +529,9 @@ def test_only_the_ticked_kinds_of_jobs_are_listed(client: TestClient, data_dir: 
         found = client.get("/api/jobs", params={"view": view}).json()["jobs"]
         return [job["id"] for job in found]
 
-    assert not any(kind["chosen"] for kind in client.get("/api/overview").json()["job_types"])
-    assert (waiting(), waiting("unchecked")) == ([1], [3])
+    kinds = client.get("/api/overview").json()["job_types"]
+    assert [kind["name"] for kind in kinds if kind["chosen"]] == ["Full-time"]
+    assert (waiting(), waiting("unchecked")) == ([1], [])
     jobs = client.get("/api/jobs", params={"view": "waiting"}).json()["jobs"]
     assert jobs[0]["job_type"] == "Full-time"
     assert "jd_text" not in jobs[0]
@@ -556,6 +557,11 @@ def test_kinds_of_jobs_are_ticked_on_the_page(
     page = browser.new_page()
     page.goto(f"{url}/?token=launch")
     kinds = page.get_by_role("group", name="Kinds of jobs")
+    expect(kinds.get_by_label("Full-time")).to_be_checked()
+    expect(kinds).to_contain_text("Only these are searched for")
+    kinds.get_by_label("Full-time").uncheck()
+    expect(kinds).to_contain_text("Nothing is ticked")
+    page.reload()
     expect(kinds).to_contain_text("Nothing is ticked")
     kinds.get_by_label("Internship").check()
     expect(kinds).to_contain_text("Only these are searched for")
@@ -1006,6 +1012,51 @@ def test_today_shows_how_far_the_jobs_are(address: tuple[str, Runner], browser: 
 
     steps.first.click()
     expect(page.get_by_role("button", name="Not checked")).to_have_attribute("aria-pressed", "true")
+
+
+def test_the_look_is_kept(address: tuple[str, Runner], browser: Browser, data_dir: Path) -> None:
+    url, _ = address
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    page.goto(f"{url}/#settings")
+    expect(page.locator("html")).to_have_attribute("data-look", "night")
+    save = page.get_by_role("button", name="Save settings")
+    expect(save).to_be_visible()
+    page.get_by_role("button", name="Day look").click()
+    expect(page.locator("html")).to_have_attribute("data-look", "day")
+    save.click()  # the settings of this page were read before the change
+    expect(page.locator("#toast")).to_contain_text("Saved")
+    assert load_settings(data_dir / "config.json", Config).look == "day"
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-look", "day")
+    assert page.evaluate("fetch('/').then((r) => r.text())").count('data-look="day"') == 1
+    page.close()
+
+
+@pytest.mark.parametrize("size", [(900, 600), (1536, 776), (2560, 1300)])
+def test_the_page_uses_the_whole_window(
+    address: tuple[str, Runner], browser: Browser, size: tuple[int, int]
+) -> None:
+    url, _ = address
+    page = browser.new_page(viewport={"width": size[0], "height": size[1]})
+    page.goto(f"{url}/?token=launch")
+    for name in ("today", "jobs", "insights", "costs", "resume", "answers", "accounts", "settings"):
+        page.goto(f"{url}/#{name}")
+        expect(page.locator("main h1")).to_be_visible()
+        expect(page.locator("main[aria-busy]")).to_have_count(0)
+        assert page.evaluate("document.body.scrollWidth <= document.body.clientWidth"), name
+        box = page.locator("main").bounding_box()
+        assert box
+        assert box["width"] > size[0] * 0.8
+    page.goto(f"{url}/#jobs/all")
+    pane = page.locator(".pane").last
+    expect(pane).to_be_visible()
+    if size[0] >= 1000:  # both lists scroll on their own, so that nothing is below the window
+        page.wait_for_function(
+            "() => Math.abs(document.querySelector('.jobs').getBoundingClientRect().bottom"
+            " - innerHeight) < 60"
+        )
+    page.close()
 
 
 def test_a_long_page_lists_its_parts(address: tuple[str, Runner], browser: Browser) -> None:

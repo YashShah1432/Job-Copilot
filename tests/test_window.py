@@ -40,16 +40,19 @@ class FakeLibrary:
         self.closed = threading.Event()
         self.log: list[str] = []
         self.address = ""
+        self.options: dict[str, object] = {}
         self.window: Any = None
 
-    def create_window(self, title: str, address: str, **_: object) -> Any:
+    def create_window(self, title: str, address: str, **options: object) -> Any:
         self.address = address
+        self.options = options
         names = ("closing", "minimized", "restored", "maximized")
         self.window = SimpleNamespace(
             events=SimpleNamespace(**{name: Event() for name in names}),
             confirm_close=False,
             on_top=False,
             restore=lambda: self.log.append("restored"),
+            maximize=lambda: self.log.append("maximized"),
             destroy=self.closed.set,
         )
         return self.window
@@ -92,6 +95,7 @@ def test_the_window_opens_the_dashboard_and_ends_the_program(
     library = FakeLibrary(use)
     assert serve(monkeypatch, library) == 0
     assert pages == [200, 200, 401]
+    assert library.options["maximized"] is True
     assert library.settings == {"ALLOW_DOWNLOADS": True, "ALLOW_FILE_URLS": False}
     with closing(socket.socket()) as probe:
         probe.bind(("127.0.0.1", port))  # the server has ended
@@ -103,7 +107,12 @@ def test_a_second_start_brings_the_window_to_the_front(
     results: list[int] = []
 
     def use(library: FakeLibrary) -> None:
-        library.window.events.minimized.fire()
+        events = library.window.events
+        events.minimized.fire()
+        results.append(server.serve())  # it filled the screen before, so it does again
+        events.maximized.fire()
+        events.restored.fire()  # the user made it smaller
+        events.minimized.fire()
         results.append(server.serve())
         results.append(
             httpx2.post(
@@ -116,8 +125,8 @@ def test_a_second_start_brings_the_window_to_the_front(
 
     library = FakeLibrary(use)
     assert serve(monkeypatch, library) == 0
-    assert results == [0, 403]
-    assert library.log == ["restored"]
+    assert results == [0, 0, 403]
+    assert library.log == ["maximized", "restored"]
     assert "already open" in capsys.readouterr().out
 
 

@@ -50,18 +50,24 @@ The terminal and the dashboard share the same code. Messages and questions go th
 which sends them to whichever one started the run.
 
 **Look of the dashboard (`ui/static/`):**
-- A flight deck at dusk: deep blue, light blue for data, and the sunrise colour only where the user can act, so
-  the next step is the brightest thing on the page. Headings use Bahnschrift, which comes with Windows; nothing is
-  loaded from the internet.
+- Liquid glass over a slowly moving aurora, by night or by day (button in the bar, kept as `look` in `config.json`).
+  Light blue is for data, and the sunrise colour only for what the user can do next. Nothing is loaded from the internet.
+- Only the bar at the top bends what lies behind it (`bend()` in `app.js`, a displacement map for its size). Cards are
+  tinted instead, because text on clear glass is hard to read: text keeps a contrast of 4.5 to 1. The sky is soft already,
+  so they need no blur of their own, which keeps the page smooth. The sky rests while the window is not in use.
+- The page fills the window at any size: letters, gaps and columns grow with it, and both lists of the Jobs page scroll on
+  their own. In a narrow window the bar shows signs instead of words.
 - Today shows one main button and the way of the jobs: to check, suit you, resume ready, to confirm, applied. The
   numbers lead to those lists. During a run a light moves along the part it works on, below it the latest message.
 - **Settings suggest** cities (`core/places.py`: 494 in India, also by old names such as "Bangalore") and roles
   (`core/roles.py`), while typing and as buttons below. Roles come from the kinds the user has chosen most, and only
   if they would find further jobs and the user has the skill they are named after. Nothing is looked up online.
-- The window works from 900 x 600. Movements stop where Windows is set to show none.
+- The window works from 900 x 600. Movements stop where Windows is set to show none, and the glass turns solid where its
+  transparency effects are off or more contrast is wanted.
 
 **Window and program (`ui/window.py`, `packaged.py`, `packaging/`):**
 - Closing the window ends the program. During a run it asks first, then lets the run close its browser.
+- It opens as large as the screen, and comes back in the size it had.
 - A second start brings the open window to the front. Without WebView2, the dashboard opens in the system
   browser instead, where Ctrl+C in the terminal ends it.
 - PyInstaller builds `dist/JobCopilot/JobCopilot.exe`, which needs no Python or terminal. It uses the same
@@ -374,10 +380,10 @@ skills, education, graduation year, location, notice period, work authorisation)
 | Match | The match score of the read job is below `min_match_percent` (default 50, 0 turns it off) | `LOW_MATCH` |
 
 **Job types:** full-time, internship, contract, part-time, temporary and freelance, ticked on the Today page or in the
-settings (`job_types`; none ticked means every kind). `core/job_types.py` finds the type without AI: the title wins, then
+settings (`job_types`; Full-time at first, then what the user chose last; none ticked means every kind). `core/job_types.py` finds the type without AI: the title wins, then
 what the description says of the job itself, then what the site states. A description that says nothing is of a full-time
 job, and a job that was not read yet stays in the list if nothing is known. LinkedIn is asked for the ticked types, Indeed
-for one, and Unstop has a separate list of internships. On Naukri and Hirist "Intern" is added to the title if only
+for one (not full-time, since it would leave out jobs that do not say so), and Unstop has a separate list of internships. On Naukri and Hirist "Intern" is added to the title if only
 internships are ticked. Changed ticks sort the known jobs again at once, but never touch an application that was begun.
 
 A closed job is left out as well, see "Closed jobs" below.

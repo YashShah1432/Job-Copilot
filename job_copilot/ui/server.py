@@ -11,13 +11,14 @@ import webbrowser
 from collections.abc import Awaitable, Callable
 from contextlib import closing
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx2
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -25,6 +26,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from job_copilot import __version__
 from job_copilot.console import say
 from job_copilot.core.health import HealthReport, code_state, run_health_checks
+from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.settings import Config, load_settings
 from job_copilot.packaged import is_packaged, show_message
 from job_copilot.ui.api import SHOWN_ERRORS, judge_again, router
 from job_copilot.ui.runs import Runner
@@ -95,7 +98,8 @@ def create_app(launch_token: str | None = None) -> FastAPI:
             return response
         if not request.state.known:
             return HTMLResponse(_CLOSED, 401)
-        return FileResponse(STATIC / "index.html")
+        text = (STATIC / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(text.replace('data-look="night"', f'data-look="{_look()}"', 1))
 
     @app.get("/api/health")
     def health() -> HealthReport:
@@ -123,6 +127,14 @@ def create_app(launch_token: str | None = None) -> FastAPI:
         app.add_exception_handler(kind, show)
     app.add_exception_handler(KeyError, missing)
     return app
+
+
+def _look() -> Literal["night", "day"]:
+    """By night or by day. Settings that cannot be read are reported on the page itself."""
+    try:
+        return load_settings(get_user_data_dir() / "config.json", Config).look
+    except (OSError, ValueError):
+        return "night"
 
 
 def _is_own_page(request: Request) -> bool:
@@ -198,7 +210,7 @@ def serve() -> int:
     address = f"http://{HOST}:{PORT}/?token={token}"
     if library:
         runner: Runner = app.state.runner
-        window = Window(library, address, runner.is_busy)
+        window = Window(library, address, runner.is_busy, _look())
 
         def show() -> bool:
             window.show()

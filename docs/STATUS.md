@@ -41,6 +41,7 @@ weekday there may be more, so count again before deciding:
 | --- | --- | --- |
 | 2026-12-22 | SQLite is the source of truth; JSON/CSV are exports | Safe concurrent writes, real queries |
 | 2026-12-31 | Cookies are accepted as the last resort, the location shared only with a site that demands it | User decision |
+| 2027-01-02 | Liquid glass only where things float above the page; tinted glass behind text | User wants the current look; clear glass is hard to read on |
 | 2027-01-01 | As few questions as possible; the user stops a run instead of agreeing to each job | User request |
 | 2026-12-22 | Click allowlist, not a submit-button blocklist | Unknown labels fail safe |
 | 2026-12-22 | JD is verified against filters and profile; it wins over portal metadata | Portal cards are often wrong |
@@ -196,6 +197,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **New look of the whole dashboard** (user's request): liquid glass over a moving aurora, by night or by day, a
+  floating bar instead of the list at the side, and pages that fill any window. The contrast of 623 texts was measured in both looks.
+- 2027-01-02: **The window opens as large as the screen**, and **Full-time is chosen at first**. What the user ticks or unticks is
+  kept. Settings from before, with no kind ticked, count as never chosen and get Full-time too.
 - 2027-01-02: **Far fewer questions** (user's request: 90 to 95% without them). Gone are "Make a resume and apply?",
   "Continue with the next job?", "Apply anyway?", "Did you submit it earlier?", "Fill in side by side?", "Open the company's
   page?", "Prepare the email?" and "Did you send the email?". JobCopilot notices when the user has pressed Apply on a portal.

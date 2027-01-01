@@ -54,6 +54,91 @@ function draw2d(tag, props = {}, ...children) {
   return element;
 }
 
+const isStill = matchMedia("(prefers-reduced-motion: reduce)");
+
+/** Counts up or down to a number. In a hidden window nothing moves, so the number is there at once. */
+function roll(element, to, { from = 0, write = String } = {}) {
+  element.textContent = write(to);
+  if (isStill.matches || from === to) return element;
+  let begin;
+  const step = (now) => {
+    begin ??= now;
+    const part = Math.min(1, (now - begin) / 900);
+    element.textContent = part < 1 ? write(from + (to - from) * (1 - (1 - part) ** 4)) : write(to);
+    if (part < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  return element;
+}
+const whole = (value) => String(Math.round(value));
+
+/** The drop of glass behind what is chosen in a row of links or buttons. It slides to the next choice. */
+function drop(row, chosen) {
+  const element = h("span", { class: "drop", "aria-hidden": "true" });
+  row.prepend(element);
+  let at;
+  function move(slide = true) {
+    const target = row.querySelector(chosen);
+    element.style.opacity = target ? 1 : 0;
+    if (!target) { at = undefined; return; }
+    const was = at;
+    at = { left: target.offsetLeft, top: target.offsetTop, width: target.offsetWidth, height: target.offsetHeight };
+    const place = ({ left, top, width, height }) => ({ transform: `translate(${left}px, ${top}px)`, width: `${width}px`, height: `${height}px` });
+    Object.assign(element.style, place(at));
+    if (!slide || !was || isStill.matches || (was.left === at.left && was.top === at.top)) return;
+    element.animate([place(was), place(at)], { duration: 650, easing: getComputedStyle(element).getPropertyValue("--spring") });
+  }
+  new ResizeObserver(() => move(false)).observe(row);
+  return move;
+}
+
+let lensCount = 0;
+/** Bends what lies behind an element towards its rim, as thick glass does, with a little colour at the edge. */
+function bend(element, { rim = 20, pull = 46 } = {}) {
+  // Only Chromium bends what lies behind. Anything else keeps the frosted glass of the stylesheet.
+  if (!navigator.userAgentData?.brands.some(({ brand }) => brand === "Chromium")) return;
+  if (matchMedia("(prefers-reduced-transparency: reduce)").matches) return;
+  const id = `lens-${++lensCount}`;
+  const image = draw2d("feImage", { x: 0, y: 0, width: "100%", height: "100%", preserveAspectRatio: "none", result: "map" });
+  const colours = [["1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0", pull], ["0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0", pull * 0.9], ["0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0", pull * 0.8]];
+  document.getElementById("lenses").append(draw2d("filter", { id, x: 0, y: 0, width: "100%", height: "100%", "color-interpolation-filters": "sRGB" }, image,
+    ...colours.flatMap(([values, scale], n) => [
+      draw2d("feDisplacementMap", { in: "SourceGraphic", in2: "map", scale, xChannelSelector: "R", yChannelSelector: "G", result: `moved${n}` }),
+      draw2d("feColorMatrix", { in: `moved${n}`, type: "matrix", values, result: `colour${n}` })]),
+    draw2d("feBlend", { in: "colour0", in2: "colour1", mode: "screen", result: "two" }), draw2d("feBlend", { in: "two", in2: "colour2", mode: "screen" })));
+
+  /** Red says how far to look sideways, green how far up or down. Grey in the middle changes nothing. */
+  function shape() {
+    const [width, height] = [element.offsetWidth, element.offsetHeight];
+    if (!width || !height) return;
+    const canvas = h("canvas");
+    Object.assign(canvas, { width, height });
+    const context = canvas.getContext("2d");
+    const pixels = context.createImageData(width, height);
+    const radius = Math.min(parseFloat(getComputedStyle(element).borderRadius) || 0, width / 2, height / 2);
+    for (let y = 0, at = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1, at += 4) {
+        const [dx, dy] = [x + 0.5 - width / 2, y + 0.5 - height / 2];
+        const [cx, cy] = [Math.abs(dx) - width / 2 + radius, Math.abs(dy) - height / 2 + radius];
+        const corner = Math.hypot(Math.max(cx, 0), Math.max(cy, 0));
+        const inside = radius - corner - Math.min(Math.max(cx, cy), 0);
+        const bent = inside < rim ? 1 - Math.sqrt(1 - (1 - Math.max(inside, 0) / rim) ** 2) : 0;
+        const [nx, ny] = corner ? [Math.max(cx, 0) / corner, Math.max(cy, 0) / corner] : cx > cy ? [1, 0] : [0, 1];
+        pixels.data[at] = 128 - 127 * bent * nx * Math.sign(dx);
+        pixels.data[at + 1] = 128 - 127 * bent * ny * Math.sign(dy);
+        pixels.data[at + 2] = 128;
+        pixels.data[at + 3] = 255;
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    image.setAttribute("href", canvas.toDataURL());
+    element.style.backdropFilter = `blur(5px) url(#${id}) saturate(1.7)`;
+  }
+  let waiting;
+  new ResizeObserver(() => { clearTimeout(waiting); waiting = setTimeout(shape, 60); }).observe(element);
+  shape();
+}
+
 let toastTimer;
 function toast(text, bad = false) {
   const box = document.getElementById("toast");
@@ -141,6 +226,7 @@ async function readRun() {
   Object.assign(run, { state: now.state, next: now.next, question: now.question, task: now.task, stopping: now.stopping });
   const turn = document.getElementById("turn");
   turn.hidden = run.state !== "WAITING";
+  document.body.dataset.run = run.state;
   document.title = run.state === "WAITING" ? "Your turn - JobCopilot" : "JobCopilot";
   run.listeners.forEach((listener) => listener(was !== "IDLE" && run.state === "IDLE"));
 }
@@ -160,19 +246,19 @@ async function start(task, target = "") {
 // Pages. Each returns a function that ends it, if it has something to end.
 
 // Where the dots stand, from the first to the last step.
-const HEIGHTS = [160, 146, 124, 94, 56];
+const HEIGHTS = [0.8, 0.7, 0.56, 0.38, 0.15];
 
 /** The way of the jobs from found to applied. It is drawn again when its width changes. */
 function flightPath() {
   const sky = draw2d("svg", { "aria-hidden": "true" });
   const stops = h("div", { role: "list" });
   const element = h("div", { class: "path first" }, sky, stops);
-  let steps = [], next = -1, active = -1;
+  let steps = [], next = -1, active = -1, before = [];
 
   function draw() {
-    const width = element.clientWidth;
+    const width = element.clientWidth, height = element.clientHeight - 28;
     if (!width) return;
-    const points = [[0, 166], ...HEIGHTS.map((y, n) => [(n + 0.5) * width / 5, y]), [width, 22]];
+    const points = [[0, height * 0.84], ...HEIGHTS.map((part, n) => [(n + 0.5) * width / 5, height * part]), [width, 0]];
     const at = (n) => points[Math.max(0, Math.min(points.length - 1, n))];
     const piece = (n) => { // from point n to the one after it, without a corner at either
       const [[ax, ay], [bx, by], [cx, cy], [dx, dy]] = [at(n - 1), at(n), at(n + 1), at(n + 2)];
@@ -181,26 +267,27 @@ function flightPath() {
     const line = (from, to) => `M${at(from).join(" ")}${Array.from({ length: to - from }, (_, n) => piece(from + n)).join("")}`;
     const parts = [
       draw2d("defs", {}, draw2d("linearGradient", { id: "dawn", gradientUnits: "userSpaceOnUse", x1: 0, x2: at(Math.max(1, next + 1))[0], y1: 0, y2: 0 },
-        draw2d("stop", { offset: 0, "stop-color": "#8edcff", "stop-opacity": 0.2 }), draw2d("stop", { offset: 0.6, "stop-color": "#8edcff" }), draw2d("stop", { offset: 1, "stop-color": "#ffb56b" }))),
+        draw2d("stop", { offset: 0, "stop-color": "#5aa2ff", "stop-opacity": 0.1 }), draw2d("stop", { offset: 0.55, "stop-color": "#4fd8e6" }), draw2d("stop", { offset: 1, "stop-color": "#ff9a63" }))),
       draw2d("path", { class: "track", d: line(0, 6) }),
     ];
-    if (next >= 0) parts.push(draw2d("path", { class: "flown", stroke: "url(#dawn)", d: line(0, next + 1) }));
-    if (active >= 0) parts.push(draw2d("circle", { class: "craft", r: 6 }));
+    if (next >= 0) parts.push(draw2d("path", { class: "halo", stroke: "url(#dawn)", d: line(0, next + 1) }), draw2d("path", { class: "flown", stroke: "url(#dawn)", d: line(0, next + 1) }));
+    if (active >= 0) parts.push(draw2d("circle", { class: "craft", r: 7 }));
     sky.replaceChildren(...parts);
-    const flown = sky.querySelector(".flown");
-    if (flown) {
+    sky.querySelectorAll(".flown, .halo").forEach((flown) => {
       const length = flown.getTotalLength();
       flown.style.strokeDasharray = length;
       flown.style.setProperty("--length", length);
-    }
+    });
     const craft = sky.querySelector(".craft");
     if (craft) craft.style.offsetPath = `path("${line(active, active + 1)}")`;
     fill(stops, steps.map(({ label, count, view }, n) => {
-      const stop = h("a", { href: `#jobs/${view}`, class: `${count ? "has" : "none"} ${n === next ? "next" : ""}` }, h("b", { class: "num" }, count), h("i"), h("span", {}, label));
+      const stop = h("a", { href: `#jobs/${view}`, class: `${count ? "has" : "none"} ${n === next ? "next" : ""}` }, roll(h("b", { class: "num" }), count, { from: before[n], write: whole }), h("span", {}, label));
       stop.style.left = `${n * 20}%`;
-      stop.style.top = `${HEIGHTS[n] - 50}px`;
+      stop.style.setProperty("--n", n);
       return h("div", { role: "listitem" }, stop);
     }));
+    stops.querySelectorAll("a").forEach((stop, n) => { stop.style.top = `${height * HEIGHTS[n] - stop.firstChild.offsetHeight / 2}px`; });
+    before = steps.map(({ count }) => count);
   }
   const watch = new ResizeObserver(draw);
   watch.observe(element);
@@ -233,7 +320,7 @@ async function todayPage() {
   const one = h("form", { class: "card stack", onsubmit: press(() => start("apply", link.value)) }, h("h2", {}, "Have a link already?"),
     h("p", { class: "soft" }, "Paste the link of one job, and JobCopilot goes straight to it."),
     h("div", { class: "paste" }, link, h("button", {}, "Open")));
-  const more = h("div", { class: "today" }, h("div", { class: "stack" }, kinds, one, news), side);
+  const more = h("div", { class: "today" }, h("div", { class: "stack" }, kinds, one), news, side);
   fill(now, top, path.element, latest, history);
   fill(view, now, setup, more);
   let shown = "";
@@ -245,10 +332,11 @@ async function todayPage() {
     const find = () => start("search");
     const check = () => start("check");
     const leftOut = info.counts.SKIPPED_FILTER ?? 0;
+    const amount = (count) => h("span", { class: "num" }, count);
     fill(top,
-      h("div", {}, h("h1", {}, ready ? `${plural(info.waiting, "new job")} ${info.waiting === 1 ? "is" : "are"} waiting for you`
-        : later ? `${plural(info.unchecked, "new job")} to check` : `Ready when you are${name ? `, ${name}` : ""}`),
-      h("p", { class: "soft" }, ready ? "JobCopilot starts with the best match and asks you before it applies."
+      h("div", {}, h("h1", {}, ready ? [amount(info.waiting), ` new job${info.waiting === 1 ? " is" : "s are"} waiting for you`]
+        : later ? [amount(info.unchecked), ` new job${info.unchecked === 1 ? "" : "s"} to check`] : `Ready when you are${name ? `, ${name}` : ""}`),
+      h("p", { class: "soft" }, ready ? "JobCopilot starts with the best match and fills in the forms. You check each one and press the final submit button yourself."
         : later ? "JobCopilot reads what they ask for, then shows you only the ones that suit you."
           : "Look for new jobs that fit your roles, cities and age limit.",
       leftOut > 0 && [` It left out ${plural(leftOut, "job")} that ${leftOut === 1 ? "does" : "do"} not suit you. `, h("a", { href: "#jobs/skipped" }, "See why")])),
@@ -263,7 +351,7 @@ async function todayPage() {
       h("div", { class: "row pills" }, info.job_types.map(({ name, chosen }) => h("label", { class: "check" },
         h("input", { type: "checkbox", value: name, checked: chosen, onchange: press(chooseKinds) }), name))),
       h("p", { class: "soft small" }, info.job_types.some((kind) => kind.chosen)
-        ? "Only these are searched for and listed." : "Nothing is ticked, so every kind is searched for and listed.")));
+        ? "Only these are searched for and listed. Your choice is kept for the next time." : "Nothing is ticked, so every kind is searched for and listed.")));
   }
 
   /** Also decides which of the jobs found before are listed. */
@@ -302,7 +390,7 @@ async function todayPage() {
     more.hidden = !isIdle;
     if (key !== shown) { // the buttons must not be replaced while somebody presses them
       shown = key;
-      now.className = run.question ? "now waiting" : "now";
+      now.className = run.question ? "now waiting" : isIdle ? "now" : "now busy";
       isIdle ? drawIdle() : drawBusy();
       const next = info.waiting ? (info.prepared ? 2 : 1) : info.unchecked ? 0 : review ? 3 : -1;
       path.show([
@@ -348,7 +436,7 @@ async function todayPage() {
     const others = sites.filter((site) => !site.started_today);
     fill(side,
       h("section", { class: "card stack" }, h("h2", {}, "Today"),
-        h("div", { class: "row" }, h("span", { class: "big num" }, total), h("span", { class: "soft" }, total === 1 ? "application started" : "applications started")),
+        h("div", { class: "row" }, roll(h("span", { class: "big num" }), total, { write: whole }), h("span", { class: "soft" }, total === 1 ? "application started" : "applications started")),
         started.length > 0 && h("div", { class: "seats" }, started.map(ofLimit)),
         h("a", { class: "plainlink", href: "#costs", title: "Show the whole month" }, meter("AI cost", `$${info.ai_spent.toFixed(3)} of $${info.ai_limit.toFixed(2)}`, info.ai_limit ? info.ai_spent / info.ai_limit : 1)),
         others.length > 0 && h("details", {}, h("summary", {}, "Daily limits"), h("dl", { class: "facts num stack" }, others.map((site) => [h("dt", {}, portal(site.key)), h("dd", {}, `up to ${site.daily_limit}`)])),
@@ -426,19 +514,20 @@ async function jobsPage(chosen) {
   let current = null;
   let asked = 0; // counts what was opened, since answers can come in another order
   const search = h("input", { type: "search", placeholder: "Company, role or city", "aria-label": "Search jobs" });
-  const tabs = h("div", { class: "tabs" });
-  const list = h("div", { class: "card list" });
-  const detail = h("section", { class: "card detail", "aria-live": "polite" });
+  const tabs = h("div", { class: "tabs" }, Object.entries(VIEWS).map(([key, label]) => h("button", {
+    type: "button", "data-view": key, "aria-pressed": "false", onclick: press(() => { kind = key; page = 1; current = null; return load(); }),
+  }, label)));
+  const list = h("div", { class: "list" });
+  const detail = h("section", { class: "detail", "aria-live": "polite" });
   fill(view, 
     head("Jobs", null, h("a", { class: "button", href: "/api/jobs/export", download: "jobs.csv" }, "Download as CSV")),
-    h("div", { class: "row spread" }, tabs, h("div", {}, search)),
-    h("div", { class: "jobs" }, list, detail));
+    h("div", { class: "row spread" }, tabs, h("div", { class: "find" }, search)),
+    h("div", { class: "jobs" }, h("div", { class: "card pane" }, list), h("div", { class: "card pane" }, detail)));
+  const slide = drop(tabs, "[aria-pressed=true]");
 
   async function load() {
-    fill(tabs, ...Object.entries(VIEWS).map(([key, label]) => h("button", {
-      type: "button", "aria-pressed": String(key === kind),
-      onclick: press(() => { kind = key; page = 1; current = null; return load(); }),
-    }, label)));
+    tabs.querySelectorAll("button").forEach((tab) => tab.setAttribute("aria-pressed", String(tab.dataset.view === kind)));
+    slide();
     const query = new URLSearchParams({ view: kind, q: search.value, page });
     const found = await api("GET", `/jobs?${query}`);
     const doubts = found.doubts > 0 && h("div", { class: "card stack" },
@@ -505,7 +594,7 @@ async function jobsPage(chosen) {
       h("div", { class: "title" }, !applied && dial(job.match, "large"), h("div", {}, h("h2", {}, job.title || "Job without a title"),
         h("p", {}, [job.company, job.location, job.work_mode, job.job_type].filter(Boolean).join(", ")))),
       h("div", { class: "row" },
-        h("span", { class: `badge ${applied ? "" : job.status === "AWAITING_REVIEW" ? "wait" : "no"}` }, STATUSES[job.status]),
+        h("span", { class: `badge ${applied || job.status === "READY" ? "" : job.status === "AWAITING_REVIEW" ? "wait" : "no"}` }, STATUSES[job.status]),
         job.standing && h("span", { class: `badge ${standingClass(job.standing)}` }, STANDINGS[job.standing]),
         h("span", { class: "small soft" }, `Posted ${ago(job.posted_at)}`)),
       !applied && !job.reason_code && !job.doubt && h("p", { class: "soft" }, job.match.why.join(" ")),
@@ -610,20 +699,22 @@ async function insightsPage() {
       h("p", {}, "After a search, this page shows which skills you miss most often and which sites bring answers."), button("Find new jobs", () => start("search"), "go")));
     return;
   }
-  fill(view, head("Insights", "What the jobs found so far say about your search."),
-    h("section", { class: "card stack" }, h("h2", {}, "Skills you miss most often"),
+  const most = Math.max(...found.left_out.map(([, jobs]) => jobs), 1);
+  fill(view, head("Insights", "What the jobs found so far say about your search."), h("div", { class: "bento" },
+    h("section", { class: `card stack ${found.strengths.length ? "s7" : ""}` }, h("h2", {}, "Skills you miss most often"),
       found.gaps.length ? [
         h("p", { class: "soft" }, "Counted in jobs that suit you or failed only on skills. Learning the first ones opens the most jobs. If you already know one, add it to your skills in ", h("a", { href: "#settings" }, "Settings"), "."),
         skills(found.gaps, (gap) => of(gap) + (gap.opens ? `, ${gap.opens} would suit you with it` : "")),
       ] : h("p", { class: "soft" }, found.jobs_read ? "None. You have every skill these jobs ask for." : "No description has been checked yet.")),
-    found.strengths.length > 0 && h("section", { class: "card stack" }, h("h2", {}, "Your skills that are asked for most"), skills(found.strengths, of)),
-    h("section", { class: "card stack" }, h("h2", {}, "What leads to answers"),
+    found.strengths.length > 0 && h("section", { class: "card stack s5" }, h("h2", {}, "Your skills that are asked for most"), skills(found.strengths, of)),
+    h("section", { class: `card stack ${found.left_out.length ? "s7" : ""}` }, h("h2", {}, "What leads to answers"),
       total.applied ? h("p", { class: "soft" }, `You applied to ${plural(total.applied, "job")}. ${total.answered} got a real answer, ${total.good} of them a test, an interview or an offer.${total.applied < 20 ? " With so few, the numbers can still be chance." : ""}`)
         : h("p", { class: "soft" }, "The last three columns fill up once you apply."),
       table("Site", found.sites, portal), table("Kind of job", found.kinds, (kind) => KINDS[kind])),
-    found.left_out.length > 0 && h("section", { class: "card stack" }, h("h2", {}, "Why jobs were left out"),
-      h("dl", { class: "facts num" }, found.left_out.map(([reason, jobs]) => [h("dt", {}, REASONS[reason] ?? reason), h("dd", {}, jobs)])),
-      h("p", { class: "soft small" }, "If a reason surprises you, change it in ", h("a", { href: "#settings" }, "Settings"), ".")));
+    found.left_out.length > 0 && h("section", { class: "card stack s5" }, h("h2", {}, "Why jobs were left out"),
+      h("div", { class: "skills" }, found.left_out.map(([reason, jobs]) => h("div", {},
+        h("div", { class: "row spread" }, h("span", {}, REASONS[reason] ?? reason), h("span", { class: "num" }, jobs)), h("div", { class: "meter" }, bar((100 * jobs) / most))))),
+      h("p", { class: "soft small" }, "If a reason surprises you, change it in ", h("a", { href: "#settings" }, "Settings"), "."))));
 }
 
 const monthName = (month, style = "long") => new Date(`${month}-01T12:00`).toLocaleDateString("en", { month: style, year: "numeric" });
@@ -650,6 +741,7 @@ function dayChart(days) {
     const fillOf = h("i");
     fillOf.style.height = `${(100 * item.cost) / (steps * step)}%`;
     const number = Number(item.day.slice(8));
+    fillOf.style.setProperty("--n", number);
     return h("div", { class: `day ${item.cost ? "" : "none"}`, tabindex: item.cost ? "0" : undefined, role: "img",
       "aria-label": `${long(item.day)}: ${dollars(item.cost)}, ${plural(item.requests, "request")}`,
       onpointerenter: (event) => show(event, item), onpointerleave: () => { tip.hidden = true; },
@@ -675,30 +767,29 @@ async function costsPage() {
     const names = Object.keys(found.months), at = names.indexOf(month);
     const used = found.days.filter((day) => day.requests);
     const top = used.reduce((a, b) => (b.cost > (a?.cost ?? -1) ? b : a), null);
-    const figure = (label, value, note) => h("div", {}, h("span", { class: "soft small" }, label), h("b", { class: "big" }, value), note && h("span", { class: "soft small" }, note));
+    const figure = (label, value, note) => h("div", { class: "card" }, h("span", { class: "soft" }, label), roll(h("b", { class: "big num" }), value, { write: dollars }), note && h("span", { class: "soft small" }, note));
     const turn = (n, label, sign) => h("button", { type: "button", class: "quiet", "aria-label": label, disabled: !names[n], onclick: () => load(names[n]) }, sign);
     fill(box,
       h("div", { class: "row" }, turn(at - 1, "Month before", "\u2190"),
         h("select", { "aria-label": "Month", onchange: (event) => load(event.target.value) },
           names.toReversed().map((name) => h("option", { value: name, selected: name === month }, monthName(name)))),
         turn(at + 1, "Month after", "\u2192")),
-      h("section", { class: "card stack" },
-        h("div", { class: "sums" },
-          figure(`Spent in ${monthName(month)}`, dollars(found.total), plural(found.requests, "request")),
-          used.length > 0 && figure("On a day with use", dollars(found.total / used.length), `on average, over ${plural(used.length, "day")}`),
-          top && figure("Most on one day", dollars(top.cost), `${new Date(`${top.day}T12:00`).toLocaleDateString("en", { day: "numeric", month: "long" })}, of ${dollars(found.daily_limit)} allowed`)),
-        h("h2", {}, "Day by day"),
+      h("div", { class: "sums" },
+          figure(`Spent in ${monthName(month)}`, found.total, plural(found.requests, "request")),
+          used.length > 0 && figure("On a day with use", found.total / used.length, `on average, over ${plural(used.length, "day")}`),
+          top && figure("Most on one day", top.cost, `${new Date(`${top.day}T12:00`).toLocaleDateString("en", { day: "numeric", month: "long" })}, of ${dollars(found.daily_limit)} allowed`)),
+      h("div", { class: "bento" }, h("section", { class: `card stack grow ${found.models.length ? "s8" : ""}` }, h("h2", {}, "Day by day"),
         found.total > 0 ? [dayChart(found.days),
           h("details", {}, h("summary", {}, "Show as a table"), h("div", { class: "scroll" }, h("table", {},
             h("thead", {}, h("tr", {}, ["Day", "Cost", "Requests"].map((title) => h("th", { scope: "col" }, title)))),
             h("tbody", {}, used.map((day) => h("tr", {}, h("th", { scope: "row" }, new Date(`${day.day}T12:00`).toLocaleDateString("en", { day: "numeric", month: "long" })),
               h("td", {}, `$${day.cost.toFixed(4)}`), h("td", {}, day.requests)))))))]
           : h("p", { class: "soft" }, "No AI was used in this month.")),
-      found.models.length > 0 && h("section", { class: "card stack" }, h("h2", {}, "By AI model"),
+      found.models.length > 0 && h("section", { class: "card stack s4" }, h("h2", {}, "By AI model"),
         h("div", { class: "skills" }, found.models.map((model) => h("div", {},
           h("div", { class: "row spread" }, h("b", {}, model.model),
             h("span", { class: "num" }, dollars(model.cost), " ", h("span", { class: "soft small" }, `${plural(model.requests, "request")}, ${model.tokens.toLocaleString("en")} tokens`))),
-          h("div", { class: "meter" }, bar(found.total ? (100 * model.cost) / found.total : 0)))))),
+          h("div", { class: "meter" }, bar(found.total ? (100 * model.cost) / found.total : 0))))))),
       h("p", { class: "hint" }, "Worked out by JobCopilot from the tokens of each request and the prices of the providers. Their own bill can differ a little. The limit for a day is in ", h("a", { href: "#settings" }, "Settings"), "."));
   }
   fill(view, head("AI costs", "What reading jobs, making resumes and answering forms costs."), box);
@@ -709,11 +800,16 @@ async function costsPage() {
 function parted(sections, ...after) {
   const shown = sections.filter(Boolean);
   const links = shown.map((section) => h("button", { type: "button", onclick: () => section.scrollIntoView({ block: "start" }) }, section.querySelector("h2").textContent));
+  const rail = h("div", { class: "parts", role: "navigation", "aria-label": "On this page" }, links);
+  links[0]?.setAttribute("aria-current", "true");
+  const slide = drop(rail, "[aria-current]");
   const watch = new IntersectionObserver((seen) => seen.forEach(({ target, isIntersecting }) => {
-    if (isIntersecting) links.forEach((link, n) => { if (shown[n] === target) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current"); });
+    if (!isIntersecting) return;
+    links.forEach((link, n) => { if (shown[n] === target) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current"); });
+    slide();
   }), { rootMargin: "-15% 0px -75%" });
   shown.forEach((section) => watch.observe(section));
-  return h("div", { class: "parted" }, h("div", { class: "parts", role: "navigation", "aria-label": "On this page" }, links), h("div", { class: "stack" }, shown, after));
+  return h("div", { class: "parted" }, rail, h("div", { class: "stack" }, shown, after));
 }
 
 /** Edits a list of similar things, such as projects. `row` makes the fields of one of them. */
@@ -841,7 +937,7 @@ async function resumePage() {
   fill(view, 
     head("Resume", "Each application gets its own one-page version, put together from the texts on this page to suit the job.",
       button("See it as a page", () => showPdf("Your general resume", "/api/resume.pdf"))),
-    ...experience,
+    h("div", { class: "entries" }, experience),
     versionsCard(resume, versions, unconfirmed),
     coveredCard(covered),
     h("form", { class: "stack", onsubmit: press(async () => {
@@ -1042,6 +1138,7 @@ function pickEditor(values, label, { options, similar, strict, more }) {
     taken.length > 0 && h("p", { class: "soft small" }, `Already in your list: ${taken.join(", ")}.`),
     isNew && h("p", { class: "soft small" }, strict ? "No city in India by that name is known here. Check the spelling, or press Enter to add it anyway." : "Press Enter to add it."));
     list.hidden = !list.childElementCount;
+    if (!list.hidden) list.scrollIntoView({ block: "nearest" });
     input.setAttribute("aria-expanded", String(!list.hidden));
     if (at >= 0) input.setAttribute("aria-activedescendant", `${id}-${at}`); else input.removeAttribute("aria-activedescendant");
   }
@@ -1132,6 +1229,7 @@ async function settingsPage() {
 
   fill(view, h("form", { class: "stack", onsubmit: press(async () => {
     document.activeElement?.blur();
+    config.look = document.documentElement.dataset.look; // it may have been changed since
     await api("PUT", "/config", config);
     await api("PUT", "/profile", profile);
     const time = isDaily.checked ? at.value : null;
@@ -1152,7 +1250,7 @@ async function settingsPage() {
       ["Remote", "Hybrid", "Onsite"].map((mode) => check(mode, config.work_modes.includes(mode), toggle(config.work_modes, mode))))),
     h("div", { class: "wide" }, h("div", { class: "label" }, "Kinds of jobs"), h("div", { class: "row pills" },
       info.job_types.map(({ name }) => check(name, config.job_types.includes(name), toggle(config.job_types, name)))),
-      h("p", { class: "hint" }, "Tick none to look for every kind. The Today page has the same boxes, for each search.")),
+      h("p", { class: "hint" }, "Switch all off to look for every kind. The Today page has the same choice.")),
     number(config, "posted_within_hours", "Posted within (hours)", "Older jobs are always skipped.", { min: "1" }),
     h("details", { class: "wide" }, h("summary", {}, "A different limit for some sites"),
       h("div", { class: "stack" },
@@ -1242,7 +1340,11 @@ async function draw() {
   document.querySelectorAll("nav a").forEach((link) => {
     if (link.hash === `#${page}`) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   });
-  scrollTo(0, 0);
+  slidePage();
+  const row = document.querySelector("nav");
+  row.scrollLeft = row.querySelector("[aria-current]").offsetLeft - row.clientWidth / 2; // only in a narrow window
+  arrive();
+  document.body.scrollTo(0, 0);
   showUpdate();
   view.setAttribute("aria-busy", "true");
   try {
@@ -1252,6 +1354,49 @@ async function draw() {
   }
   view.removeAttribute("aria-busy");
 }
+
+/** The parts of a page come in one after the other, once. What is drawn again later stays in place. */
+let arrived;
+function arrive() {
+  clearTimeout(arrived);
+  view.classList.remove("arrive");
+  void view.offsetWidth; // so that it starts again
+  view.classList.add("arrive");
+  arrived = setTimeout(() => view.classList.remove("arrive"), 2500);
+}
+
+const slidePage = drop(document.querySelector("nav"), "[aria-current]");
+document.fonts.ready.then(() => slidePage(false));
+bend(document.getElementById("bar"));
+
+const look = document.getElementById("look");
+const showLook = (chosen) => { document.documentElement.dataset.look = chosen; look.setAttribute("aria-pressed", String(chosen === "day")); };
+showLook(document.documentElement.dataset.look);
+look.addEventListener("click", async () => {
+  const chosen = document.documentElement.dataset.look === "day" ? "night" : "day";
+  api("PUT", "/look", { look: chosen }).catch((error) => toast(error.message, true));
+  if (isStill.matches || !document.startViewTransition) { showLook(chosen); return; }
+  const box = look.getBoundingClientRect();
+  const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+  const change = document.startViewTransition(() => showLook(chosen));
+  await change.ready.then(() => document.documentElement.animate(
+    { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px at ${x}px ${y}px)`] },
+    { duration: 750, easing: "cubic-bezier(.4, 0, .1, 1)", pseudoElement: "::view-transition-new(root)" }), () => {});
+});
+
+// The light on the glass follows the pointer.
+let lit;
+addEventListener("pointermove", ({ clientX, clientY }) => {
+  cancelAnimationFrame(lit);
+  lit = requestAnimationFrame(() => document.querySelectorAll(".card, .ask, #bar, .save").forEach((glass) => {
+    const box = glass.getBoundingClientRect();
+    if (box.bottom < 0 || box.top > innerHeight) return;
+    glass.style.setProperty("--x", `${clientX - box.left}px`);
+    glass.style.setProperty("--y", `${clientY - box.top}px`);
+  }));
+}, { passive: true });
+addEventListener("blur", () => document.body.classList.add("away"));
+addEventListener("focus", () => document.body.classList.remove("away"));
 
 addEventListener("hashchange", open);
 await refreshRun().catch(() => {});
