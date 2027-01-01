@@ -5,7 +5,9 @@ count as spent, so parallel requests or a crash cannot push spending past the li
 """
 
 import sqlite3
+from calendar import monthrange
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 
@@ -15,6 +17,83 @@ from job_copilot.core.database import transaction, utc_text
 MICRO = 1_000_000
 # Allowance for tokens the provider adds around the prompt.
 PROMPT_OVERHEAD_TOKENS = 1_000
+
+
+@dataclass(frozen=True)
+class DayCost:
+    day: str
+    cost: float
+    requests: int
+
+
+@dataclass(frozen=True)
+class ModelCost:
+    model: str
+    cost: float
+    requests: int
+    tokens: int
+
+
+@dataclass(frozen=True)
+class MonthCosts:
+    """What the AI cost in one calendar month, in dollars."""
+
+    month: str  # "2027-01"
+    total: float
+    requests: int
+    days: list[DayCost]  # every day of the month
+    models: list[ModelCost]  # the most expensive first
+    months: dict[str, float]  # the total of every month with any use, and of this one
+
+
+def month_costs(
+    conn: sqlite3.Connection, month: str | None = None, now: Callable[[], datetime] | None = None
+) -> MonthCosts:
+    """The costs of a month by day and by model. Without a month, those of the current one."""
+    current = (now or _local_now)().strftime("%Y-%m")
+    month = month or current
+    year, number = datetime.strptime(month, "%Y-%m").timetuple()[:2]
+    month = f"{year:04}-{number:02}"
+    by_day = {
+        row["day"]: row
+        for row in conn.execute(
+            "SELECT day, SUM(cost_micro_usd) AS cost, COUNT(*) AS requests FROM ai_usage"
+            " WHERE day LIKE ? GROUP BY day",
+            (f"{month}-%",),
+        )
+    }
+    days = []
+    for n in range(1, monthrange(year, number)[1] + 1):
+        row = by_day.get(f"{month}-{n:02}")
+        days.append(
+            DayCost(f"{month}-{n:02}", row["cost"] / MICRO, row["requests"])
+            if row
+            else DayCost(f"{month}-{n:02}", 0, 0)
+        )
+    models = [
+        ModelCost(
+            known.label if (known := MODELS.get(row["model"])) else row["model"],
+            row["cost"] / MICRO,
+            row["requests"],
+            row["tokens"],
+        )
+        for row in conn.execute(
+            "SELECT model, SUM(cost_micro_usd) AS cost, COUNT(*) AS requests,"
+            " SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) AS tokens"
+            " FROM ai_usage WHERE day LIKE ? GROUP BY model ORDER BY cost DESC, model",
+            (f"{month}-%",),
+        )
+    ]
+    months = {
+        row["month"]: row["cost"] / MICRO
+        for row in conn.execute(
+            "SELECT substr(day, 1, 7) AS month, SUM(cost_micro_usd) AS cost FROM ai_usage"
+            " GROUP BY month ORDER BY month"
+        )
+    }
+    months = dict(sorted(({current: 0.0, month: 0.0} | months).items()))
+    requests = sum(day.requests for day in days)
+    return MonthCosts(month, months[month], requests, days, models, months)
 
 
 class DailyBudgetReachedError(Exception):

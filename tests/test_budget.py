@@ -6,10 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
+from job_copilot.core.budget import AiBudget, DailyBudgetReachedError, month_costs
 from job_copilot.core.database import open_database
 
 SMALL = "openai/gpt-oss-20b"
+LARGE = "openai/gpt-oss-120b"
 NOON = datetime(2026, 12, 22, 12).astimezone()
 
 
@@ -89,3 +90,26 @@ def test_parallel_calls_cannot_overshoot(db_path: Path) -> None:
     assert 0 < allowed < 16
     assert budget(conn).spent_today() <= Decimal("0.005")
     conn.close()
+
+
+def test_costs_of_a_month_by_day_and_model(db: sqlite3.Connection) -> None:
+    def use(day: datetime, model: str, tokens: int) -> None:
+        ai = budget(db, now=day)
+        ai.settle(ai.reserve(model, "x", 10), input_tokens=tokens, output_tokens=0)
+
+    use(NOON, SMALL, 1_000_000)
+    use(NOON, LARGE, 1_000_000)
+    use(NOON + timedelta(days=1), SMALL, 1_000_000)
+    use(NOON - timedelta(days=30), SMALL, 2_000_000)
+    found = month_costs(db, now=lambda: NOON + timedelta(days=20))  # a month without any use
+    assert (found.month, found.total, found.requests) == ("2027-01", 0, 0)
+    assert len(found.days) == 31 and found.models == []
+    assert found.months == {"2026-11": 0.34, "2026-12": 0.67, "2027-01": 0}
+
+    found = month_costs(db, "2026-12")
+    used = [(day.day, day.cost, day.requests) for day in found.days if day.requests]
+    assert used == [("2026-12-22", 0.5, 2), ("2026-12-23", 0.17, 1)]
+    assert [(m.model, m.cost, m.tokens) for m in found.models] == [
+        ("GPT-OSS 20B", 0.34, 2_000_000),
+        ("GPT-OSS 120B", 0.33, 1_000_000),
+    ]

@@ -45,7 +45,7 @@ from job_copilot.core.answers import (
     saved_answers,
 )
 from job_copilot.core.application_email import EmailError, load_gmail_account
-from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
+from job_copilot.core.budget import AiBudget, DailyBudgetReachedError, month_costs
 from job_copilot.core.company_boards import SUGGESTIONS, BoardError, FoundBoard, find_boards
 from job_copilot.core.database import DATABASE_NAME, open_database, transaction
 from job_copilot.core.documents import (
@@ -463,6 +463,16 @@ def read_insights() -> dict[str, Any]:
     """Missing skills, and which sites and kinds of jobs lead to answers."""
     with _database() as conn:
         return asdict(insights(conn, _config(), _profile()))
+
+
+@router.get("/costs")
+def read_costs(
+    month: str | None = Query(default=None, pattern=r"^20\d\d-(0[1-9]|1[0-2])$"),
+) -> dict[str, Any]:
+    """What the AI cost in a month, by day and by model."""
+    with _database() as conn:
+        limit = float(_config().daily_ai_budget_usd)
+        return asdict(month_costs(conn, month)) | {"daily_limit": limit}
 
 
 @router.get("/replies")

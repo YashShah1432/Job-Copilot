@@ -210,6 +210,13 @@ def test_answers_are_shown_and_corrected_on_the_page(
     page.close()
 
 
+def test_costs_of_a_month(client: TestClient) -> None:
+    found = client.get("/api/costs").json()
+    assert found["total"] == 0 and found["daily_limit"] == 1 and len(found["months"]) == 1
+    assert len(client.get("/api/costs?month=2026-02").json()["days"]) == 28
+    assert client.get("/api/costs?month=2026-13").status_code == 422
+
+
 def test_insights_are_empty_at_first_and_then_count(client: TestClient) -> None:
     found = client.get("/api/insights").json()
     assert found["total"]["found"] == 3
@@ -948,6 +955,7 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
 
     texts = {
         "insights": "What leads to answers",
+        "costs": "Day by day",
         "answers": "No answers yet",
         "accounts": "Which model does what",
         "settings": "Changes apply after saving.",

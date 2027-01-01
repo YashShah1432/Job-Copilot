@@ -350,7 +350,7 @@ async function todayPage() {
       h("section", { class: "card stack" }, h("h2", {}, "Today"),
         h("div", { class: "row" }, h("span", { class: "big num" }, total), h("span", { class: "soft" }, total === 1 ? "application started" : "applications started")),
         started.length > 0 && h("div", { class: "seats" }, started.map(ofLimit)),
-        meter("AI cost", `$${info.ai_spent.toFixed(3)} of $${info.ai_limit.toFixed(2)}`, info.ai_limit ? info.ai_spent / info.ai_limit : 1),
+        h("a", { class: "plainlink", href: "#costs", title: "Show the whole month" }, meter("AI cost", `$${info.ai_spent.toFixed(3)} of $${info.ai_limit.toFixed(2)}`, info.ai_limit ? info.ai_spent / info.ai_limit : 1)),
         others.length > 0 && h("details", {}, h("summary", {}, "Daily limits"), h("dl", { class: "facts num stack" }, others.map((site) => [h("dt", {}, portal(site.key)), h("dd", {}, `up to ${site.daily_limit}`)])),
           h("p", { class: "hint" }, "Spread them over the day. Many in a few minutes can get an account paused."))),
       (daily.time || daily.last) && h("section", { class: "card stack" }, h("h2", {}, "Daily search"),
@@ -624,6 +624,85 @@ async function insightsPage() {
     found.left_out.length > 0 && h("section", { class: "card stack" }, h("h2", {}, "Why jobs were left out"),
       h("dl", { class: "facts num" }, found.left_out.map(([reason, jobs]) => [h("dt", {}, REASONS[reason] ?? reason), h("dd", {}, jobs)])),
       h("p", { class: "soft small" }, "If a reason surprises you, change it in ", h("a", { href: "#settings" }, "Settings"), ".")));
+}
+
+const monthName = (month, style = "long") => new Date(`${month}-01T12:00`).toLocaleDateString("en", { month: style, year: "numeric" });
+const dollars = (amount) => `$${amount.toFixed(amount && amount < 0.1 ? 3 : 2)}`;
+
+/** One bar for each day of a month. The values are also on hover, on focus and in the table. */
+function dayChart(days) {
+  const highest = Math.max(...days.map((day) => day.cost));
+  const unit = 10 ** Math.floor(Math.log10(highest));
+  const step = [0.25, 0.5, 1, 2.5].map((part) => part * unit).find((size) => highest / size <= 4);
+  const steps = Math.ceil(highest / step - 1e-9);
+  let digits = 2;
+  while (Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) > 1e-6) digits += 1;
+  const long = (day) => new Date(`${day}T12:00`).toLocaleDateString("en", { weekday: "short", day: "numeric", month: "short" });
+  const today = new Date().toLocaleDateString("en-CA");
+  const tip = h("div", { class: "tip", hidden: true });
+  const show = (event, { day, cost, requests }) => {
+    fill(tip, h("b", { class: "num" }, dollars(cost)), h("span", { class: "soft small" }, `${long(day)}, ${plural(requests, "request")}`));
+    tip.hidden = false;
+    const column = event.currentTarget, room = column.parentElement.clientWidth - tip.offsetWidth;
+    tip.style.left = `${Math.max(0, Math.min(room, column.offsetLeft + (column.offsetWidth - tip.offsetWidth) / 2))}px`;
+  };
+  const columns = days.map((item) => {
+    const fillOf = h("i");
+    fillOf.style.height = `${(100 * item.cost) / (steps * step)}%`;
+    const number = Number(item.day.slice(8));
+    return h("div", { class: `day ${item.cost ? "" : "none"}`, tabindex: item.cost ? "0" : undefined, role: "img",
+      "aria-label": `${long(item.day)}: ${dollars(item.cost)}, ${plural(item.requests, "request")}`,
+      onpointerenter: (event) => show(event, item), onpointerleave: () => { tip.hidden = true; },
+      onfocus: (event) => show(event, item), onblur: () => { tip.hidden = true; } },
+    fillOf, h("span", { class: item.day === today ? "current" : number === 1 || number % 5 === 0 ? "" : "minor" }, number));
+  });
+  const lines = Array.from({ length: steps + 1 }, (_, n) => {
+    const line = h("div", { class: "level", "aria-hidden": "true" }, h("span", { class: "num" }, n ? `$${(n * step).toFixed(digits)}` : "$0"));
+    line.style.bottom = `${(100 * n) / steps}%`;
+    return line;
+  });
+  return h("div", { class: "daily" }, h("div", { class: "levels" }, lines), h("div", { class: "days" }, columns, tip));
+}
+
+async function costsPage() {
+  let month;
+  const box = h("div", { class: "stack" });
+  async function load(wanted) {
+    box.setAttribute("aria-busy", "true");
+    const found = await api("GET", `/costs${wanted ? `?month=${wanted}` : ""}`);
+    box.removeAttribute("aria-busy");
+    month = found.month;
+    const names = Object.keys(found.months), at = names.indexOf(month);
+    const used = found.days.filter((day) => day.requests);
+    const top = used.reduce((a, b) => (b.cost > (a?.cost ?? -1) ? b : a), null);
+    const figure = (label, value, note) => h("div", {}, h("span", { class: "soft small" }, label), h("b", { class: "big" }, value), note && h("span", { class: "soft small" }, note));
+    const turn = (n, label, sign) => h("button", { type: "button", class: "quiet", "aria-label": label, disabled: !names[n], onclick: () => load(names[n]) }, sign);
+    fill(box,
+      h("div", { class: "row" }, turn(at - 1, "Month before", "\u2190"),
+        h("select", { "aria-label": "Month", onchange: (event) => load(event.target.value) },
+          names.toReversed().map((name) => h("option", { value: name, selected: name === month }, monthName(name)))),
+        turn(at + 1, "Month after", "\u2192")),
+      h("section", { class: "card stack" },
+        h("div", { class: "sums" },
+          figure(`Spent in ${monthName(month)}`, dollars(found.total), plural(found.requests, "request")),
+          used.length > 0 && figure("On a day with use", dollars(found.total / used.length), `on average, over ${plural(used.length, "day")}`),
+          top && figure("Most on one day", dollars(top.cost), `${new Date(`${top.day}T12:00`).toLocaleDateString("en", { day: "numeric", month: "long" })}, of ${dollars(found.daily_limit)} allowed`)),
+        h("h2", {}, "Day by day"),
+        found.total > 0 ? [dayChart(found.days),
+          h("details", {}, h("summary", {}, "Show as a table"), h("div", { class: "scroll" }, h("table", {},
+            h("thead", {}, h("tr", {}, ["Day", "Cost", "Requests"].map((title) => h("th", { scope: "col" }, title)))),
+            h("tbody", {}, used.map((day) => h("tr", {}, h("th", { scope: "row" }, new Date(`${day.day}T12:00`).toLocaleDateString("en", { day: "numeric", month: "long" })),
+              h("td", {}, `$${day.cost.toFixed(4)}`), h("td", {}, day.requests)))))))]
+          : h("p", { class: "soft" }, "No AI was used in this month.")),
+      found.models.length > 0 && h("section", { class: "card stack" }, h("h2", {}, "By AI model"),
+        h("div", { class: "skills" }, found.models.map((model) => h("div", {},
+          h("div", { class: "row spread" }, h("b", {}, model.model),
+            h("span", { class: "num" }, dollars(model.cost), " ", h("span", { class: "soft small" }, `${plural(model.requests, "request")}, ${model.tokens.toLocaleString("en")} tokens`))),
+          h("div", { class: "meter" }, bar(found.total ? (100 * model.cost) / found.total : 0)))))),
+      h("p", { class: "hint" }, "Worked out by JobCopilot from the tokens of each request and the prices of the providers. Their own bill can differ a little. The limit for a day is in ", h("a", { href: "#settings" }, "Settings"), "."));
+  }
+  fill(view, head("AI costs", "What reading jobs, making resumes and answering forms costs."), box);
+  await load();
 }
 
 /** A long page, with the names of its parts beside it. */
@@ -1143,7 +1222,7 @@ async function showUpdate() {
   }));
 }
 
-const PAGES = { today: todayPage, jobs: jobsPage, insights: insightsPage, resume: resumePage, answers: answersPage, accounts: accountsPage, settings: settingsPage };
+const PAGES = { today: todayPage, jobs: jobsPage, insights: insightsPage, costs: costsPage, resume: resumePage, answers: answersPage, accounts: accountsPage, settings: settingsPage };
 let leave;
 let visit = 0;
 
