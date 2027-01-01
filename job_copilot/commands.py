@@ -13,6 +13,7 @@ import httpx2
 from job_copilot.ai.client import AiClient, AiError, load_ai_settings
 from job_copilot.ai.job_reader import JobReader
 from job_copilot.ai.resume_tailor import MAX_PROJECTS, shows_city, tailor
+from job_copilot.ai.skill_linker import SkillLinker, SkillMatcher
 from job_copilot.compiler.latex import LatexError, build_one_page_pdf
 from job_copilot.console import say
 from job_copilot.core.application_email import (
@@ -24,7 +25,7 @@ from job_copilot.core.application_email import (
 )
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
-from job_copilot.core.filters import Listing
+from job_copilot.core.filters import Listing, missing_skills
 from job_copilot.core.health import run_health_checks
 from job_copilot.core.jobs import JobStore
 from job_copilot.core.legacy_import import import_ledger
@@ -33,6 +34,7 @@ from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import Resume, load_resume
 from job_copilot.core.resume_versions import load_versions
 from job_copilot.core.settings import Config, Profile, load_settings, save_settings
+from job_copilot.core.skills import for_resume, load_profile
 from job_copilot.core.vault import VaultError
 from job_copilot.core.verifier import assess
 
@@ -168,12 +170,12 @@ def check_job(source: str, listing: Listing, *, make_resume: bool = False) -> in
         return 1
 
     config = load_settings(data_dir / "config.json", Config)
-    profile = load_settings(data_dir / "profile.json", Profile)
     with (
         closing(open_database(data_dir / DATABASE_NAME)) as conn,
         httpx2.Client(timeout=60) as http,
     ):
         budget = AiBudget(conn, config.daily_ai_budget_usd)
+        profile = load_profile(data_dir, conn)
         needs = Requirements()
 
         def read_and_print(jd_text: str) -> Requirements:
@@ -188,13 +190,18 @@ def check_job(source: str, listing: Listing, *, make_resume: bool = False) -> in
             client = AiClient(load_ai_settings(data_dir), budget, http)
             reader = JobReader(client)
             verdict = assess(listing, text, config, profile, read_and_print)
+            skills = SkillMatcher(conn, profile, SkillLinker(client), say)
+            lacking = [group for group in needs.required_skills if missing_skills([group], profile)]
+            if skills.learn(skill for group in lacking for skill in group.any_of):
+                verdict = assess(listing, text, config, profile, lambda _: needs)
 
             print("PROCEED" if verdict.passed else f"SKIP: {verdict.reason}\n{verdict.detail}")
             for note in verdict.notes:
                 print(f"  note: {note}")
             if make_resume and verdict.passed:
                 base, versions = load_resume(data_dir), load_versions(data_dir)
-                resume = tailor(client, base, versions, listing.title, text)
+                covered = for_resume(needs.required_skills, profile)
+                resume = tailor(client, base, versions, listing.title, text, covered)
                 city = shows_city(resume.contact.city, needs, listing)
                 write_resume_pdf(resume, listing.company, listing.title, show_city=city)
         except (AiError, DailyBudgetReachedError, LatexError, OSError, ValueError) as error:

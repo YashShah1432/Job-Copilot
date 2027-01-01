@@ -13,6 +13,7 @@ from job_copilot.core.filters import (
     Verdict,
     check_listing,
     check_requirements,
+    missing_skills,
 )
 from job_copilot.core.jobs import CLOSED_MEANWHILE, JobStatus, JobStore
 from job_copilot.core.match_score import (
@@ -24,6 +25,8 @@ from job_copilot.core.requirements import Requirements
 from job_copilot.core.settings import Config, Profile, filter_hash
 
 ReadJd = Callable[[str], Requirements]
+# Finds out which wanted skills the user's own cover. Returns whether there are more of them now.
+Learn = Callable[[list[str]], bool]
 READ_THERE = "Checked with the description on"
 NOT_READ_THERE = "So only the portal's text was checked."
 _NO_DESCRIPTION = "The posting has no description, only facts such as the place or the pay."
@@ -107,13 +110,19 @@ def _load_requirements(saved: str | None) -> Requirements | None:
 
 class JobVerifier:
     def __init__(
-        self, conn: sqlite3.Connection, config: Config, profile: Profile, read_jd: ReadJd
+        self,
+        conn: sqlite3.Connection,
+        config: Config,
+        profile: Profile,
+        read_jd: ReadJd,
+        learn: Learn = lambda _: False,
     ) -> None:
         self._conn = conn
         self._store = JobStore(conn, config.repost_window_days)
         self._config = config
         self._profile = profile
         self._read_jd = read_jd
+        self._learn = learn
         self.filter_hash = filter_hash(config, profile)
 
     def _listing(self, job: sqlite3.Row) -> Listing:
@@ -155,9 +164,19 @@ class JobVerifier:
 
         config = self._config_for(job_id)
         verdict = assess(listing, jd_text, config, self._profile, read_and_save)
+        by_skills = verdict.passed or verdict.reason in (Reason.SKILLS_MISMATCH, Reason.LOW_MATCH)
+        if by_skills and self.learn_skills(job_id):
+            verdict = assess(listing, jd_text, config, self._profile, read_and_save)
         verdict.notes[:0] = notes
         self._save(job_id, jd_text, verdict)
         return verdict
+
+    def learn_skills(self, job_id: int) -> bool:
+        """Look whether the user's skills cover those that seem to be missing for this job."""
+        needs = _load_requirements(self._store.get(job_id)["requirements_json"])
+        groups = needs.required_skills if needs else []
+        lacking = [group for group in groups if missing_skills([group], self._profile)]
+        return self._learn([skill for group in lacking for skill in group.any_of])
 
     def _save(self, job_id: int, jd_text: str, verdict: Verdict) -> None:
         with transaction(self._conn):

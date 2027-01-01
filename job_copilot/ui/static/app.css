@@ -290,3 +290,7 @@ summary .badge { margin-left: .6rem; }
   .path a { font-size: .8125rem; } .path b { font-size: 1.5rem; }
   .answer { grid-template-columns: minmax(0, 1fr); } .paste { flex-direction: column; }
 }
+
+/* Skills that the user's own cover */
+.covered { list-style: none; margin: 0; padding: 0; max-height: 26rem; overflow-y: auto; }
+.covered li { padding: .45rem 0; border-top: 1px solid var(--line); }

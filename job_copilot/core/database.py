@@ -118,6 +118,17 @@ MIGRATIONS = (
     """,
     # What the site says, such as "Full-time" or "Internship". The description can say otherwise.
     "ALTER TABLE jobs ADD COLUMN job_type TEXT;",
+    # Which skills of jobs the user's own cover. Without `held`, none does.
+    """
+    CREATE TABLE skill_links (
+      wanted TEXT PRIMARY KEY,
+      shown TEXT NOT NULL,
+      held TEXT NOT NULL,
+      relation TEXT NOT NULL,
+      checked_with TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    """,
 )
 
 

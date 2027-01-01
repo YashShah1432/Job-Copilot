@@ -708,6 +708,25 @@ function versionsCard(resume, versions, unconfirmed) {
       : button("Save changes", save(true))));
 }
 
+const COVERED = { same: "another name for", part: "part of", general: "covered by" };
+
+/** What jobs asked for and the user's own skills cover. Each can be refused, and then never counts again. */
+function coveredCard(skills) {
+  const rows = skills.map(({ wanted, held, relation }) => h("li", { class: "row spread" },
+    h("span", {}, h("b", {}, wanted), h("span", { class: "soft" }, `, ${COVERED[relation]} ${held}`)),
+    button("I don't know this", async () => {
+      await api("POST", "/resume/skills/refuse", { wanted });
+      toast(`${wanted} is not used any more.`);
+      await resumePage();
+    }, "quiet")));
+  return h("section", { class: "card stack" },
+    h("div", { class: "row spread" }, h("div", {}, h("h2", {}, "Skills that yours cover"),
+      h("p", { class: "soft" }, "Jobs asked for these, and you know them because of a skill you have. They count as known, and the resume names them if the job does.")),
+      h("span", { class: "badge" }, skills.length)),
+    skills.length ? h("details", {}, h("summary", {}, "See all"), h("ul", { class: "covered" }, rows))
+      : h("p", { class: "soft" }, "None yet. They are found while jobs are checked."));
+}
+
 const projectFields = (project) => [
   textField(project, "name", "Name", { required: true, wide: true }),
   h("div", { class: "wide" }, h("div", { class: "label" }, "Technologies"), tagEditor(project.technologies, "technologies")),
@@ -718,7 +737,7 @@ const skillFields = (group) => [
   h("div", { class: "wide" }, h("div", { class: "label" }, "Skills"), tagEditor(group.skills, "skills"))];
 
 async function resumePage() {
-  const [resume, { versions, unconfirmed }] = await Promise.all([api("GET", "/resume"), api("GET", "/resume/versions")]);
+  const [resume, { versions, unconfirmed }, covered] = await Promise.all([api("GET", "/resume"), api("GET", "/resume/versions"), api("GET", "/resume/skills")]);
   if (!resume) {
     fill(view, head("Resume"), h("section", { class: "card empty" }, h("h2", {}, "No resume yet"),
       h("p", {}, "Save it as base_resumes/main.json in your data folder. The README shows how.")));
@@ -745,6 +764,7 @@ async function resumePage() {
       button("See it as a page", () => showPdf("Your general resume", "/api/resume.pdf"))),
     ...experience,
     versionsCard(resume, versions, unconfirmed),
+    coveredCard(covered),
     h("form", { class: "stack", onsubmit: press(async () => {
       document.activeElement?.blur();
       await api("PUT", "/resume", resume);

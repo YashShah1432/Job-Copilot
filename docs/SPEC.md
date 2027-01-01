@@ -397,6 +397,18 @@ does not drop below the limit by waiting. Before the description is read the sco
 "about", and skips nothing. A description under 300 characters that names no skill gets nothing for skills: such
 adverts mostly collect resumes. Without skills in the profile the score skips nothing either.
 
+### Skills that the user's own cover (`core/skills.py`, `ai/skill_linker.py`)
+Jobs write the same skill in many ways, so names are not enough (user's request, 2027-01-01).
+- **Other names** are known to the code: "Cascading Style Sheet (CSS)", "CSS3", "Python (Programming Language)".
+- **Common parts** too: VLOOKUP is part of Excel, joins of SQL, and MySQL is a relational database.
+- **The AI judges the rest**, once for each skill: the same, a part, the general name, or none. It only gets the names of
+  skills. Under 85% certainty it counts as none. Tools of their own (Django, TypeScript, AWS and so on) are never asked
+  about, since knowing something similar does not count for them. So are texts too long or odd to be a name.
+- The result is kept in `skill_links` for all later jobs. What nothing covered is asked again once the user has new skills.
+- It is looked up only for jobs that pass everything else, and costs about $0.0002 for a job with new skills.
+- Covered skills count as held in the check, the match score, Insights and forms. The user sees all of them on the Resume
+  page and can refuse each one. A refused one never counts again, and resumes that name it are made anew.
+
 ### Closed jobs
 - **When a job is read,** `automation/job_page.py` looks for the words with which each portal says that a job is
   closed, for an address that says so (Naukri and Foundit lead to a search page), and for "not found" pages if no job
@@ -487,7 +499,9 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
      two others, and all other jobs keep at least one of the user's own.
    - **Order:** a point that says "these" stays right after the one before it, and the first point of a
      project stays first.
-   - **Skills:** those the job names come first. Extra skills appear only if the job names them.
+   - **Skills:** those the job names come first. Extra skills appear only if the job names them. What a skill of the user
+     covers is named with it in the job's words, at most three each: "Excel (VLOOKUP)", "EDA (Exploratory Data Analysis)".
+     Only real names of skills that the job requires, never vague wishes such as "modern frameworks".
 3. **The summary keeps the user's first sentence.** Code writes the second from the resume's own words:
    "Builds A and B using C, with working knowledge of D." The third is one of the endings.
    - A and B are things the resume says the user made, such as "Power BI dashboards" in "built 5+ Power BI
@@ -631,6 +645,14 @@ CREATE TABLE follow_ups (             -- reminders that were written or not want
   drafted INTEGER NOT NULL, decided_at TEXT NOT NULL
 );
 
+CREATE TABLE skill_links (            -- which skills of jobs the user's own cover
+  wanted TEXT PRIMARY KEY, shown TEXT NOT NULL,
+  held TEXT NOT NULL,                 -- '' if none does
+  relation TEXT NOT NULL,             -- same, part, general, none or refused
+  checked_with TEXT NOT NULL,         -- the user's skills at that time, as a hash
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE documents (              -- cover letter and interview sheet of a job
   id INTEGER PRIMARY KEY,
   job_id INTEGER NOT NULL REFERENCES jobs(id),
@@ -689,6 +711,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |
 | `PUT /api/resume/experience/{n}` | Correct and confirm the points of one job |
 | `GET, PUT /api/resume/versions` | Other wordings, projects and skills. The page cannot say what was confirmed before |
+| `GET /api/resume/skills`; `POST .../refuse` | Skills that the user's own cover; one they do not know |
 | `GET /api/answers`; `PUT, DELETE /api/answers/{id}` | Answer memory |
 | `GET, PUT, DELETE /api/site-login` | The login for company sites and where it was used; the password is never returned |
 | `POST /api/gmail` | Test and save the app password; it is never returned |

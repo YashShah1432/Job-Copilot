@@ -179,6 +179,41 @@ def test_extra_skills_push_out_the_least_useful_ones_to_stay_on_one_line() -> No
     assert len(apply_draft(resume, versions, chosen, "").skills[0].skills) == 7
 
 
+DATA = [
+    "Excel (VLOOKUP, XLOOKUP, Pivot Charts)",
+    "Databases (MySQL, SQLite, Joins)",
+    "AI Agents (Tool Calling)",
+    "Python",
+]
+
+
+def test_a_skill_that_one_of_the_users_covers_is_named_with_it() -> None:
+    groups = [
+        SkillGroup(name="Data", skills=["Python", "Excel", "Databases (MySQL, SQLite)"]),
+        SkillGroup(name="Other", skills=["Git"]),
+    ]
+    resume = RESUME.model_copy(update={"skills": groups})
+    versions = Versions(skills=[SkillGroup(name="Data", skills=["AI Agents", "Spark"])])
+    covered = {
+        "Excel": ["VLOOKUP", "XLOOKUP", "Pivot Charts", "Macros"],
+        "MySQL": ["Joins"],
+        "AI Agents": ["Tool Calling"],
+        "Rust": ["Cargo"],
+    }
+    jd = "VLOOKUP, XLOOKUP, pivot charts, joins and tool calling"
+    result = apply_draft(resume, versions, draft(skills=["Excel"]), jd, covered)
+    assert [(g.name, g.skills) for g in result.skills] == [
+        ("Data", DATA),
+        ("Other", ["Git"]),
+    ]
+    assert len(f"Data: {', '.join(result.skills[0].skills)}") <= MAX_SKILLS_CHARACTERS
+    # A line that is too long loses them again, but never the user's own skill.
+    alone = resume.model_copy(update={"skills": [SkillGroup(name="Data", skills=["Excel"])]})
+    long = {"Excel": ["x" * 60, "y" * 60]}
+    shown = apply_draft(alone, NONE, draft(), "", long).skills[0].skills
+    assert shown == [f"Excel ({'x' * 60})"]
+
+
 def test_the_ai_cannot_write_into_the_resume() -> None:
     for text in ({"summary": "Expert."}, {"experience": [{"entry": 0, "points": ["Led a team."]}]}):
         with pytest.raises(ValidationError):

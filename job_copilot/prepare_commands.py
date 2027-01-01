@@ -23,6 +23,7 @@ from job_copilot.ai.client import (
 )
 from job_copilot.ai.job_reader import JobReader
 from job_copilot.ai.resume_tailor import shows_city, tailor
+from job_copilot.ai.skill_linker import SkillLinker, SkillMatcher
 from job_copilot.automation.assistant import RunState, open_page
 from job_copilot.automation.browser import BrowserError, current_page, open_browser
 from job_copilot.automation.company_text import joined, read_company_text
@@ -57,6 +58,7 @@ from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume
 from job_copilot.core.resume_versions import VERSIONS, load_versions
 from job_copilot.core.settings import Config, Profile, load_settings
+from job_copilot.core.skills import for_resume, load_profile, was_refused_since
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 from job_copilot.core.verifier import NOT_READ_THERE, READ_THERE, JobVerifier
 from job_copilot.search_commands import ALL, PAUSE_MS, find_jobs, oldest_allowed
@@ -144,9 +146,11 @@ class Desk:
             return prepared
         job = self.store.get(job_id)
         base, versions = load_resume(self.data_dir), load_versions(self.data_dir)
-        resume = tailor(self.client, base, versions, job["title"], job["jd_text"])
-        listing = Listing(job["company"], job["title"], job["location"], job["work_mode"])
         needs = self.verifier.requirements(job_id)
+        self.verifier.learn_skills(job_id)
+        covered = for_resume(needs.required_skills, self.profile)
+        resume = tailor(self.client, base, versions, job["title"], job["jd_text"], covered)
+        listing = Listing(job["company"], job["title"], job["location"], job["work_mode"])
         city = shows_city(resume.contact.city, needs, listing)
         pdf = write_resume_pdf(resume, job["company"], job["title"], show_city=city)
         content = resume.model_dump_json()
@@ -168,7 +172,7 @@ def is_checked(job: sqlite3.Row, current_filter_hash: str) -> bool:
 def find_prepared_resume(
     conn: sqlite3.Connection, data_dir: Path, job_id: int
 ) -> tuple[Resume, Path] | None:
-    """The resume made for this job, unless the user's own resume changed since."""
+    """The resume made for this job, unless the user changed theirs or refused a skill since."""
     row = conn.execute(
         "SELECT content_json, pdf_path, created_at FROM tailored_resumes WHERE job_id = ?"
         " ORDER BY id DESC LIMIT 1",
@@ -180,6 +184,8 @@ def find_prepared_resume(
     sources = (data_dir / BASE_RESUME, data_dir / VERSIONS)
     if any(path.exists() and int(path.stat().st_mtime) > made for path in sources):
         return None
+    if was_refused_since(conn, row["created_at"], row["content_json"]):
+        return None
     try:
         return Resume.model_validate_json(row["content_json"]), Path(row["pdf_path"])
     except ValueError:  # saved by an older version
@@ -190,14 +196,15 @@ def find_prepared_resume(
 def open_desk() -> Iterator[Desk]:
     data_dir = get_user_data_dir()
     config = load_settings(data_dir / "config.json", Config)
-    profile = load_settings(data_dir / "profile.json", Profile)
     with (
         closing(open_database(data_dir / DATABASE_NAME)) as conn,
         httpx2.Client(timeout=60) as http,
     ):
         budget = AiBudget(conn, config.daily_ai_budget_usd)
         client = AiClient(load_ai_settings(data_dir), budget, http, tell=say)
-        verifier = JobVerifier(conn, config, profile, JobReader(client))
+        profile = load_profile(data_dir, conn)
+        skills = SkillMatcher(conn, profile, SkillLinker(client), say)
+        verifier = JobVerifier(conn, config, profile, JobReader(client), skills.learn)
         store = JobStore(conn, config.repost_window_days)
         yield Desk(data_dir, config, profile, conn, store, budget, client, verifier)
 

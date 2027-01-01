@@ -171,6 +171,33 @@ def skills(*names: str) -> Requirements:
     return Requirements(required_skills=[AnyOfSkills(any_of=[name]) for name in names])
 
 
+def test_skills_that_seem_to_be_missing_are_looked_up_once_it_matters(
+    db: sqlite3.Connection,
+) -> None:
+    profile = Profile(skills=["Excel"], years_experience=1)
+    asked: list[list[str]] = []
+
+    def learn(wanted: list[str]) -> bool:
+        asked.append(wanted)
+        is_new = "vlookup" not in profile.related and "VLOOKUP" in wanted
+        profile.related = {"vlookup": "Excel"}
+        return is_new
+
+    reader = Reader(skills("VLOOKUP"))
+    verifier = JobVerifier(db, Config(job_titles=["Software Engineer"]), profile, reader, learn)
+    job_id, text = add_job(db), "We need VLOOKUP. " * 30
+    assert verifier.verify(job_id, text).passed
+    assert asked == [["VLOOKUP"]]
+    assert reader.calls == 1
+
+    asked.clear()
+    senior = skills("Graph theory")
+    senior.experience = Experience(min_years=9, quote="9 years")
+    other = JobVerifier(db, Config(), profile, Reader(senior), learn)
+    assert not other.verify(add_job(db, 2), "We need 9 years and graph theory. " * 30).passed
+    assert asked == []  # too senior anyway
+
+
 EMPTY = [
     # Real ones: from Naukri, and from adverts on LinkedIn that only collect resumes.
     "Role & responsibilities\nPreferred candidate profile\nPerks and benefits\n\nExperience: 0 to 2"

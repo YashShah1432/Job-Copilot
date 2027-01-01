@@ -84,6 +84,7 @@ from job_copilot.core.site_login import (
     load_site_login,
     save_site_login,
 )
+from job_copilot.core.skills import SkillLinks, load_profile
 from job_copilot.core.vault import SessionVault, VaultError
 from job_copilot.core.verifier import JobVerifier, saved_verdict
 from job_copilot.daily_commands import last_result
@@ -138,6 +139,10 @@ class Points(BaseModel):
 class CheckedVersions(BaseModel):
     versions: Versions
     confirmed: bool
+
+
+class RefusedSkill(BaseModel):
+    wanted: str = Field(min_length=1, max_length=100)
 
 
 class AnswerText(BaseModel):
@@ -202,7 +207,11 @@ def _config() -> Config:
 
 
 def _profile() -> Profile:
-    return load_settings(get_user_data_dir() / "profile.json", Profile)
+    data_dir = get_user_data_dir()
+    if not (data_dir / DATABASE_NAME).exists():
+        return load_settings(data_dir / "profile.json", Profile)
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        return load_profile(data_dir, conn)
 
 
 def _resume() -> Resume | None:
@@ -675,6 +684,22 @@ def write_versions(checked: CheckedVersions) -> dict[str, Any]:
     checked.versions.confirmed = load_versions(data_dir).confirmed
     save_versions(data_dir, checked.versions, confirm=checked.confirmed)
     return read_versions()
+
+
+@router.get("/resume/skills")
+def covered_skills() -> list[dict[str, str]]:
+    """Skills of jobs that one of the user's covers, the newest first."""
+    skills = _profile().skills
+    with _database() as conn:
+        links = SkillLinks(conn, skills).all()
+    return [{"wanted": x.wanted, "held": x.held, "relation": x.relation} for x in links]
+
+
+@router.post("/resume/skills/refuse")
+def refuse_skill(skill: RefusedSkill) -> list[dict[str, str]]:
+    with _database() as conn:
+        SkillLinks(conn, []).refuse(skill.wanted)
+    return covered_skills()
 
 
 @router.get("/resume.pdf")

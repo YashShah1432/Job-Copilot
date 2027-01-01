@@ -47,7 +47,7 @@ docs/                     SPEC.md (design), STATUS.md (current state)
 job_copilot/main.py       command-line options; *commands.py files do the work
 job_copilot/console.py    messages and questions, for the terminal or the dashboard
 job_copilot/packaged.py   what is different in the Windows program: no terminal, errors.log
-job_copilot/core/         paths, health, database, jobs, places, roles, company boards, settings, AI models and budget, filters, verifier, import,
+job_copilot/core/         paths, health, database, jobs, places, roles, company boards, settings, AI models and budget, filters, skills, verifier, import,
                           resume and its versions, answers, application emails, mailbox (reads Gmail), replies, documents, insights,
                           vault (encrypted logins), site login and codes from emails, run lock, schedule (Windows task), notification
 job_copilot/ai/           AI client, providers (their formats), JD extraction, tailoring, email and letter writing, interview questions
@@ -79,6 +79,8 @@ tests/                    pytest suite
 - Never invent resume content. The AI only chooses and sorts; none of its text goes into a resume.
   Texts it can choose from count only once the user confirmed them (`core/resume_versions.py`).
   Its wording in emails must pass the check in `ai/email_writer.py`.
+  Exception by the user (2027-01-01): a skill the job names that is the same as, or part of, one of theirs
+  (`core/skills.py`), such as VLOOKUP for Excel. They can refuse each on the Resume page.
 - Add a portal adapter only when building it; no empty stubs.
 
 ## Git

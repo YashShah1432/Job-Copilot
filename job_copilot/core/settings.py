@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from job_copilot.core.company_boards import board_from_link
 from job_copilot.core.job_types import JobType
@@ -35,6 +35,10 @@ SENIORITY_TAGS = [
 ]
 # Added after lists like these were saved.
 _NEW_SENIORITY_TAGS = {"distinguished"}
+
+
+# Count up when the checks themselves change, so that saved jobs are judged again. That is free.
+RULES = 2
 
 
 class _Settings(BaseModel):
@@ -170,6 +174,17 @@ class Profile(_Settings):
     current_location: str = ""
     notice_period_days: int | None = Field(default=None, ge=0)
     work_authorised_countries: list[str] = []
+    # Skills that one of the user's covers, such as VLOOKUP by Excel (`core/skills.py`). Not saved.
+    _related: dict[str, str] = PrivateAttr(default_factory=dict)
+
+    @property
+    def related(self) -> dict[str, str]:
+        """The user's own skill, by the usual name of one that it covers."""
+        return self._related
+
+    @related.setter
+    def related(self, links: dict[str, str]) -> None:
+        self._related = links
 
 
 def load_settings[T: BaseModel](path: Path, model: type[T]) -> T:
@@ -208,5 +223,5 @@ def filter_hash(config: Config, profile: Profile) -> str:
             "follow_up_days",
         },
     )
-    data = json.dumps([filters, profile.model_dump(mode="json")], sort_keys=True)
+    data = json.dumps([filters, profile.model_dump(mode="json"), RULES], sort_keys=True)
     return hashlib.sha256(data.encode()).hexdigest()

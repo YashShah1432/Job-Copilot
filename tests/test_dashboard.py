@@ -43,6 +43,7 @@ from job_copilot.core.resume import load_resume
 from job_copilot.core.resume_versions import PointVersions, Versions, load_versions, save_versions
 from job_copilot.core.settings import Config, Profile, filter_hash, load_settings, save_settings
 from job_copilot.core.site_login import AccountState, SiteAccounts, load_site_login
+from job_copilot.core.skills import Relation, SkillLink, SkillLinks
 from job_copilot.core.verifier import JobVerifier
 from job_copilot.ui import api, server
 from job_copilot.ui.runs import Runner
@@ -652,6 +653,19 @@ def test_other_wordings_wait_for_a_confirmation(client: TestClient, data_dir: Pa
     changed = load_versions(data_dir)
     assert changed.of(bullets[0]) == {"data": "Cleaned sales data."}
     assert changed.unconfirmed == ["Cleaned sales data."]
+
+
+def test_a_skill_that_another_covers_can_be_refused(client: TestClient, data_dir: Path) -> None:
+    save_settings(data_dir / "profile.json", Profile(skills=["Excel"]))
+    assert client.get("/api/resume/skills").json() == []
+    with closing(open_database(data_dir / DATABASE_NAME)) as conn:
+        links = [SkillLink("VLOOKUP", "Excel", Relation.PART), SkillLink("Go", "", Relation.NONE)]
+        SkillLinks(conn, ["Excel"]).save(links)
+    [covered] = client.get("/api/resume/skills").json()
+    assert covered == {"wanted": "VLOOKUP", "held": "Excel", "relation": "part"}
+    refuse = "/api/resume/skills/refuse"
+    assert client.post(refuse, json={"wanted": "VLOOKUP"}).json() == []
+    assert client.post(refuse, json={"wanted": ""}).status_code == 422
 
 
 def test_wordings_follow_a_rewritten_project_too(client: TestClient, data_dir: Path) -> None:

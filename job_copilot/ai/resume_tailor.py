@@ -1,7 +1,12 @@
-"""Fit the resume to one job. The AI only chooses and sorts among texts the user called true."""
+"""Fit the resume to one job. The AI only chooses and sorts among texts the user called true.
+
+The one addition is a skill that the job names and that one of the user's skills covers, as in
+"Excel (VLOOKUP)". `core/skills.py` decides that, and the user can refuse it.
+"""
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from types import MappingProxyType
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -28,6 +33,8 @@ FOCUS_BONUS = 3
 MAX_SUMMARY_CHARACTERS = 395
 # One printed line, with the name of the group.
 MAX_SKILLS_CHARACTERS = 120
+# Skills that one of the user's covers, named with it.
+MAX_COVERED = 3
 
 _SMALL_WORDS = "as|at|by|for|from|in|into|of|on|so|that|through|to|using|which|while|with"
 # In "built 5 dashboards on key trends", the words up to the next small word are what the user made.
@@ -111,8 +118,14 @@ class Draft(_Part):
 
 
 def tailor(
-    client: AiClient, resume: Resume, versions: Versions, title: str, jd_text: str
+    client: AiClient,
+    resume: Resume,
+    versions: Versions,
+    title: str,
+    jd_text: str,
+    covered: Mapping[str, Sequence[str]] | None = None,
 ) -> Resume:
+    """`covered` is what the job wants and a skill of the user includes, by that skill."""
     versions = versions.confirmed_only()
     everything = _with_everything(resume, versions)
     jd = f"{title}\n{without_markers(jd_text)}"[:MAX_JD_CHARACTERS]
@@ -126,7 +139,7 @@ def tailor(
         Draft,
         MAX_OUTPUT_TOKENS,
     )
-    return apply_draft(resume, versions, draft, jd)
+    return apply_draft(resume, versions, draft, jd, covered or {})
 
 
 def resume_for_ai(resume: Resume) -> str:
@@ -176,7 +189,13 @@ def things_built(resume: Resume) -> list[str]:
     return things
 
 
-def apply_draft(resume: Resume, versions: Versions, draft: Draft, jd: str) -> Resume:
+def apply_draft(
+    resume: Resume,
+    versions: Versions,
+    draft: Draft,
+    jd: str,
+    covered: Mapping[str, Sequence[str]] = MappingProxyType({}),
+) -> Resume:
     """The resume as the AI arranged it for this job, in the words that suit the job best."""
     everything = _with_everything(resume, versions)
     jd_words, focus = _words(jd), _FOCUS.get(draft.kind)
@@ -203,7 +222,7 @@ def apply_draft(resume: Resume, versions: Versions, draft: Draft, jd: str) -> Re
             "summary": _summary(resume, versions, everything, draft),
             "experience": experience,
             "projects": projects,
-            "skills": _choose_skills(resume.skills, everything.skills, draft.skills, jd),
+            "skills": _choose_skills(resume.skills, everything.skills, draft.skills, jd, covered),
         }
     )
 
@@ -332,26 +351,61 @@ def _line(name: str, skills: list[str]) -> str:
 
 
 def _choose_skills(
-    own: list[SkillGroup], everything: list[SkillGroup], ranking: list[str], jd: str
+    own: list[SkillGroup],
+    everything: list[SkillGroup],
+    ranking: list[str],
+    jd: str,
+    covered: Mapping[str, Sequence[str]],
 ) -> list[SkillGroup]:
     """What the job names comes first, then the AI's order. Extra skills need a mention."""
     rank = {normalise(skill): n for n, skill in reversed(list(enumerate(ranking)))}
+    parts = {normalise(skill): list(names)[:MAX_COVERED] for skill, names in covered.items()}
+
+    def included(skill: str) -> list[str]:
+        # "Vector Databases (Chroma, FAISS)" stands for all three.
+        names = [skill, skill.partition(" (")[0], *re.split(r"[(),]", skill)]
+        found = [part for name in names for part in parts.get(normalise(name), [])]
+        said = normalise(skill)
+        return [part for part in dict.fromkeys(found) if not contains_phrase(said, normalise(part))]
+
+    def is_wanted(skill: str) -> bool:
+        return asks_for(jd, skill) or bool(included(skill))
 
     def position(skill: str) -> tuple[bool, int]:
-        return not asks_for(jd, skill), rank.get(normalise(skill), len(ranking))
+        return not is_wanted(skill), rank.get(normalise(skill), len(ranking))
 
     own_skills = {group.name: group.skills for group in own}
-    groups = []
+    groups: list[tuple[tuple[bool, int], SkillGroup]] = []
     for group in everything:
         always = own_skills.get(group.name, [])
-        skills = sorted((s for s in group.skills if s in always or asks_for(jd, s)), key=position)
+        skills = sorted((s for s in group.skills if s in always or is_wanted(s)), key=position)
+        added = {skill: included(skill) for skill in skills}
+
+        def shown(skills: list[str], added: dict[str, list[str]]) -> list[str]:
+            return [_with_parts(skill, added[skill]) for skill in skills]
+
         # Extra skills take the place of the least useful ones, to keep the line short.
         longest = max(MAX_SKILLS_CHARACTERS, len(_line(group.name, always)))
-        while set(skills) - set(always) and len(_line(group.name, skills)) > longest:
-            skills.pop()
+        while len(_line(group.name, shown(skills, added))) > longest:
+            if not set(skills) - set(always) and not any(added[skill] for skill in skills):
+                break
+            if len(skills) > 1:
+                skills.pop()
+            else:
+                added[skills[0]].pop()
         if skills:
-            groups.append(SkillGroup(name=group.name, skills=skills))
-    return sorted(groups, key=lambda group: min(map(position, group.skills)))
+            line = SkillGroup(name=group.name, skills=shown(skills, added))
+            groups.append((min(map(position, skills)), line))
+    return [line for _, line in sorted(groups, key=lambda pair: pair[0])]
+
+
+def _with_parts(skill: str, parts: list[str]) -> str:
+    """Excel (VLOOKUP, XLOOKUP)"""
+    if not parts:
+        return skill
+    if skill.endswith(")"):
+        return f"{skill[:-1]}, {', '.join(parts)})"
+    return f"{skill} ({', '.join(parts)})"
 
 
 def shows_city(home: str, needs: Requirements, listing: Listing) -> bool:

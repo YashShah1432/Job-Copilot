@@ -2,7 +2,7 @@
 
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -100,21 +100,40 @@ _TITLE_YEARS = re.compile(
     r"(?<![\d.])(\d{1,2})\s*(?:\+|-|\u2013|to)?\s*(?:\d{1,2}\s*)?\+?\s*(?:years?|yrs?)\b", re.I
 )
 _SKILL_ALIASES = {
+    "ai agents": "ai agent",
+    "agentic ai": "ai agent",
     "amazon web services": "aws",
     "beautifulsoup4": "beautifulsoup",
+    "cascading style sheet": "css",
+    "cascading style sheets": "css",
+    "css3": "css",
     "data modelling": "data modeling",
     "data visualisation": "data visualization",
+    "exploratory data analysis": "eda",
+    "extract transform load": "etl",
     "gen ai": "llm",
     "genai": "llm",
     "generative ai": "llm",
     "golang": "go",
+    "html5": "html",
+    "hyper text markup language": "html",
+    "hypertext markup language": "html",
+    "ecmascript": "javascript",
+    "java script": "javascript",
+    "json web token": "jwt",
+    "json web tokens": "jwt",
     "js": "javascript",
     "k8s": "kubernetes",
     "large language models": "llm",
+    "large language model": "llm",
     "ml": "machine learning",
     "nosql": "mongodb",
     "nosql databases": "mongodb",
     "postgres": "postgresql",
+    "powerbi": "power bi",
+    "restful web services": "rest api",
+    "retrieval augmented generation": "rag",
+    "structured query language": "sql",
     "restful apis": "rest api",
     "restful api": "rest api",
     "restful api design": "rest api",
@@ -122,6 +141,14 @@ _SKILL_ALIASES = {
     "ts": "typescript",
     "unit testing": "pytest",
 }
+# What only says how well, or that it is a language or a library.
+_ABOUT_SKILL = re.compile(
+    r"^(?:(?:basic|core|advanced|strong|good|microsoft|ms|apache|knowledge of|understanding of"
+    r"|proficiency in) )+"
+    r"|(?: (?:programming|language|library|framework|software|tool|skill|knowledge|fundamental"
+    r"|basic|concept|scripting|script)s?)+$"
+    r"|^(?:programming )?(?:language|library|framework|software|tool)s?$"
+)
 _COUNTRY_ALIASES = {
     "u s": "united states",
     "u s a": "united states",
@@ -450,17 +477,37 @@ def asks_for(jd_text: str, skill: str) -> bool:
     return any(contains_phrase(text, name) for name in skill_names(skill))
 
 
+def skill_spellings(skill: str) -> list[str]:
+    """The usual names of a skill as jobs and forms write it, the full text first.
+
+    "Cascading Style Sheet (CSS)", "Python (Programming Language)", "Basic SQL knowledge"
+    """
+    before, _, inside = skill.partition("(")
+    parts = [skill, before, inside.partition(")")[0]]
+    names = [usual_name(part) for part in parts if normalise(part)]
+    names += [usual_name(_ABOUT_SKILL.sub(" ", normalise(part))) for part in parts]
+    return [name for name in dict.fromkeys(names) if name]
+
+
+def has_skill(wanted: str, skills: Iterable[str]) -> bool:
+    """Whether one of the skills is the wanted one, going by their names."""
+    held = [usual_name(skill) for skill in skills]
+    return any(
+        contains_phrase(name, mine)
+        or contains_phrase(mine, name)
+        or name.replace(" ", "") == mine.replace(" ", "")  # "PowerQuery", "Power Query"
+        for name in skill_spellings(wanted)
+        for mine in held
+    )
+
+
 def missing_skills(needs: list[AnyOfSkills], profile: Profile) -> list[str]:
     """The required skills that the profile does not have, each with its alternatives."""
-    held = [usual_name(skill) for skill in profile.skills]
 
     def has(group: AnyOfSkills) -> bool:
         return any(
-            contains_phrase(wanted, mine)
-            or contains_phrase(mine, wanted)
-            or wanted.replace(" ", "") == mine.replace(" ", "")  # "PowerQuery", "Power Query"
-            for wanted in map(usual_name, group.any_of)
-            for mine in held
+            has_skill(wanted, profile.skills) or usual_name(wanted) in profile.related
+            for wanted in group.any_of
         )
 
     return [" or ".join(group.any_of) for group in needs if not has(group)]
