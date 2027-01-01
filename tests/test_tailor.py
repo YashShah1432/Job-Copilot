@@ -16,6 +16,7 @@ from job_copilot.core.filters import Listing
 from job_copilot.core.requirements import Requirements, Workplace
 from job_copilot.core.resume import Project, Resume, SkillGroup
 from job_copilot.core.resume_versions import PointVersions, Versions
+from job_copilot.core.skills import Covered
 from tests.resume_data import RESUME
 
 NONE = Versions()
@@ -194,13 +195,14 @@ def test_a_skill_that_one_of_the_users_covers_is_named_with_it() -> None:
     ]
     resume = RESUME.model_copy(update={"skills": groups})
     versions = Versions(skills=[SkillGroup(name="Data", skills=["AI Agents", "Spark"])])
-    covered = {
+    inside = {
         "Excel": ["VLOOKUP", "XLOOKUP", "Pivot Charts", "Macros"],
         "MySQL": ["Joins"],
         "AI Agents": ["Tool Calling"],
         "Rust": ["Cargo"],
     }
     jd = "VLOOKUP, XLOOKUP, pivot charts, joins and tool calling"
+    covered = Covered(inside)
     result = apply_draft(resume, versions, draft(skills=["Excel"]), jd, covered)
     assert [(g.name, g.skills) for g in result.skills] == [
         ("Data", DATA),
@@ -209,9 +211,17 @@ def test_a_skill_that_one_of_the_users_covers_is_named_with_it() -> None:
     assert len(f"Data: {', '.join(result.skills[0].skills)}") <= MAX_SKILLS_CHARACTERS
     # A line that is too long loses them again, but never the user's own skill.
     alone = resume.model_copy(update={"skills": [SkillGroup(name="Data", skills=["Excel"])]})
-    long = {"Excel": ["x" * 60, "y" * 60]}
+    long = Covered({"Excel": ["x" * 60, "y" * 60]})
     shown = apply_draft(alone, NONE, draft(), "", long).skills[0].skills
     assert shown == [f"Excel ({'x' * 60})"]
+
+
+def test_a_general_name_stands_beside_the_skill_and_not_inside_it() -> None:
+    groups = [SkillGroup(name="Web", skills=["Git", "HTML", "CSS"])]
+    resume = RESUME.model_copy(update={"skills": groups})
+    covered = Covered({"HTML": ["Hyper Text Markup Language"]}, {"HTML": ["Web Development"]})
+    [group] = apply_draft(resume, NONE, draft(), "HTML and CSS", covered).skills
+    assert group.skills == ["HTML (Hyper Text Markup Language)", "Web Development", "CSS", "Git"]
 
 
 def test_the_ai_cannot_write_into_the_resume() -> None:

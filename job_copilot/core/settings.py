@@ -85,6 +85,8 @@ class Config(_Settings):
     resumes_in_advance: int = Field(default=5, ge=0)
     # Prepared applications on company sites that are filled in side by side. 1 means one by one.
     forms_at_once: int = Field(default=5, ge=1, le=10)
+    # Naukri sends the resume in the profile. True puts the one for the job there unasked.
+    replace_naukri_resume: bool = False
     # Days without an answer before the dashboard offers to write a reminder.
     follow_up_days: int = Field(default=7, ge=1)
     daily_ai_budget_usd: Decimal = Field(default=Decimal(1), ge=0)
@@ -176,6 +178,8 @@ class Profile(_Settings):
     work_authorised_countries: list[str] = []
     # Skills that one of the user's covers, such as VLOOKUP by Excel (`core/skills.py`). Not saved.
     _related: dict[str, str] = PrivateAttr(default_factory=dict)
+    # Those of them that are a general name, such as relational databases for MySQL.
+    _general: frozenset[str] = PrivateAttr(default=frozenset())
 
     @property
     def related(self) -> dict[str, str]:
@@ -185,6 +189,14 @@ class Profile(_Settings):
     @related.setter
     def related(self, links: dict[str, str]) -> None:
         self._related = links
+
+    @property
+    def general(self) -> frozenset[str]:
+        return self._general
+
+    @general.setter
+    def general(self, names: frozenset[str]) -> None:
+        self._general = names
 
 
 def load_settings[T: BaseModel](path: Path, model: type[T]) -> T:
@@ -220,6 +232,7 @@ def filter_hash(config: Config, profile: Profile) -> str:
             "max_searches_per_run",
             "resumes_in_advance",
             "forms_at_once",
+            "replace_naukri_resume",
             "follow_up_days",
         },
     )

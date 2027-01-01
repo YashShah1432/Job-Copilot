@@ -5,8 +5,7 @@ The one addition is a skill that the job names and that one of the user's skills
 """
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
-from types import MappingProxyType
+from collections.abc import Iterable, Sequence
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -19,6 +18,7 @@ from job_copilot.core.jobs import normalise_location
 from job_copilot.core.requirements import Requirements
 from job_copilot.core.resume import Resume, SkillGroup
 from job_copilot.core.resume_versions import Focus, Versions
+from job_copilot.core.skills import Covered
 from job_copilot.core.text import contains_phrase, normalise
 
 MAX_OUTPUT_TOKENS = 6_000
@@ -35,6 +35,7 @@ MAX_SUMMARY_CHARACTERS = 395
 MAX_SKILLS_CHARACTERS = 120
 # Skills that one of the user's covers, named with it.
 MAX_COVERED = 3
+NOTHING = Covered()
 
 _SMALL_WORDS = "as|at|by|for|from|in|into|of|on|so|that|through|to|using|which|while|with"
 # In "built 5 dashboards on key trends", the words up to the next small word are what the user made.
@@ -123,7 +124,7 @@ def tailor(
     versions: Versions,
     title: str,
     jd_text: str,
-    covered: Mapping[str, Sequence[str]] | None = None,
+    covered: Covered = NOTHING,
 ) -> Resume:
     """`covered` is what the job wants and a skill of the user includes, by that skill."""
     versions = versions.confirmed_only()
@@ -139,7 +140,7 @@ def tailor(
         Draft,
         MAX_OUTPUT_TOKENS,
     )
-    return apply_draft(resume, versions, draft, jd, covered or {})
+    return apply_draft(resume, versions, draft, jd, covered)
 
 
 def resume_for_ai(resume: Resume) -> str:
@@ -194,7 +195,7 @@ def apply_draft(
     versions: Versions,
     draft: Draft,
     jd: str,
-    covered: Mapping[str, Sequence[str]] = MappingProxyType({}),
+    covered: Covered = NOTHING,
 ) -> Resume:
     """The resume as the AI arranged it for this job, in the words that suit the job best."""
     everything = _with_everything(resume, versions)
@@ -355,11 +356,17 @@ def _choose_skills(
     everything: list[SkillGroup],
     ranking: list[str],
     jd: str,
-    covered: Mapping[str, Sequence[str]],
+    covered: Covered,
 ) -> list[SkillGroup]:
     """What the job names comes first, then the AI's order. Extra skills need a mention."""
     rank = {normalise(skill): n for n, skill in reversed(list(enumerate(ranking)))}
-    parts = {normalise(skill): list(names)[:MAX_COVERED] for skill, names in covered.items()}
+    parts = {
+        normalise(skill): [*covered.inside.get(skill, []), *covered.beside.get(skill, [])][
+            :MAX_COVERED
+        ]
+        for skill in [*covered.inside, *covered.beside]
+    }
+    general = {name for names in covered.beside.values() for name in names}
 
     def included(skill: str) -> list[str]:
         # "Vector Databases (Chroma, FAISS)" stands for all three.
@@ -382,7 +389,11 @@ def _choose_skills(
         added = {skill: included(skill) for skill in skills}
 
         def shown(skills: list[str], added: dict[str, list[str]]) -> list[str]:
-            return [_with_parts(skill, added[skill]) for skill in skills]
+            line = []
+            for skill in skills:
+                line.append(_with_parts(skill, [x for x in added[skill] if x not in general]))
+                line += [x for x in added[skill] if x in general]
+            return line
 
         # Extra skills take the place of the least useful ones, to keep the line short.
         longest = max(MAX_SKILLS_CHARACTERS, len(_line(group.name, always)))

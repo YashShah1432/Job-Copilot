@@ -112,6 +112,7 @@ def test_without_the_ai_only_the_certain_ones_count(db: sqlite3.Connection) -> N
     profile = Profile(skills=MINE)
     assert SkillMatcher(db, profile, fail, said.append).learn(["VLOOKUP", "Graph theory"])
     assert profile.related == {"vlookup": "Excel"}
+    assert profile.general == frozenset()
     assert "No answer." in said[0]
     assert SkillLinks(db, MINE).open(["Graph theory"]) == ["Graph theory"]  # asked again later
     assert not SkillMatcher(db, Profile(), None, print).learn(["VLOOKUP"])
@@ -141,10 +142,15 @@ def test_what_a_resume_names_with_a_skill() -> None:
         "tool calling": "AI Agents",
         "modern framework": "Python",
         "automation and scripting": "Python",
+        "relational database": "MySQL",
     }
+    profile.general = frozenset({"relational database"})
     jd = needs("VLOOKUP|Java", "tool calling", "modern frameworks", "automation and scripting")
     jd += needs("Cascading Style Sheet (CSS)", "HTML5", "Exploratory Data Analysis", "Python")
-    assert for_resume(jd, profile) == {
+    jd += needs("relational databases")
+    found = for_resume(jd, profile)
+    assert found.beside == {"MySQL": ["Relational databases"]}
+    assert found.inside == {
         "Excel": ["VLOOKUP"],
         "AI Agents": ["Tool calling"],
         "CSS": ["Cascading Style Sheet"],

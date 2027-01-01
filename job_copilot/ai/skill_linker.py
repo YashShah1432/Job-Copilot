@@ -118,5 +118,6 @@ class SkillMatcher:
                 self._links.save(self._link(rest, self._links.skills))
             except (AiError, DailyBudgetReachedError) as error:
                 self._tell(f"Skills with similar names were only compared word for word. {error}")
-        before, self._profile.related = self._profile.related, self._links.related()
+        before = self._profile.related
+        self._links.tell(self._profile)
         return self._profile.related != before

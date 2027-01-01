@@ -7,14 +7,15 @@ The AI judges the others once, and the answer is kept for every later job (table
 import hashlib
 import re
 import sqlite3
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
 from job_copilot.core.database import transaction, utc_text
-from job_copilot.core.filters import has_skill, skill_spellings, usual_name
+from job_copilot.core.filters import asks_for, has_skill, skill_spellings, usual_name
 from job_copilot.core.requirements import AnyOfSkills
+from job_copilot.core.resume import SkillGroup
 from job_copilot.core.settings import Profile, load_settings
 from job_copilot.core.text import contains_phrase, normalise
 
@@ -102,13 +103,22 @@ _VAGUE = re.compile(
 MAX_RESUME_WORDS = 4
 
 
-def for_resume(needs: Iterable[AnyOfSkills], profile: Profile) -> dict[str, list[str]]:
+@dataclass(frozen=True)
+class Covered:
+    """What a job wants that the user's skills cover, by the user's own skill."""
+
+    inside: Mapping[str, Sequence[str]] = field(default_factory=dict)  # Excel (VLOOKUP)
+    beside: Mapping[str, Sequence[str]] = field(default_factory=dict)  # HTML, Web Development
+
+
+def for_resume(needs: Iterable[AnyOfSkills], profile: Profile) -> Covered:
     """What a job wants that the user's skills cover, to be named with them on the resume.
 
-    By the user's own skill. Only what the job names itself, and only a real name of a skill.
+    Only what the job names itself, and only a real name of a skill.
     """
     own = {normalise(skill) for skill in profile.skills}
-    found: dict[str, list[str]] = {}
+    inside: dict[str, list[str]] = {}
+    beside: dict[str, list[str]] = {}
     for text in (skill for group in needs for skill in group.any_of):
         held, wanted = profile.related.get(usual_name(text)), text
         if not held:
@@ -117,11 +127,11 @@ def for_resume(needs: Iterable[AnyOfSkills], profile: Profile) -> dict[str, list
         is_name = is_skill_name(wanted) and len(wanted.split()) <= MAX_RESUME_WORDS
         if not held or not is_name or _VAGUE.search(wanted) or normalise(wanted) in own:
             continue
-        names = found.setdefault(held, [])
+        names = (beside if usual_name(text) in profile.general else inside).setdefault(held, [])
         if usual_name(wanted) not in map(usual_name, names):
             is_plain = wanted == wanted.casefold()
             names.append(wanted[0].upper() + wanted[1:] if is_plain else wanted)
-    return found
+    return Covered(inside, beside)
 
 
 def _other_wording(wanted: str, skills: Iterable[str]) -> str | None:
@@ -132,6 +142,51 @@ def _other_wording(wanted: str, skills: Iterable[str]) -> str | None:
         if usual_name(skill) == usual_name(wanted) and letters[:4] != own[:4]:
             return skill
     return None
+
+
+@dataclass(frozen=True)
+class SkillChoice:
+    """A skill to enter in a form, in the words it may have there. The job's own come first."""
+
+    names: tuple[str, ...]
+
+    def fits(self, shown: str) -> bool:
+        """Whether an entry of a form is this skill, such as "Microsoft Excel" for Excel."""
+        mine = {spelling for name in self.names for spelling in skill_spellings(name)}
+        return bool(mine & set(skill_spellings(shown)))
+
+
+def skills_to_enter(
+    needs: Iterable[AnyOfSkills], jd_text: str, groups: Iterable[SkillGroup], profile: Profile
+) -> list[SkillChoice]:
+    """The user's skills for a form that takes only some, the most useful for the job first.
+
+    First what the job requires, then what else it mentions, then skills that go with these.
+    `groups` are the skills as the resume has them. Without any mention, they come in its order.
+    """
+    # Without what stands in brackets there, as in "Vector Databases (Chroma, FAISS)".
+    lines = [[skill.partition(" (")[0] for skill in group.skills] for group in groups]
+    found: dict[str, SkillChoice] = {}
+    used: set[str] = set()
+
+    def add(held: str, *wanted: str) -> None:
+        used.add(usual_name(held))
+        names = tuple(dict.fromkeys([*wanted, held]))
+        found.setdefault(usual_name(names[0]), SkillChoice(names))
+
+    for text in (skill for group in needs for skill in group.any_of):
+        named = (skill for skill in profile.skills if SkillChoice((skill,)).fits(text))
+        if held := next(named, None) or profile.related.get(usual_name(text)):
+            add(held, text)
+    for skill in profile.skills:
+        if usual_name(skill) not in used and asks_for(jd_text, skill):
+            add(skill)
+    matches = [sum(usual_name(skill) in used for skill in line) for line in lines]
+    for count, line in sorted(zip(matches, lines, strict=True), key=lambda pair: -pair[0]):
+        for skill in line if count or not any(matches) else ():
+            if usual_name(skill) not in used:
+                add(skill)
+    return list(found.values())
 
 
 class SkillLinks:
@@ -146,6 +201,12 @@ class SkillLinks:
     def related(self) -> dict[str, str]:
         """The user's skill that covers a wanted one, by the wanted one's usual name."""
         return {usual_name(link.wanted): link.held for link in self.all()}
+
+    def tell(self, profile: Profile) -> None:
+        """Let the profile know them."""
+        profile.related = self.related()
+        general = (link.wanted for link in self.all() if link.relation is Relation.GENERAL)
+        profile.general = frozenset(map(usual_name, general))
 
     def all(self) -> list[SkillLink]:
         """Those that count, the newest first."""
@@ -224,5 +285,5 @@ def was_refused_since(conn: sqlite3.Connection, moment: str, text: str) -> bool:
 def load_profile(data_dir: Path, conn: sqlite3.Connection) -> Profile:
     """The user's profile, which also knows the skills that theirs cover."""
     profile = load_settings(data_dir / "profile.json", Profile)
-    profile.related = SkillLinks(conn, profile.skills).related()
+    SkillLinks(conn, profile.skills).tell(profile)
     return profile
