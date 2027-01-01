@@ -413,6 +413,10 @@ CODE = """
 <script>window.form = `%s`</script>
 """
 BOXES = "".join(f"<input maxlength=1 aria-label='Digit {n}'>" for n in range(1, 7))
+OWN = "https://careers.acme.example/login"
+OWN_FORM = "https://careers.acme.example/apply"
+# Anybody can have such an address.
+ODD = "https://acme-careers.example/login"
 ORACLE = "https://acme.fa.us2.oraclecloud.com/hcmUI/apply/email"
 START = """
 <h1>Apply</h1><form onsubmit="event.preventDefault(); if (!terms.checked) return;
@@ -604,7 +608,7 @@ def test_a_new_code_is_asked_for_once_more_after_the_pause(
 def test_the_user_decides_about_a_code_from_an_unknown_sender(
     site: Callable[..., Page], make: Make, allows: bool
 ) -> None:
-    page = site({ORACLE: CODE % (BOXES, "Verify", FORM)})
+    page = site({OWN_FORM: CODE % (BOXES, "Verify", FORM)})
     asked: list[str] = []
 
     def may_use(description: str) -> bool:
@@ -617,6 +621,25 @@ def test_the_user_decides_about_a_code_from_an_unknown_sender(
     assert len(asked) == 1  # and never about the user's own accounts
     assert "hiring-post.example" in asked[0]
     assert "482913" not in asked[0]
+
+
+@pytest.mark.parametrize(
+    ("address", "text"),
+    [(ORACLE, "Use the passcode 482913"), (OWN_FORM, "Code for your Acme application: 482913")],
+)
+def test_a_code_that_fits_is_entered_without_asking(
+    site: Callable[..., Page], make: Make, address: str, text: str
+) -> None:
+    page = site({address: CODE % (BOXES, "Verify", FORM)})
+
+    def never(_: str) -> bool:
+        raise AssertionError("asked")
+
+    said: list[str] = []
+    code = mail(text, "jobs@hiring-post.example")
+    assert make(Inbox(code), may_use_mail=never, said=said)(page.context)
+    assert "hiring-post.example" in " ".join(said)
+    assert "482913" not in " ".join(said)
 
 
 def test_what_was_not_understood_is_written_down_without_what_is_typed(
@@ -802,7 +825,7 @@ def test_without_the_code_that_sign_up_waits_for_the_user(
     site: Callable[..., Page], make: Make
 ) -> None:
     page, said = site({URL: STAGES}), list[str]()
-    code = mail("Your verification code is 482913", "team@elsewhere.example")
+    code = mail("The code for your payment is 482913", "team@elsewhere.example")
     assert not make(Inbox(code), said=said)(page.context)
     assert page.evaluate("steps") == ["send"]
     assert find_problem(page) is RunState.PAUSED_LOGIN
@@ -837,7 +860,6 @@ def test_a_wrong_code_or_none_is_left_to_the_user(site: Callable[..., Page], mak
     assert "phone" in said[-1]
 
 
-OWN = "https://careers.acme.example/login"
 LOGIN_FORM = (
     "<form onsubmit='event.preventDefault(); sent = true; history.pushState(0, 0, `/job`);"
     " document.body.innerHTML = window.form'>"
@@ -849,7 +871,7 @@ LOGIN_FORM = (
 def test_an_unknown_site_needs_a_yes_once(
     site: Callable[..., Page], make: Make, accounts: SiteAccounts
 ) -> None:
-    page = site({OWN: LOGIN_FORM})
+    page = site({ODD: LOGIN_FORM})
     asked: list[str] = []
 
     def refuse(host: str) -> bool:
@@ -859,19 +881,24 @@ def test_an_unknown_site_needs_a_yes_once(
     sign_in = make(allowed=refuse)
     assert not sign_in(page.context)
     assert not sign_in(page.context)
-    assert asked == ["careers.acme.example"]
+    assert asked == ["acme-careers.example"]
     assert page.locator("[type=password]").input_value() == ""
 
     assert make(allowed=lambda _: True)(page.context)
-    page.goto(OWN)
+    page.goto(ODD)
     assert make(allowed=refuse)(page.context)  # it was allowed before
     assert len(asked) == 1
-    assert accounts.state("careers.acme.example") is AccountState.USED
+    assert accounts.state("acme-careers.example") is AccountState.USED
 
 
 def test_the_user_can_turn_the_question_off(site: Callable[..., Page], make: Make) -> None:
-    page = site({OWN: LOGIN_FORM})
+    page = site({ODD: LOGIN_FORM})
     assert make(asks=False)(page.context)
+
+
+def test_the_companys_own_page_needs_no_yes(site: Callable[..., Page], make: Make) -> None:
+    page = site({OWN: LOGIN_FORM})
+    assert make()(page.context)
 
 
 @pytest.mark.parametrize(
@@ -1032,7 +1059,7 @@ def test_terms_are_only_accepted_where_the_login_may_be_used(
 ) -> None:
     start = START.split("<script>")[0]
     portal = "https://unstop.com/auth/login"
-    page = site({OWN: start, portal: start})
+    page = site({ODD: start, portal: start})
     assert not make(allowed=lambda _: False)(page.context)
     assert page.locator("[type=email]").input_value() == ""
     page.goto(portal)

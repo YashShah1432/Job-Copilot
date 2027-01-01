@@ -14,6 +14,7 @@ from job_copilot.core.mail_code import (
     describe_for_log,
     describe_other_code,
     find_code,
+    find_likely_code,
     find_link,
     is_from_site,
 )
@@ -27,6 +28,8 @@ from job_copilot.core.site_login import (
     is_for_other_account,
     is_known_system,
     load_site_login,
+    login_customer,
+    names_company,
     save_site_login,
 )
 from job_copilot.core.vault import VaultError
@@ -188,7 +191,8 @@ MICROSOFT = "msonlineservicesteam@microsoftonline.com"
 @pytest.mark.parametrize(
     ("name", "sender", "url", "company", "is_theirs"),
     [
-        ("Microsoft on behalf of Acme", MICROSOFT, B2C, "Acme Solutions Pvt Ltd", False),
+        ("Microsoft on behalf of Acme", MICROSOFT, B2C, "Acme Solutions Pvt Ltd", True),
+        ("Microsoft on behalf of Solutions", MICROSOFT, B2C, "Acme Solutions Pvt Ltd", False),
         ("Microsoft on behalf of Acme", MICROSOFT, B2C, "Acme", True),
         ("Microsoft on behalf of Acme Careers", MICROSOFT, B2C, "Acme Pvt Ltd", True),
         ("Microsoft on behalf of AcmePreJoiner", MICROSOFT, B2C, "", True),
@@ -214,6 +218,82 @@ def test_a_login_services_email_must_name_the_company(
     assert find_code([found], url, company) == ("482913" if is_theirs else None)
     other = describe_other_code([found], url, company)
     assert bool(other) is not is_theirs
+
+
+CUSTOM = "https://b2clogin17.b2clogin.com/careers.acme.com/B2C_1A_SignIn/oauth2/v2.0/authorize"
+
+
+@pytest.mark.parametrize(
+    ("sender", "url", "company", "is_theirs"),
+    [
+        # The address in the path is one that the login service checked.
+        ("no-reply@mail.acme.com", CUSTOM, "", True),
+        ("no-reply@mail.acme.com", B2C, "Acme", False),
+        ("no-reply@mail.acme.com", "https://evil.example/careers.acme.com/login", "Acme", False),
+        ("no-reply@bolt.com", CUSTOM, "Bolt", False),
+        # A company can have several addresses.
+        ("no-reply@acme.com", "https://careers.acme.in/login", "Acme India Pvt Ltd", True),
+        ("no-reply@acme-mail.com", "https://careers.acme.in/login", "Acme", False),
+        ("no-reply@google.com", "https://careers.google.in/login", "Google", False),
+    ],
+)
+def test_a_companys_own_email_counts_at_its_login(
+    sender: str, url: str, company: str, is_theirs: bool
+) -> None:
+    found = find_code([mail("Your code is 482913", sender)], url, company)
+    assert found == ("482913" if is_theirs else None)
+
+
+JOBS = "Your code for your candidate account is 482913"
+
+
+@pytest.mark.parametrize(
+    ("text", "sender", "url", "is_trusted", "is_likely"),
+    [
+        ("Your code is 482913", "post@mailer.example", WORKDAY, True, True),
+        ("Your Acme code is 482913", "post@mailer.example", B2C, False, False),
+        (f"{JOBS} at Acme", "post@mailer.example", "https://odd.example/login", False, True),
+        ("Your code is 482913", "post@mailer.example", "https://odd.example/login", False, False),
+        ("Your Acme code is 482913", "post@acme.com", "https://odd.example/login", False, False),
+        (JOBS, "post@mailer.example", "https://careers.acme.com/login", False, True),
+        ("Your Acme code is 482913", "post@mailer.example", CUSTOM, False, True),
+        # Never what moves money, opens an account again, or belongs to another account.
+        ("Code 482913 for your payment", "post@mailer.example", WORKDAY, True, False),
+        ("Code 482913 to reset your password", "post@mailer.example", WORKDAY, True, False),
+        (f"{JOBS} at Acme", "no-reply@accounts.google.com", WORKDAY, True, False),
+        (f"{JOBS} at Acme", "security@linkedin.com", WORKDAY, True, False),
+    ],
+)
+def test_a_code_that_fits_is_told_from_one_of_another_account(
+    text: str, sender: str, url: str, is_trusted: bool, is_likely: bool
+) -> None:
+    found = find_likely_code([mail(text, sender)], url, "Acme", 6, is_trusted=is_trusted)
+    assert (found[1] if found else None) == ("482913" if is_likely else None)
+    assert found is None or "482913" not in found[0]
+
+
+@pytest.mark.parametrize(
+    ("host", "company", "is_named"),
+    [
+        ("careers.acme.com", "Acme Pvt Ltd", True),
+        ("jobs.tata.com", "Tata Consultancy Services", True),
+        ("www.tcs.com", "Tata Consultancy Services", True),
+        ("larsentoubro.com", "Larsen & Toubro Limited", True),
+        ("acme-careers.com", "Acme", False),  # anybody can have that
+        ("acme.evil.example", "Acme", False),
+        ("global.com", "Global Logic", False),
+        ("acme.com", "", False),
+    ],
+)
+def test_an_address_under_the_companys_name(host: str, company: str, is_named: bool) -> None:
+    assert names_company(host, company) is is_named
+
+
+def test_the_customer_of_a_login_service_is_in_the_path() -> None:
+    assert login_customer(CUSTOM) == "careers.acme.com"
+    assert login_customer(B2C) == ""
+    assert login_customer("https://evil.example/careers.acme.com/login") == ""
+    assert login_customer("") == ""
 
 
 def test_an_uncertain_email_is_named_without_its_code() -> None:

@@ -295,15 +295,21 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - A login that ends during a search or a preparation at night is renewed the same way, on sites that are used logged in.
 - **New accounts** only if the user ticked that box, and never on a portal. It includes accepting the site's terms and
   privacy notice for the account. Boxes for adverts, alerts and newsletters stay empty.
-- **Unknown addresses:** on known systems (`ACCOUNT_SYSTEMS`) and portals the login is used right away. Anywhere else the
-  user is asked once per site, since fake adverts lead to pages that collect passwords. They can turn that off. It is
+- **Unknown addresses:** on known systems (`ACCOUNT_SYSTEMS`), on portals and on the company's own address the login is
+  used right away. An address is the company's own if it is registered under its name, the start of it or its initials,
+  without anything added ("acme-careers" can belong to anybody). Microsoft's login pages name the company's confirmed
+  address in their path. Anywhere else the user is asked once per site, since fake adverts lead to pages that collect passwords. They can turn that off. It is
   never typed without https, nor on the pages of Google, Microsoft and other accounts.
 - **Codes and confirmation links** (`core/mail_code.py`): read from the user's Gmail, read-only, if it is the same address.
   Only emails count that came after the site was asked, and whose sender belongs to the very site that asks: the same
   registered address, the mail address of its system, or the employer on such a system. Otherwise a page could ask for
   a code that opens another account of the user. Microsoft sends the codes of all companies that use its login from one
-  address, so such an email must also name the company or the login's own address. A code that is not certain is not
-  used; the user is told which email it may be. If they type the code first, JobCopilot stops waiting for the email.
+  address, so such an email must also name the company or the login's own address.
+- If no certain email comes within 10 seconds, one that fits is used too, without asking (user decision, 2027-01-01): on a
+  known system or a site that was allowed, any email with one code; elsewhere only one where two of these are true: the
+  address is the company's, the email names the company, or it is about jobs. Never one about payments or a new
+  password, and never from a portal, Google and the like. Only what is left over is shown to the user with a question.
+  If they type the code first, JobCopilot stops waiting for the email.
   A link must lead back to the same host. Codes sent to a phone, and
   codes that confirm the sending of an application, are for the user.
 - A visible check for robots on such a page is for the user. Everything else is filled in by then.

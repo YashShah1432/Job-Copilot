@@ -43,6 +43,7 @@ from job_copilot.core.mail_code import (
     describe_other_code,
     find_code,
     find_doubtful_code,
+    find_likely_code,
     find_link,
 )
 from job_copilot.core.mailbox import Mail
@@ -50,6 +51,7 @@ from job_copilot.core.site_login import (
     AccountState,
     SiteAccounts,
     SiteLogin,
+    is_company_page,
     is_for_other_account,
     is_known_system,
 )
@@ -64,7 +66,7 @@ CODE_CHECK_SECONDS = 15
 REFUSED_LOOKS = 6
 MAIL_WAIT_SECONDS = 240
 # When to ask the user about a code whose sender is not certain, and to say that it takes long.
-DOUBT_SECONDS = 15
+DOUBT_SECONDS = 10
 SLOW_SECONDS = 60
 # When to ask once more for a code. Oracle sends another one only a minute after the last one.
 ASK_AGAIN_SECONDS = 70
@@ -335,6 +337,9 @@ class SignIn:
             site,
             lambda mails: find_code(mails, address, self.company, form.length),
             lambda: _waits_for_code(page),
+            lambda mails: find_likely_code(
+                mails, address, self.company, form.length, is_trusted=self._is_trusted(address)
+            ),
             lambda mails: find_doubtful_code(mails, address, self.company, form.length),
             lambda: follow_account_link(page, "new_code", form.code[0]),
         )
@@ -357,6 +362,11 @@ class SignIn:
                 return False
         _wait_for_check(page, before)
         return True
+
+    def _is_trusted(self, url: str) -> bool:
+        """Whether a page is no trap: a known system, or a site that the user allowed before."""
+        state = self.accounts.state(employer_host(url))
+        return is_known_system(url) or state not in (None, AccountState.REFUSED)
 
     def _ask_again(self, page: Page, form: AccountForm, site: _Site) -> bool:
         """After a code was refused. The next email counts then."""
@@ -402,6 +412,7 @@ class SignIn:
         site: _Site,
         find: Callable[[list[Mail]], str | None],
         is_needed: Callable[[], bool] = lambda: True,
+        find_likely: Callable[[list[Mail]], tuple[str, str] | None] = lambda _: None,
         find_doubtful: Callable[[list[Mail]], tuple[str, str] | None] = lambda _: None,
         ask_again: Callable[[], bool] = lambda: False,
     ) -> str | None:
@@ -424,7 +435,12 @@ class SignIn:
                     if not is_needed():
                         return None
                     waited = time.monotonic() - started
-                    can_ask = not has_asked and waited >= min(DOUBT_SECONDS, MAIL_WAIT_SECONDS)
+                    may_doubt = waited >= min(DOUBT_SECONDS, MAIL_WAIT_SECONDS)
+                    if may_doubt and (likely := find_likely(mails)):
+                        self.say(f"Using the code of this email: {likely[0]}")
+                        self._used_mails |= {mail.message_id for mail in mails}
+                        return likely[1]
+                    can_ask = may_doubt and not has_asked
                     if can_ask and (doubtful := find_doubtful(mails)):
                         has_asked = True
                         if self.may_use_mail(doubtful[0]) and is_needed():
@@ -473,6 +489,8 @@ class SignIn:
             )
             return False
         if is_known_system(url) or not self.login.asks_first or state:
+            return True
+        if is_company_page(url, self.company):
             return True
         if not self.may_use_at(host):
             site.is_refused = True

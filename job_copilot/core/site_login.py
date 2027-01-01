@@ -6,9 +6,17 @@ import sqlite3
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from job_copilot.core.database import transaction, utc_text
-from job_copilot.core.job_url import PORTAL_DOMAINS, belongs_to, employer_host, identify_site
+from job_copilot.core.job_url import (
+    PORTAL_DOMAINS,
+    belongs_to,
+    employer_host,
+    identify_site,
+    main_domain,
+)
+from job_copilot.core.jobs import normalise_company
 from job_copilot.core.vault import VaultError, read_encrypted, write_encrypted
 
 LOGIN_FILE = "site_login.secret"
@@ -40,6 +48,17 @@ _OTHER_ACCOUNTS = (
     "microsoft.com",
     "apple.com",
 ) + ("facebook.com", "github.com", "yahoo.com", "okta.com", "x.com", "twitter.com")
+
+# Login services where a page belongs to the customer whose confirmed address is in its path, as in
+# acmelogin.b2clogin.com/careers.acme.com/...
+_LOGIN_SERVICES = ("b2clogin.com", "ciamlogin.com")
+# A first word that many companies share says nothing about who owns an address.
+_COMMON_WORDS = frozenset(
+    ("american", "digital", "first", "general", "global", "india", "indian", "international")
+    + ("mobile", "national", "next", "open", "smart", "software", "solutions", "systems", "tech")
+    + ("technologies", "technology", "united", "universal", "world", "data", "cloud", "bank")
+    + ("career", "careers", "jobs", "group")
+)
 
 
 @dataclass(frozen=True)
@@ -84,6 +103,35 @@ def is_known_system(url: str) -> bool:
     host = employer_host(url)
     is_shared = any(belongs_to(host, domain) for domain in ACCOUNT_SYSTEMS)
     return is_shared or identify_site(url) in PORTAL_DOMAINS
+
+
+def login_customer(url: str) -> str:
+    """The company's own address that a login service checked, or "" if the page shows none."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").casefold()
+    first = parts.path.strip("/").split("/")[0].casefold()
+    is_service = any(belongs_to(host, service) for service in _LOGIN_SERVICES)
+    is_address = re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,}", first)
+    return first if is_service and is_address and not first.endswith(".onmicrosoft.com") else ""
+
+
+def names_company(host: str, company: str) -> bool:
+    """Whether an address is registered under the company's name, its start or its initials.
+
+    Not if anything is added to it: "acme-careers" can belong to anybody.
+    """
+    own = re.sub(r"[^a-z0-9]", "", main_domain(host).split(".")[0])
+    words = normalise_company(company).split()
+    names = {"".join(words[:count]) for count in range(1, len(words) + 1)}
+    names = {name for name in names if len(name) >= 4 and name not in _COMMON_WORDS}
+    initials = "".join(word[0] for word in words)
+    full = "".join(words)
+    return own in names or (len(own) >= 3 and own in (full, initials))
+
+
+def is_company_page(url: str, company: str) -> bool:
+    """Whether a login page is the company's own, so that the saved login can be used there."""
+    return names_company(login_customer(url) or employer_host(url), company)
 
 
 class AccountState(StrEnum):
