@@ -53,7 +53,7 @@ job_copilot/core/         paths, health, database, jobs, places, roles, company 
 job_copilot/ai/           AI client, providers (their formats), JD extraction, tailoring, email and letter writing, interview questions
 job_copilot/compiler/     LaTeX to PDF: one-page resume, cover letter
 job_copilot/automation/   browser, job search, job page reader (also at the company), assistant (one application),
-                          form reader and filler, account pages and sign-in, cookie notices and pop-ups,
+                          form reader and filler, lists of jobs and skills, account pages and sign-in, cookie notices and pop-ups,
                           ending (sent, closed or failed?), click guard
 job_copilot/ui/           server (access), api (routes), runs (one run at a time), window, static (the page)
 job_copilot/templates/    bundled resume and letter templates and practice form

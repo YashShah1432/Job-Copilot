@@ -521,23 +521,23 @@ def found_on_naukri(site: Callable[..., Page], *titles: str) -> None:
     assert launch_app(["--search", "naukri"]) == 0
 
 
-def test_the_list_is_worked_through_with_the_users_consent(
+def test_the_list_is_worked_through_without_asking_before_each_job(
     search: World, site: Callable[..., Page]
 ) -> None:
     found_on_naukri(site, "AI Engineer", "AI Engineer, Vision", "AI Engineer, Speech")
-    answers = iter(["no", "yes", "stop"])
+    presses = iter(["unwanted", "", ""])
+    sent = iter(["yes", "no"])
     search.user.replies = {
-        "Make a resume": lambda _: next(answers),
-        "Did you submit": "yes",
-        "next job": "yes",
+        "press Apply": lambda _: next(presses),
+        "Did you submit": lambda _: next(sent),
     }
-    assert launch_app(["--next"]) == 1
+    assert launch_app(["--next"]) == 0
     assert list(jobs(search).values()) == [
         JobStatus.SKIPPED_BY_USER,
         JobStatus.APPLIED,
-        JobStatus.READY,
+        JobStatus.AWAITING_REVIEW,
     ]
-    assert search.ai_calls.count("tailor") == 1
+    assert not [q for q in search.user.asked if "Make a resume" in q or "next job" in q]
 
 
 def test_the_best_match_is_offered_first(
@@ -545,12 +545,10 @@ def test_the_best_match_is_offered_first(
 ) -> None:
     found_on_naukri(site, "AI Engineer, Vision and Speech", "AI Engineer")
     assert "about" in capsys.readouterr().out
-    search.user.replies = {"Make a resume": "stop"}
-    assert launch_app(["--next"]) == 1
-    status = jobs(search)
-    assert status["AI Engineer"] == JobStatus.READY
-    assert status["AI Engineer, Vision and Speech"] == JobStatus.DISCOVERED
-    assert "Match: " in capsys.readouterr().out
+    assert launch_app(["--next"]) == 0
+    output = capsys.readouterr().out
+    assert output.index("AI Engineer, Acme") < output.index("AI Engineer, Vision and Speech")
+    assert "Match: " in output
 
 
 def test_a_job_the_ai_cannot_read_does_not_stop_the_round(
@@ -568,7 +566,7 @@ def test_a_job_the_ai_cannot_read_does_not_stop_the_round(
         return reply
 
     monkeypatch.setattr(prepare_commands, "JobReader", lambda _: read)
-    search.user.replies = {"Make a resume": "no"}
+    search.user.replies = {"press Apply": "unwanted"}
     assert launch_app(["--next"]) == 0
     assert "No valid answer." in capsys.readouterr().out
     assert list(jobs(search).values()) == [JobStatus.FAILED, JobStatus.SKIPPED_BY_USER]
@@ -581,7 +579,7 @@ def test_hirist_from_search_to_the_users_own_apply(
     posted = f"{TODAY:%d-%m-%Y}"
     elsewhere = "https://www.naukri.com/job-listings-0"
     found_on_naukri(site, "AI Engineer")
-    search.user.replies = {"Make a resume": "no"}
+    search.user.replies = {"press Apply": "unwanted"}
     save_settings(search.data_dir / "config.json", CONFIG)
     assert launch_app(["--next"]) == 0
 
@@ -595,7 +593,7 @@ def test_hirist_from_search_to_the_users_own_apply(
     site({address("hirist"): cards, link: same, link.replace("-5", "-6"): chat, elsewhere: ""})
     assert launch_app(["--search"]) == 0
     search.user.asked.clear()
-    search.user.replies = {"Make a resume": "yes", "Did you submit": "yes", "next job": "yes"}
+    search.user.replies = {"Did you submit": "yes"}
     assert launch_app(["--next"]) == 0
     # The first is the one from Naukri that the user did not want.
     assert "You skipped this job earlier." in capsys.readouterr().out
@@ -687,7 +685,7 @@ def test_the_list_stops_at_the_daily_limit(
     assert list(jobs(search).values()) == [JobStatus.APPLIED, JobStatus.DISCOVERED]
 
 
-def test_priority_links_come_first_and_are_asked_about_once(
+def test_priority_links_come_first_even_if_they_do_not_suit(
     search: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:
     found_on_naukri(site, "AI Engineer")
@@ -697,15 +695,15 @@ def test_priority_links_come_first_and_are_asked_about_once(
         search.data_dir / "config.json",
         CONFIG.model_copy(update={"priority_urls": ["not a link", *links]}),
     )
-    search.user.replies = {"Make a resume": "yes", "Did you submit": "yes", "next job": "yes"}
+    search.user.replies = {"Did you submit": "yes"}
     assert launch_app(["--next"]) == 0
-    assert "Not a web address" in capsys.readouterr().out
-    # The user chose these, so an unsuitable one is offered before it is skipped.
-    assert sum("Apply anyway" in question for question in search.user.asked) == 1
+    output = capsys.readouterr().out
+    assert "Not a web address" in output
+    assert output.count("you asked for it yourself") == 1
     assert jobs(search) == {
         "AI Engineer": JobStatus.APPLIED,
         "AI Engineer, Chosen": JobStatus.APPLIED,
-        "Plumber": JobStatus.SKIPPED_FILTER,
+        "Plumber": JobStatus.APPLIED,
     }
     search.user.asked.clear()
     assert launch_app(["--next"]) == 0

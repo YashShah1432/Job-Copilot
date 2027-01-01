@@ -76,13 +76,13 @@ def test_from_a_job_through_a_new_account_to_the_filled_form(
             URL: start + f"<script>window.form = `{QUESTIONS}`</script>",
         }
     )
-    world.user.replies = {"Choose link": "link", "submit this application": "no"}
+    world.user.replies = {"submit this application": "no"}
     assert launch_app(["--apply", UNSTOP]) == 0
     output = capsys.readouterr().out
     assert f"Created an account at {HOST}." in output
     assert page.locator("#first").input_value() == "Asha"
-    # Nobody had to do anything but choose the page and look at the end.
-    assert len(world.user.asked) == 2
+    # Nobody had to do anything but look at the end.
+    assert len(world.user.asked) == 1
     assert PASSWORD not in output
     assert "482913" not in output
     assert world.job()["status"] == JobStatus.AWAITING_REVIEW

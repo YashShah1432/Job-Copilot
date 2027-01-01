@@ -187,9 +187,24 @@ def test_the_tailored_resume_can_replace_the_one_on_naukri(
         return ""
 
     world.user.replies = {"Replace it": "yes", "in the browser window yourself": check}
-    world.user.replies |= {"profile now shows": check, "press Apply": press}
+    world.user.replies |= {"press Apply": press}
     assert launch_app(["--apply", NAUKRI]) == 0
-    assert uploaded == ([None, "Asha_Rao_Resume.pdf"] if found else [None])
+    assert uploaded == ([] if found else [None])  # the user is only needed if it failed
+
+
+def test_the_naukri_profile_is_updated_without_asking_once_the_user_says_always(
+    world: World, site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site({NAUKRI: job_data()})
+    done: list[str] = []
+    monkeypatch.setattr(
+        apply_commands, "replace_profile_resume", lambda c, *_: done.append(c.new_page().url)
+    )
+    world.user.replies = {"Replace it": "always"}
+    for _ in range(2):
+        assert launch_app(["--apply", NAUKRI]) == 0
+    assert len(done) == 2
+    assert len([q for q in world.user.asked if "Replace it" in q]) == 1
 
 
 def test_apply_can_lead_to_the_companys_own_form(world: World, site: Callable[..., Page]) -> None:
@@ -215,7 +230,7 @@ def test_a_form_with_its_own_address_is_opened_without_asking(
     world.user.replies = {"Did you submit": "yes"}
     assert launch_app(["--apply", link]) == 0
     assert page.context.pages[-1].locator("input").input_value() == "asha@example.com"
-    assert [part for part in world.user.asked if "Open the application form" in part] == []
+    assert len(world.user.asked) == 1
     assert world.job()["status"] == JobStatus.APPLIED
 
 
@@ -228,10 +243,35 @@ def test_jobs_of_watched_companies_are_gone_through_too(
     with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
         JobStore(conn).record(JobPosting(portal="lever", url=link, title="AI Engineer"))
         conn.execute("UPDATE jobs SET created_at = '2026-01-01T00:00:00+00:00'")
-    world.user.replies = {"Make a resume": "yes", "Did you submit": "yes", "next job": "no"}
-    assert launch_app(["--next"]) == 1  # the user chose to stop
-    assert page.context.pages[-1].locator("input").input_value() == "asha@example.com"
+    world.user.replies = {"Did you submit": "yes"}
+    assert launch_app(["--next"]) == 0
+    assert len(world.user.asked) == 1  # nothing but the check before it is sent
+    emails = [p.locator("input").input_value() for p in page.context.pages if "lever" in p.url]
+    assert emails == ["asha@example.com"]
     assert world.job()["status"] == JobStatus.APPLIED
+
+
+def test_a_job_can_be_left_out_while_its_form_is_open(
+    world: World, site: Callable[..., Page]
+) -> None:
+    link = "https://jobs.lever.co/acme/0c1d2e3f-1111-2222-3333-444455556666"
+    site({link: job_data(), f"{link}/apply": "<label>Email <input></label>"})
+    world.user.replies = {"Did you submit": "unwanted"}
+    assert launch_app(["--apply", link]) == 0
+    assert world.job()["status"] == JobStatus.SKIPPED_BY_USER
+
+
+def test_pressing_apply_is_noticed(world: World, site: Callable[..., Page]) -> None:
+    dialog = "<div role=dialog aria-modal=true><label>Email <input id=email></label></div>"
+    page = site({LINKEDIN: job_data()})
+
+    def press(tab: Page) -> None:
+        assert world.notice() is None
+        tab.evaluate("html => document.body.insertAdjacentHTML('beforeend', html)", dialog)
+
+    world.user.replies = {"Easy Apply": press, "Did you submit": "no"}
+    assert launch_app(["--apply", LINKEDIN]) == 0
+    assert page.locator("#email").input_value() == "asha@example.com"
 
 
 EMAIL_PAGE = "<p>To apply, send your resume to <a href='mailto:jobs@acme.com'>us</a>.</p><input>"
@@ -269,7 +309,7 @@ def test_a_company_page_that_wants_an_email_gets_one_with_the_resume(
         tab.goto(page)
         return ""
 
-    world.user.replies = {"Easy Apply": go, "Prepare the email": "yes", "send the email": "yes"}
+    world.user.replies = {"Easy Apply": go}
     assert launch_app(["--apply", LINKEDIN]) == 0
     [saved] = (world.data_dir / "emails").glob("*.eml")
     email = message_from_bytes(saved.read_bytes(), policy=default)
@@ -279,7 +319,8 @@ def test_a_company_page_that_wants_an_email_gets_one_with_the_resume(
     assert attachment.get_filename() == "Asha_Rao_Resume.pdf"
     assert attachment.get_content() == b"%PDF-1.4 test"
     assert str(saved) in capsys.readouterr().out
-    assert world.job()["status"] == JobStatus.APPLIED
+    assert len(world.user.asked) == 1
+    assert world.job()["status"] == JobStatus.AWAITING_REVIEW  # the user still sends it
 
 
 def test_an_email_named_in_the_description_is_offered(
@@ -289,7 +330,7 @@ def test_an_email_named_in_the_description_is_offered(
     monkeypatch.setenv("GMAIL_APP_PASSWORD", "test")
     drafts: list[Any] = []
     monkeypatch.setattr(apply_commands, "save_gmail_draft", lambda *a: drafts.append(a))
-    world.user.replies = {"Choose email": "email", "send the email": "no"}
+    world.user.replies = {"Choose email": "email"}
     assert launch_app(["--apply", NAUKRI]) == 0
     [(account, email)] = drafts
     assert (account.address, email["To"]) == ("asha@example.com", "hr@acme.com")
@@ -297,21 +338,20 @@ def test_an_email_named_in_the_description_is_offered(
     assert world.job()["status"] == JobStatus.AWAITING_REVIEW
 
 
-def test_an_unsuitable_job_stops_before_a_resume_is_made(
+def test_a_link_that_does_not_suit_is_told_why(
     world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:
     site({NAUKRI: job_data(title="Plumber")})
     assert launch_app(["--apply", NAUKRI]) == 0
-    assert "TITLE_MISMATCH" in capsys.readouterr().out
-    assert world.ai_calls == []
-    assert world.job()["status"] == JobStatus.SKIPPED_FILTER
+    told = capsys.readouterr().out
+    assert "TITLE_MISMATCH" in told and "you asked for it yourself" in told
 
 
-def test_the_user_can_apply_to_an_unsuitable_job_anyway(
+def test_a_link_the_user_gave_goes_on_even_if_it_does_not_suit(
     world: World, site: Callable[..., Page]
 ) -> None:
     site({NAUKRI: job_data(title="Plumber")})
-    world.user.replies = {"anyway": "yes", "Did you submit": "yes"}
+    world.user.replies = {"Did you submit": "yes"}
     assert launch_app(["--apply", NAUKRI]) == 0
     assert world.ai_calls == ["read", "tailor"]
     assert world.job()["status"] == JobStatus.APPLIED
@@ -331,13 +371,12 @@ def test_a_job_older_than_the_limit_is_always_skipped(
     assert world.ai_calls == []
 
 
-@pytest.mark.parametrize("answer", ["yes", "no"])
 def test_a_started_application_can_go_on_after_the_limit(
-    world: World, site: Callable[..., Page], answer: str
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:
     old = date.today() - timedelta(days=2)
     site({NAUKRI: job_data(datePosted=old.isoformat())})
-    world.user.replies = {"Did you submit": "no", "Apply anyway": answer}
+    world.user.replies = {"Did you submit": "no"}
     assert launch_app(["--apply", NAUKRI]) == 0
     assert world.job()["status"] == JobStatus.AWAITING_REVIEW
     save_settings(
@@ -345,11 +384,8 @@ def test_a_started_application_can_go_on_after_the_limit(
     )
     world.user.asked.clear()
     assert launch_app(["--apply", NAUKRI]) == 0
-    question = next(question for question in world.user.asked if "Apply anyway?" in question)
-    assert question.startswith("This job does not suit you. ")
-    assert "24" in question  # the reason, so that nobody has to look for it
-    is_going_on = any("press Apply in the browser window" in asked for asked in world.user.asked)
-    assert is_going_on == (answer == "yes")
+    assert "TOO_OLD" in capsys.readouterr().out  # the reason is told
+    assert any("press Apply in the browser window" in asked for asked in world.user.asked)
 
 
 def test_only_a_few_applications_a_day_are_started_per_portal(
@@ -377,12 +413,14 @@ def test_only_a_few_applications_a_day_are_started_per_portal(
     assert launch_app(["--apply", NAUKRI]) == 0
 
 
-def test_an_unfinished_application_is_asked_about(world: World, site: Callable[..., Page]) -> None:
+def test_an_unfinished_application_goes_on_without_asking(
+    world: World, site: Callable[..., Page]
+) -> None:
     site({NAUKRI: job_data()})
     assert launch_app(["--apply", NAUKRI]) == 0
     assert world.job()["status"] == JobStatus.AWAITING_REVIEW
     world.ai_calls.clear()
-    world.user.replies = {"earlier": "yes"}
+    world.user.replies = {"Did you submit": "yes"}
     assert launch_app(["--apply", NAUKRI]) == 0
     assert world.job()["status"] == JobStatus.APPLIED
     assert world.ai_calls == []
@@ -468,23 +506,19 @@ def test_an_advert_can_ask_to_apply_on_another_page(
         assert page.url == LINKEDIN
 
 
-@pytest.mark.parametrize("choice", ["link", "form"])
 def test_a_job_on_unstop_can_lead_to_the_company(
-    world: World, site: Callable[..., Page], choice: str
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:
     form = "https://jobs.lever.co/acme/0f8fad5b-d9cb-469f-a165-70867728950e"
     contents = {UNSTOP: job_data(), UNSTOP_DATA: unstop_data(form)}
     page = site(contents | {f"{form}/apply": "<label>Email <input id=email></label>"})
-    world.user.replies = {"Choose link": choice, "submit this application": "no"}
+    world.user.replies = {"submit this application": "no"}
     assert launch_app(["--apply", UNSTOP]) == 0
-    [question] = [q for q in world.user.asked if "Choose link" in q]
-    assert "Acme takes applications for this job on its own page" in question
-    assert form in question
-    if choice == "link":  # straight to the form, where the address of the job tells it
-        assert page.url == f"{form}/apply"
-        assert page.locator("#email").input_value() == "asha@example.com"
-    else:
-        assert page.url == UNSTOP
+    assert f"Acme takes applications on its own page:\n{form}" in capsys.readouterr().out
+    assert len(world.user.asked) == 1
+    # Straight to the form, where the address of the job tells it.
+    assert page.url == f"{form}/apply"
+    assert page.locator("#email").input_value() == "asha@example.com"
 
 
 @pytest.mark.parametrize("portal", [LINKEDIN, NAUKRI])
@@ -506,10 +540,9 @@ def test_a_portal_job_leads_through_the_companys_advert_to_its_form(
         f"{advert}/form": "<label>Email <input id=email></label><button>Submit</button>",
     }
     page = site({key: pages[key] for key in (portal, data, advert, f"{advert}/form")})
-    world.user.replies = {"Choose link": "link", "submit this application": "no"}
+    world.user.replies = {"submit this application": "no"}
     assert launch_app(["--apply", portal]) == 0
-    [question] = [q for q in world.user.asked if "Choose link" in q]
-    assert advert in question
+    assert len(world.user.asked) == 1  # the portal's own Apply button leads there
     assert page.url == f"{advert}/form"
     assert page.locator("#email").input_value() == "asha@example.com"
     # Naukri's own profile and any email have nothing to do with it.
@@ -537,7 +570,7 @@ def test_a_job_that_is_gone_at_the_company_ends_by_itself(
     assert world.job()["status"] == JobStatus.FAILED
     told = 'This job is closed: "Sorry, this job is no longer available"'
     assert world.job()["reason_detail"].endswith(told)
-    assert len(world.user.asked) == closes_late  # only where to apply, if at all
+    assert world.user.asked == []
     assert "Going on with the next job" in capsys.readouterr().out
 
 
@@ -643,12 +676,12 @@ def test_a_company_that_lets_nobody_in_does_not_hold_up_the_next_job(
     monkeypatch.setattr(assistant, "CHECK_PATIENCE_SECONDS", 0)
     page = SHUT if not is_check else CHECK
     site({UNSTOP: job_data(), UNSTOP_DATA: unstop_data(ELSEWHERE), ELSEWHERE: page})
-    world.user.replies = {"Choose link": "link", "checking for robots": None}
+    world.user.replies = {"checking for robots": None}
     assert launch_app(["--apply", UNSTOP]) == 0
     assert world.job()["status"] == JobStatus.FAILED
     told = "Its check for robots was not passed" if is_check else "Sorry, you have been blocked"
     assert world.job()["reason_detail"] == f'The site did not let this computer in: "{told}"'
-    assert len(world.user.asked) == 1 + is_check  # never whether it was submitted
+    assert len(world.user.asked) == is_check  # never whether it was submitted
     output = capsys.readouterr().out
     assert "Going on with the next job" in output
     assert "nothing to do with you" in output
@@ -765,9 +798,8 @@ def test_without_confirmed_points_the_job_is_only_checked(
     assert "--confirm-points" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("choice", ["link", "form"])
 def test_an_email_address_does_not_hide_the_companys_page(
-    world: World, site: Callable[..., Page], choice: str
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
 ) -> None:
     advert = job_data(description="Python, SQL. To apply, write to jobs@acme.example.com")
     leave = "https://www.linkedin.com/safety/go/?" + urlencode({"url": ELSEWHERE})
@@ -777,11 +809,25 @@ def test_an_email_address_does_not_hide_the_companys_page(
             ELSEWHERE: "<label>Email <input id=email></label><button>Submit</button>",
         }
     )
-    world.user.replies = {"Choose email": choice, "submit this application": "no"}
+    world.user.replies = {"submit this application": "no"}
     assert launch_app(["--apply", LINKEDIN]) == 0
-    [question] = [q for q in world.user.asked if "Choose email" in q]
-    assert "jobs@acme.example.com" in question and ELSEWHERE in question
+    assert "jobs@acme.example.com" in capsys.readouterr().out
+    assert page.url == ELSEWHERE
+    assert len(world.user.asked) == 1
+
+
+@pytest.mark.parametrize("choice", ["link", "email", "form"])
+def test_an_unknown_link_in_an_advert_is_not_opened_unasked(
+    world: World, site: Callable[..., Page], choice: str
+) -> None:
+    text = f"<p>Python. Apply here first: {ELSEWHERE} or write to jobs@acme.example.com</p>"
+    page = site({LINKEDIN: job_data(description=text), ELSEWHERE: "<label>Email <input></label>"})
+    world.user.replies = {"Choose link": choice, "submit this application": "no"}
+    assert launch_app(["--apply", LINKEDIN]) == 0
+    question = world.user.asked[0]
+    assert ELSEWHERE in question and "jobs@acme.example.com" in question
     assert (page.url == ELSEWHERE) is (choice == "link")
+    assert (world.data_dir / "emails").exists() is (choice == "email")
 
 
 @pytest.mark.parametrize("is_sent", [False, True])
@@ -821,3 +867,14 @@ def test_it_goes_on_when_the_last_step_was_not_the_last_one(
         assert waits == 2
         assert all(filled)
         assert world.job()["status"] == JobStatus.AWAITING_REVIEW
+
+
+def test_a_company_page_without_a_form_gets_the_email_of_the_description(
+    world: World, site: Callable[..., Page]
+) -> None:
+    link = "https://jobs.example.com/ai-engineer"
+    site({link: job_data(description="Python. To apply, write to jobs@acme.example.com")})
+    assert launch_app(["--apply", link]) == 0
+    assert len(list((world.data_dir / "emails").glob("*.eml"))) == 1
+    assert world.user.asked == []
+    assert world.job()["status"] == JobStatus.AWAITING_REVIEW

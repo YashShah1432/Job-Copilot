@@ -111,13 +111,14 @@ cannot be automated, hand it to the user and carry on with the run.
   newest first. One visit serves every title. The site can show an old copy of that page; the user is told.
 - Title, seniority, company, age, location and any experience shown are checked on the card. Jobs that fail are only counted,
   not saved. The rest are saved as `DISCOVERED`.
-- `--next` opens waiting jobs, best match first and at most 10 per portal, checks the full description, and
-  asks before making a resume. Then it continues like `--apply`. Jobs that fail are skipped without asking.
+- `--next` opens waiting jobs, best match first and at most 10 per portal, checks the full description, makes the
+  resume and continues like `--apply`, one job after the other, until the user presses Stop (user decision, 2027-01-01:
+  as few questions as possible). Jobs that fail are skipped.
 - Jobs older than the limit drop off the list. The search stops at a robot check or rate limit,
   unless the user does the check.
 
 - Links in `priority_urls` come first, in the user's order. The age limit applies to them too.
-  For one that does not suit the user, `--next` asks "Apply anyway?" instead of skipping it.
+  One that does not suit the user is not skipped: the reason is shown and JobCopilot goes on.
 
 ### Companies to watch (`--search companies`)
 - `watched_companies` holds links to companies' own lists of openings on Greenhouse, Lever, Ashby and
@@ -148,11 +149,9 @@ cannot be automated, hand it to the user and carry on with the run.
 - Checks the waiting jobs, then makes resumes for the `resumes_in_advance` best ones (default 5). It asks
   nothing, so nobody has to be there: a site that wants a login or checks for robots is left alone.
 - A description that is already known, as for watched companies, is checked without a browser.
-- `--next` then asks about such a job before it opens the site, and uses the finished resume. A resume is made
-  again if the user changed their own one since.
-- **Side by side:** prepared jobs whose form JobCopilot can open itself are offered together. After the user
-  agrees, up to `forms_at_once` forms (default 5) are filled in, each in its own tab, and the user checks and
-  submits them in any order.
+- `--next` then uses the finished resume. A resume is made again if the user changed their own one since.
+- **Side by side:** of the prepared jobs whose form JobCopilot can open itself, up to `forms_at_once` (default 5) are
+  filled in together, each in its own tab, and the user checks and submits them in any order.
 - **JobCopilot notices by itself how an application ends** (`automation/ending.py`), while it opens pages, after a
   login and during every question to the user:
   - *Sent:* the page says so in words or in its address, did not do so before, and no longer shows the form. Sites that
@@ -186,20 +185,25 @@ cannot be automated, hand it to the user and carry on with the run.
 
 ### One link from start to finish (`--apply`)
 Open the link with the saved login, read the job, check for an earlier application, verify, tailor,
-let the user press Apply, fill the form, and ask whether it was submitted.
+let the user press Apply where only they may, fill the form, and notice that it was submitted.
+
+**What is left for the user:** logins without a saved password, robot checks, codes sent to a phone, answers that nobody
+knows yet, agreements, Apply on a portal (JobCopilot notices when it was pressed), and the final check and submit. That
+last question also offers "I don't want this job", which takes the place of asking before each job.
 
 - **Login:** if a portal has no saved login, or it has ended, the user is asked whether to log in now, in the
   same window. The login is saved and the work goes on. `--prepare` never asks.
 - **Another page:** if an advert on a portal says "Apply here: <link>" (`core/application_link.py`), the address
-  is shown and opened only if the user chooses it, since anyone can write an advert.
+  is opened by itself if it belongs to a known application system or to the company's own site. Any other is shown and
+  opened only if the user chooses it, since anyone can write an advert.
 - **Reading:** use the schema.org `JobPosting` data that LinkedIn, Naukri, Lever and Ashby publish.
   Greenhouse jobs come from its public job board interface, also when a company shows them on its own site
   (`gh_jid` or a number at the end of the link). Otherwise use the text under "About the job". The portal's expiry date is ignored for deduplication.
 - **LinkedIn:** the user presses Easy Apply. Only the pop-up is filled, never the page behind it. The tailored
   resume goes in through its "Upload resume" button, and LinkedIn then selects it.
 - **Company pages from LinkedIn and Naukri:** many of their jobs are applied for on the company's own site.
-  JobCopilot reads that address from the job page (on Naukri from the data the page loads for itself), shows it, and
-  opens it if the user agrees.
+  JobCopilot reads that address from the job page (on Naukri from the data the page loads for itself) and opens it. It
+  is where the portal's own Apply button leads.
 - **From an advert to its form:** on a company's site JobCopilot presses "Apply", "Apply now" or the like, up to four
   times in a row, also into new tabs or in the menu that Apply opens, until a form or a login is open. It waits while
   a page is still empty, and looks again when a page loads anew. If a page lists several jobs, it only presses the
@@ -219,14 +223,14 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **Keka:** its form asks for the text in a picture (a captcha). It is never read, filled in or remembered;
   the user types it.
 - **Naukri:** Apply can send the application at once, with the resume in the user's Naukri profile. If
-  the user agrees, JobCopilot first replaces that resume with the tailored one. It leaves Naukri's own
-  questions to the user.
+  the user agrees, JobCopilot first replaces that resume with the tailored one. They can agree once for every job
+  (`replace_naukri_resume`, also in the settings). It leaves Naukri's own questions to the user.
 - **Hirist, Instahyre, Cutshort:** treated like Naukri, but the user puts the tailored resume in the profile.
 - **Unstop, Y Combinator:** the user opens the form with the site's own button. Y Combinator's form is on
   `workatastartup.com` and asks for a message to the founders.
 - **Unstop** often only passes a job on: its button then says "Apply" and leads to the company's own page.
   JobCopilot reads that address from Unstop's public data (`/api/public/`, which its robots.txt allows; other
-  parts of `/api/` it does not) and offers to open the page and fill it in. "Quick Apply" means that Unstop takes
+  parts of `/api/` it does not), opens the page and fills it in. "Quick Apply" means that Unstop takes
   the application itself. It can be sent with one click and the profile's resume, so the user is told before.
 - **Gone at the company:** if the page that opens says that the job is closed, nothing is filled in, and the
   next job follows.
@@ -234,20 +238,20 @@ let the user press Apply, fill the form, and ask whether it was submitted.
 - **Hirist's** cards show no
   company, only sometimes in the title, so a duplicate may only be noticed when the job page is read.
 - **Resume name:** always `First_Last_Resume.pdf`. The local name shows the company, so it is not sent.
-- **Age:** a portal listing older than `posted_within_hours` (24 for the user) is always skipped, with no
-  "Apply anyway", except for an application the user already started. `posted_within_hours_by_site` replaces it for single sites (48 on Unstop and Y Combinator
+- **Age:** a portal listing older than `posted_within_hours` (24 for the user) is always skipped, even if the user
+  gave its link, except for an application they already started. `posted_within_hours_by_site` replaces it for single sites (48 on Unstop and Y Combinator
   for the user); a job found on several sites gets the longest of their limits. Dates on a company's own site are ignored, since they are often the first posting.
 - **Pace:** at most `max_applications_per_day` (default 5) are started per portal and day.
   `max_applications_per_day_by_site` replaces it for single sites, by default 50 on LinkedIn and Naukri. Naukri's FAQ
   is quoted with 50 a day. LinkedIn's help only says that there is a daily limit, which starts again at midnight UTC,
   and that quick applying pauses Easy Apply; users report about 50. Applications on company pages count here too.
-- **By email:** if the job has no form but asks for an email (or offers both, and the user chooses the email),
-  JobCopilot writes one from the resume, with
+- **By email:** if the job has no form but asks for an email, JobCopilot writes one from the resume, with
   the tailored resume attached, and saves it in Gmail's drafts over IMAP. This needs an app password,
-  saved encrypted by `--gmail` (or `GMAIL_APP_PASSWORD`). Without one it is saved as a file. There is no code that can send email.
+  saved encrypted by `--gmail` (or `GMAIL_APP_PASSWORD`). Without one it is saved as a file. There is no code that can send email. The job then waits under To confirm.
 - The job is `AWAITING_REVIEW` from the moment the user may submit, and `APPLIED` when the page shows that it
   was sent or the user says so. What they type into empty fields is read until then, and remembered.
-- Any other skipped job can be continued with "Apply anyway".
+- A link the user gives goes on even if the job does not suit them, with the reason shown. So does an application that
+  was opened earlier and not seen to be sent.
 - Without confirmed resume points, it only reads and checks the job.
 
 ### Answers and reminders (`--replies`)
@@ -501,6 +505,7 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
      project stays first.
    - **Skills:** those the job names come first. Extra skills appear only if the job names them. What a skill of the user
      covers is named with it in the job's words, at most three each: "Excel (VLOOKUP)", "EDA (Exploratory Data Analysis)".
+     A general name stands beside it: "HTML, Web Development".
      Only real names of skills that the job requires, never vague wishes such as "modern frameworks".
 3. **The summary keeps the user's first sentence.** Code writes the second from the resume's own words:
    "Builds A and B using C, with working knowledge of D." The third is one of the endings.
@@ -525,7 +530,17 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
 ### Form filling
 - Fill only what is known for certain: facts from the resume and profile, matched on the whole
   question ("Manager's name" is not "Name"), and answers the user gave before.
-- Never overwrite a filled field, and never fill hidden fields, which are traps for bots.
+- Never overwrite a filled field, and never fill hidden fields, which are traps for bots. The two lists below are the
+  exception: sites fill them from an older resume or from a guess.
+- **Jobs** (`core/history.py`, `automation/history_fields.py`): the newest job of the resume goes into the first block, also
+  one called "Latest Experience", and the others follow in order. Blocks are added with the site's own button, at most
+  four jobs. Courses and virtual internships are no employment and are left out. Blocks that the user wrote about
+  another company stay.
+- **Skills** (`automation/skill_fields.py`, `core/skills.py`): first what this job requires and the user knows, then what
+  the description mentions, then others of the same kind, at most what the field allows and else 10. Other wordings and
+  parts of a skill count (section "Skills"). Entries that do not fit the job are taken out again.
+- **Optional questions** are left empty if an answer hardly helps to be chosen, such as a middle name, a second phone
+  number or a street, or if it is about pay or personal (gender, religion and so on). If the site does not go on without them, they are filled in after all.
 - Never tick checkboxes. Lists are filled only when exactly one option fits.
 - Details go only into the page itself and frames of known ATS sites, over https.
 - Pause with `PAUSED_UNKNOWN_FIELD` when a required answer is missing, and always end with
@@ -576,7 +591,7 @@ reason for a pause is `PAUSED_LOGIN`, `PAUSED_UNKNOWN_FIELD`, `PAUSED_BLOCKED` (
 | Status | Processed again? |
 | --- | --- |
 | `DISCOVERED`, `READY` | Yes, next in the pipeline |
-| `AWAITING_REVIEW` | After a restart, ask the user whether they submitted it |
+| `AWAITING_REVIEW` | Not from the list, where it waits under To confirm; a link the user gives goes on |
 | `FAILED` | Yes, when the user retries |
 | `SKIPPED_FILTER` | Only if config or profile changed, or the user overrides |
 | `APPLIED`, `SKIPPED_BY_USER` | No, unless the user takes it back |
@@ -704,6 +719,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET, PUT /api/daily` | When the daily search runs, or `null` for off, and its last result |
 | `POST, PUT, DELETE /api/jobs/{id}/letter`; `GET .../letter.pdf` | Write, change or forget the cover letter |
 | `POST /api/jobs/{id}/interview` | Make the interview sheet |
+| `GET /api/costs?month=YYYY-MM` | What the AI cost in a month: in all, per day and per model |
 | `GET /api/insights` | Missing skills, results per site and kind of job, why jobs were left out |
 | `GET /api/replies`; `DELETE /api/replies/{id}` | Last answers and silent applications; an email about something else |
 | `POST /api/jobs/{id}/standing`, `/reminder` | What the user heard; write a reminder, or `dismiss` it |

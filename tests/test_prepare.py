@@ -103,19 +103,14 @@ def test_applying_uses_the_prepared_resume(world: World, site: Callable[..., Pag
             f"{lever(0)}/apply": "<label>Email <input></label><input type=file aria-label=Resume>",
         }
     )
-    asked_at: list[str] = []
-
-    def agree(page: Page) -> str:
-        asked_at.append(page.url)
-        return "yes"
-
-    world.user.replies = {"resume for this job is ready": agree, "Did you submit": "yes"}
-    assert launch_app(["--next"]) == 1
-    assert asked_at == [start]  # nobody had to wait for the page to decide
+    world.user.replies = {"Did you submit": "yes"}
+    assert launch_app(["--next"]) == 0
+    assert len(world.user.asked) == 1  # only the check at the end
     assert world.ai_calls == ["read", "tailor"]
     assert world.resumes() == 1
     assert statuses(world) == [JobStatus.APPLIED]
-    assert page.context.pages[-1].locator("input[type=file]").evaluate("f => f.files.length") == 1
+    [form] = [tab for tab in page.context.pages if "lever" in tab.url]
+    assert form.locator("input[type=file]").evaluate("f => f.files.length") == 1
 
 
 def test_several_forms_are_filled_side_by_side(
@@ -150,7 +145,6 @@ def test_several_forms_are_filled_side_by_side(
         return ""
 
     world.user.replies = {
-        "side by side": "yes",
         "each in its own tab": submit_two,
         "Did you submit the application to": "no",
     }
@@ -164,33 +158,37 @@ def test_several_forms_are_filled_side_by_side(
     output = capsys.readouterr().out
     assert output.count("Sent: ") == 2
     assert "may be closed" in output
-    offered = next(question for question in world.user.asked if "side by side" in question)
-    assert "1. AI Engineer, Acme 0" in offered
-    assert "4 jobs" in offered
+    assert "1. AI Engineer, Acme 0" in output
+    assert "4 jobs" in output
     with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
         saved = conn.execute("SELECT answer FROM qa_memory").fetchall()
     assert [row["answer"] for row in saved] == ["Tool 2"]  # one question, its latest answer
 
 
-@pytest.mark.usefixtures("no_visits")
-@pytest.mark.parametrize(("limit", "answer"), [(1, "yes"), (5, "stop")])
-def test_one_by_one_or_not_at_all(world: World, limit: int, answer: str) -> None:
-    config = Config(job_titles=["AI Engineer"], forms_at_once=limit)
+def test_forms_are_filled_one_by_one_if_the_user_wants_that(
+    world: World, site: Callable[..., Page], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = Config(job_titles=["AI Engineer"], forms_at_once=1)
     save_settings(world.data_dir / "config.json", config)
     found(world, "AI Engineer", "AI Engineer")
     launch_app(["--prepare"])
-    world.user.replies = {"side by side": answer, "resume for this job is ready": "stop"}
-    assert launch_app(["--next"]) == 1
-    assert len(world.user.asked) == 1
-    assert ("side by side" in world.user.asked[0]) is (limit > 1)
-    assert statuses(world) == [JobStatus.READY] * 2
+    pages = {lever(n): job_data(title="AI Engineer") for n in range(2)}
+    pages |= {f"{lever(n)}/apply": "<label>Email <input></label>" for n in range(2)}
+    site({"https://start.example.com/again": "<p>Start</p>"} | pages)
+    world.user.replies = {"Did you submit this": "yes"}
+    assert launch_app(["--next"]) == 0
+    assert len(world.user.asked) == 2
+    assert "Filling in all" not in capsys.readouterr().out
+    assert statuses(world) == [JobStatus.APPLIED] * 2
 
 
-@pytest.mark.usefixtures("no_visits")
-def test_a_prepared_job_can_be_turned_down_without_a_visit(world: World) -> None:
+def test_a_job_can_be_turned_down_at_the_end(world: World, site: Callable[..., Page]) -> None:
     found(world, "AI Engineer")
     launch_app(["--prepare"])
-    world.user.replies = {"resume for this job is ready": "no"}
+    form = {f"{lever(0)}/apply": "<label>Email <input></label>"}
+    start = {"https://start.example.com/again": "<p>Start</p>"}
+    site(start | {lever(0): job_data(title="AI Engineer")} | form)
+    world.user.replies = {"Did you submit": "unwanted"}
     assert launch_app(["--next"]) == 0
     assert statuses(world) == [JobStatus.SKIPPED_BY_USER]
 

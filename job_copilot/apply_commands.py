@@ -81,6 +81,9 @@ from job_copilot.core.job_url import (
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import Contact, Resume, load_resume
+from job_copilot.core.settings import Config, load_settings, save_settings
+from job_copilot.core.site_login import is_company_page
+from job_copilot.core.skills import skills_to_enter
 from job_copilot.core.text import plural
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 from job_copilot.core.verifier import source_notes
@@ -132,7 +135,6 @@ _NOT_LET_IN = (
     "Sites decide this by the connection and the browser, so it most likely has nothing to do with "
     "you. If you want this job, try its page on another network, such as your phone's."
 )
-_OPEN_FORM = "Open the application form in the browser window."
 
 
 class Outcome(Enum):
@@ -201,11 +203,8 @@ def _work_through_list(desk: Desk) -> Outcome:
 
     if len(together := _can_be_filled_together(desk)) > 1:
         found = True
-        answer = _offer_together(desk, together)
-        if answer not in ("yes", "y", "no"):
-            return Outcome.STOPPED
-        if answer != "no":
-            _fill_together(desk, together)
+        _announce(desk, together)
+        _fill_together(desk, together)
 
     # Site by site, so that each needs one window, starting where the best job is.
     for portal in dict.fromkeys(row["portal"] for row in desk.waiting()):
@@ -235,18 +234,11 @@ def _can_be_filled_together(desk: Desk) -> list[sqlite3.Row]:
     return list(jobs.values())[: desk.config.forms_at_once]
 
 
-def _offer_together(desk: Desk, jobs: list[sqlite3.Row]) -> str:
-    lines = [
-        f"{number}. {job['title']}, {job['company']}, {job['location']} ({desk.match(job['id'])})"
-        for number, job in enumerate(jobs, start=1)
-    ]
-    question = (
-        f"\n{len(jobs)} jobs on company sites have a finished resume:\n"
-        + "\n".join(lines)
-        + "\nFill in all of them now, side by side? You check and submit each one yourself.\n"
-        "Say no to go through them one by one."
-    )
-    return ask_user(None, question, ("yes", "no", "stop")).casefold()
+def _announce(desk: Desk, jobs: list[sqlite3.Row]) -> None:
+    say(f"\n{len(jobs)} jobs on company sites have a finished resume. Filling in all of them now:")
+    for number, job in enumerate(jobs, start=1):
+        place = f"{job['company']}, {job['location']}"
+        say(f"{number}. {job['title']}, {place} ({desk.match(job['id'])})")
 
 
 @dataclass
@@ -269,8 +261,12 @@ def _fill_together(desk: Desk, jobs: list[sqlite3.Row]) -> None:
             _review(desk, context, forms)
 
 
-def _answer_book(desk: Desk, resume: Resume) -> AnswerBook:
-    return answer_book(desk.conn, resume, desk.profile, desk.config, desk.client)
+def _answer_book(desk: Desk, resume: Resume, job: sqlite3.Row) -> AnswerBook:
+    needs = desk.verifier.requirements(job["id"]).required_skills
+    # The groups of the user's own resume: the one for the job leaves some out and adds words.
+    groups = load_resume(desk.data_dir).skills
+    skills = skills_to_enter(needs, job["jd_text"], groups, desk.profile)
+    return answer_book(desk.conn, resume, desk.profile, desk.config, desk.client, skills)
 
 
 def _fill_in_tab(desk: Desk, context: BrowserContext, job: sqlite3.Row) -> _OpenForm | None:
@@ -298,7 +294,7 @@ def _fill_in_tab(desk: Desk, context: BrowserContext, job: sqlite3.Row) -> _Open
             return None
         # Some sites keep every answer at once, and the user may submit at any moment.
         desk.store.set_status(job["id"], JobStatus.AWAITING_REVIEW)
-        book = _answer_book(desk, resume)
+        book = _answer_book(desk, resume, job)
         fill_open_form(
             context,
             book,
@@ -362,6 +358,12 @@ def _review(desk: Desk, context: BrowserContext, forms: list[_OpenForm]) -> None
 def _mark_applied(desk: Desk, job_id: int, message: str, detail: str | None = None) -> None:
     desk.store.set_status(job_id, JobStatus.APPLIED, detail=detail)
     say(message)
+
+
+def _turn_down(desk: Desk, job_id: int) -> Outcome:
+    desk.store.set_status(job_id, JobStatus.SKIPPED_BY_USER)
+    say("Left out. It will not be shown again.")
+    return Outcome.OVER
 
 
 def _record(desk: Desk, job_id: int, ending: Ending) -> Outcome:
@@ -444,8 +446,6 @@ def _go_through_window(
             continue
         if not context.pages:
             return False
-        if outcome is Outcome.HANDLED and not _yes(context, "\nContinue with the next job?"):
-            return False
         if not _is_open(desk, identify_site(link)):
             break
         done = context.pages
@@ -469,12 +469,10 @@ def _apply(
     known = store.find(link) if from_list else None
     is_agreed = known is not None and desk.is_checked(store.get(known))
     if known is not None and is_agreed:
-        # Everything is known already, so the user can decide before the site is visited.
         job = store.get(known)
         say(f"\n{job['title']}, {job['company'] or 'company not shown'}, {job['location']}")
-        outcome = _offer(desk, context, known)
-        if outcome is not None:
-            return outcome
+        fit = desk.match(known)
+        say(f"Match: {fit}. {' '.join(fit.reasons)}")
 
     before_visit()
     with loaded_data(context) as loaded:
@@ -500,7 +498,7 @@ def _apply(
 
     job_id = store.record(posting).job_id
     was_started = store.get(job_id)["status"] == JobStatus.AWAITING_REVIEW
-    if _already_handled(context, store, job_id, from_list=from_list):
+    if _already_handled(store, job_id, from_list=from_list):
         return Outcome.SKIPPED
 
     started = store.started_today(posting.portal)
@@ -531,18 +529,15 @@ def _apply(
         is_too_old = verdict.reason is Reason.TOO_OLD and not was_started
         if is_too_old or (not verdict.passed and not asks_anyway):
             return Outcome.SKIPPED
-        unsuitable = f"This job does not suit you. {verdict.detail}\nApply anyway?"
-        if not verdict.passed and not _yes(context, unsuitable):
-            return Outcome.SKIPPED
+        if not verdict.passed:
+            say("This job does not suit you, but you asked for it yourself, so it goes on.")
         if load_resume(desk.data_dir).unconfirmed:
             say(CONFIRM_FIRST)
             return Outcome.STOPPED
         if from_list and not is_agreed:
-            outcome = _offer(desk, context, job_id)
-            if outcome is not None:
-                return outcome
-        elif not from_list:
-            print_requirements(verifier.requirements(job_id))
+            fit = desk.match(job_id)
+            say(f"Match: {fit}. {' '.join(fit.reasons)}")
+        print_requirements(verifier.requirements(job_id))
         resume, pdf = desk.make_resume(job_id)
     finally:
         say(f"AI cost: ${desk.budget.spent_here() - spent:.5f}")
@@ -560,21 +555,6 @@ def _logged_in_again(context: BrowserContext, link: str) -> bool:
         return False
     problem = open_page(context, page_address(link))
     return problem is None and not stays_logged_out(current_page(context), link)
-
-
-def _offer(desk: Desk, context: BrowserContext, job_id: int) -> Outcome | None:
-    """Ask whether to apply to a checked job. Returns None if the user wants to."""
-    fit = desk.match(job_id)
-    say(f"Match: {fit}. {' '.join(fit.reasons)}")
-    print_requirements(desk.verifier.requirements(job_id))
-    question = "\nMake a resume and apply to this job?"
-    if desk.prepared_resume(job_id):
-        question = "\nThe resume for this job is ready. Apply to it?"
-    answer = ask_user(current_page(context), question, ("yes", "no", "stop")).casefold()
-    if answer == "no":
-        desk.store.set_status(job_id, JobStatus.SKIPPED_BY_USER)
-        return Outcome.SKIPPED
-    return None if answer in ("yes", "y") else Outcome.STOPPED
 
 
 def _apply_with(
@@ -598,54 +578,50 @@ def _apply_with(
     store.set_status(job_id, JobStatus.AWAITING_REVIEW)
     by_email = False
     is_sent: bool | None = None
+    is_unwanted = False
     watch: Watch | None = None
     confirmation = ConfirmationMail.of(desk.data_dir, resume.contact.email, company, title)
     try:
         address = find_application_email(job["jd_text"])
         elsewhere = company_page(current_page(context), link, loaded)
         if portal == "naukri" and not elsewhere:
-            _offer_profile_resume(context, pdf, resume.contact.name)
-        question = _PRESS_APPLY.get(portal, _OPEN_FORM)
-        choices: tuple[str, ...] = ()
-        intro, here = "The advert asks to apply on another page:", "Or use the form here: "
-        if address and elsewhere:
-            choices = ("email", "link", "form")
-            question = (
-                f"\nThis job takes applications by email, at {address}, and on this page:\n"
-                f"{elsewhere}\n"
-                "Choose email to have one prepared, or link to open the page and have it filled "
-                "in, if you trust that address. Choose form if you opened its form yourself."
-            )
-        elif address:
-            choices = ("email", "form")
-            question = (
-                f"\nThis job takes applications by email, at {address}.\n"
-                f"Choose email to have it prepared, or use the form: {question}"
-            )
-        elif portal in PORTAL_DOMAINS:
-            if elsewhere:
-                name = company or "The company"
-                intro = f"{name} takes applications for this job on its own page:"
-                here, question = "Choose form if you opened its form yourself.", ""
-            else:
-                elsewhere = find_application_link(job["jd_text"], link)
-        if elsewhere and not address:
-            choices = ("link", "form")
-            question = (
-                f"\n{intro}\n{elsewhere}\n"
-                "Choose link to open it and have it filled in, if you trust that address.\n"
-                f"{here}{question}"
-            )
+            _offer_profile_resume(desk, context, pdf, resume.contact.name)
         form = application_form(link)
-        if form and not address:
-            if form != link:
+        if not elsewhere and not form and portal in PORTAL_DOMAINS:
+            # Anybody can write a link into an advert, so an unknown one is not opened unasked.
+            elsewhere = find_application_link(job["jd_text"], link)
+            may_open = bool(elsewhere) and _is_known(elsewhere or "", company)
+        else:
+            may_open = bool(elsewhere)  # where the portal's own Apply button leads
+        if may_open and elsewhere:
+            say(f"\n{company or 'The company'} takes applications on its own page:\n{elsewhere}")
+            if address:
+                say(f"It also takes them by email, at {address}.")
+            open_company_page(context, application_form(elsewhere) or elsewhere)
+        elif form or portal not in PORTAL_DOMAINS:
+            if form and form != link:
                 open_company_page(context, form)
         else:
+            question, intro = _PRESS_APPLY[portal], ""
+            choices: tuple[str, ...] = ("form", _UNWANTED)
+            if elsewhere:
+                choices = ("link", *choices)
+                intro += f"The advert asks to apply on another page:\n{elsewhere}\n"
+                intro += "Choose link to have it filled in, if you trust that address.\n"
+            if address:
+                choices = ("email", *choices)
+                intro += f"This job takes applications by email, at {address}.\n"
+                intro += "Choose email to have it prepared.\n"
+            if intro:
+                question = f"\n{intro}Or use the form here: {question}"
             # Some sites send it as soon as Apply is pressed.
             watch = Watch(current_page(context))
             watch.look_in_mail = confirmation
-            answer = ask_user(current_page(context), question, choices, _notice(watch))
+            notice = _notice(watch, _pressed_apply(context))
+            answer = ask_user(current_page(context), question, choices, notice)
             watch.stop_if_over()
+            if answer == _UNWANTED:
+                return _turn_down(desk, job_id)
             by_email = answer.casefold() == "email"
             if elsewhere and answer.casefold() == "link":
                 open_company_page(context, application_form(elsewhere) or elsewhere)
@@ -656,22 +632,21 @@ def _apply_with(
         no_form = not (by_email or on_portal or has_way_in)
         if no_form and (found := email_instead_of_form(context)):
             address = found
-            by_email = _yes(
-                context,
-                f"This page has no form, but takes applications by email, at {address}.\n"
-                "Prepare the email?",
-            )
+            say(f"This page has no form, but takes applications by email, at {address}.")
+            by_email = True
+        elif no_form and address and not watch and not read_form(current_page(context)):
+            by_email = True
         if by_email and address:
             needs = desk.verifier.requirements(job_id)
             body = write_email(desk.client, resume, job["jd_text"], needs, title, company)
             _prepare_email(desk.data_dir, resume.contact, address, title, body, pdf)
         elif not on_portal:
-            book = _answer_book(desk, resume)
+            book = _answer_book(desk, resume, job)
             vault = SessionVault(desk.data_dir)
             keep_login = _login_keeping_report(context, vault)
 
             def report(page: Page, shown: Report) -> None:
-                nonlocal is_sent
+                nonlocal is_sent, is_unwanted
                 if shown.state is not RunState.PAUSED_REVIEW:
                     keep_login(page, shown)
                     return
@@ -683,6 +658,7 @@ def _apply_with(
                 typed.remember(book, company)
                 shown.goes_on = answer == GO_ON
                 is_sent = None if shown.goes_on else _is_yes(answer)
+                is_unwanted = answer == _UNWANTED
 
             letter = LetterForForm(desk, job_id)
             sign_in = saved_sign_in(context, desk.conn, desk.data_dir, book, company)
@@ -703,8 +679,9 @@ def _apply_with(
                 sign_in=log_in,
             )
         if by_email:
-            is_sent = _yes(context, "\nDid you send the email?")
-        elif is_sent is None:
+            say("The job is under To confirm. Mark it as applied there once the email is sent.")
+            return Outcome.HANDLED
+        if is_sent is None:
             is_sent = _is_yes(_ask_if_sent(context, watch))
             if watch:
                 watch.stop_if_over()
@@ -715,6 +692,8 @@ def _apply_with(
         is_sent = _is_yes(_ask_if_sent(context, watch))
         if watch and watch.ending:
             return _record(desk, job_id, watch.ending)
+    if is_unwanted:
+        return _turn_down(desk, job_id)
     if is_sent:
         _mark_applied(desk, job_id, "Marked as applied.")
     else:
@@ -742,18 +721,27 @@ def _keep_login(context: BrowserContext, vault: SessionVault) -> None:
             say(f"Your login could not be saved. {error}")
 
 
-def _offer_profile_resume(context: BrowserContext, pdf: Path, full_name: str) -> None:
-    question = (
-        "\nNaukri sends the resume in your profile. Replace it with the one made for this job?\n"
-        "Recruiters will see it in your profile until you change it."
-    )
-    if not _yes(context, question):
-        return
-    if name := replace_profile_resume(context, pdf, full_name):
-        message = f"Check in the browser window that your profile now shows {name}, uploaded today."
+def _offer_profile_resume(desk: Desk, context: BrowserContext, pdf: Path, name: str) -> None:
+    """Recruiters see the resume in the profile, so the user decides, once for all if they like."""
+    if not desk.config.replace_naukri_resume:
+        question = (
+            "\nNaukri sends the resume in your profile. Replace it with the one for this job?\n"
+            "Recruiters will see it in your profile until you change it. Choose always if you want "
+            "this\nfor every job on Naukri. You can turn it off again in the settings."
+        )
+        answer = ask_user(current_page(context), question, ("yes", "always", "no")).casefold()
+        if answer == "always":
+            desk.config.replace_naukri_resume = True
+            path = desk.data_dir / "config.json"
+            saved = load_settings(path, Config)
+            save_settings(path, saved.model_copy(update={"replace_naukri_resume": True}))
+        elif not _is_yes(answer):
+            return
+    if shown := replace_profile_resume(context, pdf, name):
+        say(f"Your Naukri profile now shows {shown}, uploaded today.")
     else:
         message = f"The upload was not found. Add it in the browser window yourself: {pdf}"
-    ask_user(current_page(context), message)
+        ask_user(current_page(context), message)
     current_page(context).close()
 
 
@@ -787,15 +775,13 @@ def _prepare_email(
         say("To get it in your Gmail drafts, run: job-copilot --gmail")
 
 
-def _already_handled(
-    context: BrowserContext, store: JobStore, job_id: int, *, from_list: bool
-) -> bool:
+def _already_handled(store: JobStore, job_id: int, *, from_list: bool) -> bool:
     status = store.get(job_id)["status"]
-    if status == JobStatus.AWAITING_REVIEW and _yes(
-        context, "You opened this application earlier. Did you submit it?"
-    ):
-        store.set_status(job_id, JobStatus.APPLIED)
-        status = JobStatus.APPLIED
+    if status == JobStatus.AWAITING_REVIEW:
+        if from_list:  # found on another site
+            say("You opened this application earlier. It is under To confirm.")
+            return True
+        say("You opened this application earlier, and it was not seen to be sent. It goes on.")
     if status == JobStatus.SKIPPED_BY_USER and from_list:
         say("You skipped this job earlier.")  # found on another site
         return True
@@ -806,6 +792,8 @@ def _already_handled(
 
 _ENDED = "ended"  # the answer when nobody had to give one
 _UNKNOWN = "unknown"
+_UNWANTED = "unwanted"
+_IF_SENT = (*YES_NO, _UNWANTED)
 _SUBMITTED = (
     "\nCheck every answer in the browser window, fill in what is left and submit it yourself.\n"
     "JobCopilot notices when it was sent, or when the job is closed, and goes on by itself.\n"
@@ -817,8 +805,35 @@ _NOT_SEEN = (
 )
 
 
-def _notice(watch: Watch) -> Callable[[], str | None]:
-    return lambda: _ENDED if watch.look() else None
+def _notice(watch: Watch, is_done: Callable[[], bool]) -> Callable[[], str | None]:
+    return lambda: _ENDED if watch.look() or is_done() else None
+
+
+def _pressed_apply(context: BrowserContext) -> Callable[[], bool]:
+    """Notices that the user pressed Apply: another tab, another site or a form in a pop-up."""
+    tabs, site = len(context.pages), identify_site(current_page(context).url)
+
+    def in_popup() -> set[str]:
+        return {f.question for f in read_form(current_page(context)) if f.in_popup}
+
+    before = in_popup()
+
+    def look() -> bool:
+        with contextlib.suppress(Error, ValueError):  # between two pages
+            if len(context.pages) > tabs:
+                return current_page(context).url.startswith("https:")
+            return identify_site(current_page(context).url) != site or bool(in_popup() - before)
+        return False
+
+    return look
+
+
+def _is_known(url: str, company: str) -> bool:
+    """Whether an address in an advert belongs to an application system or the company itself."""
+    try:
+        return identify_site(url) in ATS_DOMAINS or is_company_page(url, company)
+    except ValueError:
+        return False
 
 
 def _yes(context: BrowserContext, question: str) -> bool:
@@ -855,7 +870,7 @@ def _ask_if_sent(
     page = context.pages[-1] if context.pages else None
     if page:
         with contextlib.suppress(BrowserError, Error):  # closed while waiting
-            return ask_user(page, _SUBMITTED, YES_NO, notice)
+            return ask_user(page, _SUBMITTED, _IF_SENT, notice)
 
     deadline = time.monotonic() + CLOSED_WAIT_SECONDS
 
@@ -865,7 +880,7 @@ def _ask_if_sent(
             return _ENDED
         return _UNKNOWN if time.monotonic() > deadline else None
 
-    answer = ask_user(None, _SUBMITTED, YES_NO, notice_later)
+    answer = ask_user(None, _SUBMITTED, _IF_SENT, notice_later)
     if answer == _UNKNOWN:
         say(_NOT_SEEN)
     return answer

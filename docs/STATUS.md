@@ -41,6 +41,7 @@ weekday there may be more, so count again before deciding:
 | --- | --- | --- |
 | 2026-12-22 | SQLite is the source of truth; JSON/CSV are exports | Safe concurrent writes, real queries |
 | 2026-12-31 | Cookies are accepted as the last resort, the location shared only with a site that demands it | User decision |
+| 2027-01-01 | As few questions as possible; the user stops a run instead of agreeing to each job | User request |
 | 2026-12-22 | Click allowlist, not a submit-button blocklist | Unknown labels fail safe |
 | 2026-12-22 | JD is verified against filters and profile; it wins over portal metadata | Portal cards are often wrong |
 | 2026-12-22 | Optional fresher mode skips seniority-tagged titles | User requirement |
@@ -195,6 +196,19 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **Far fewer questions** (user's request: 90 to 95% without them). Gone are "Make a resume and apply?",
+  "Continue with the next job?", "Apply anyway?", "Did you submit it earlier?", "Fill in side by side?", "Open the company's
+  page?", "Prepare the email?" and "Did you send the email?". JobCopilot notices when the user has pressed Apply on a portal.
+  What is left is listed in SPEC, "One link from start to finish". "I don't want this job" is a new answer at the final check.
+- 2027-01-02: **Forms get the newest job and the skills this job asks for**, and optional questions that hardly help stay empty
+  (user's test at Accenture, where an older internship and unsuitable skills were entered). Built after the public code of
+  Accenture's page and tested on pages that imitate it. Workday's lists were built from what is known of them and not tried yet.
+  Real forms of Quest Global, FlexTrade, Harman and Cisco were opened with made-up data. Cisco's emptied the email while it
+  drew the form anew, so what a site loses is entered once more.
+- 2027-01-01: **AI costs of a whole month**, day by day and per model, on a page of their own.
+- 2027-01-01: **Skills that are part of the user's own count too**, such as VLOOKUP for Excel, in the check, and the resume names
+  them if the job does. The AI is asked once per skill, and the user can refuse each on the Resume page.
+- 2027-01-01: **An emailed code that clearly fits is entered without asking** (user's test at Accenture).
 - 2026-12-31: **Questions that mean the same are one answer now** (user's request: "Pin Code" and "Postal Code" were listed
   twice). Common questions are known in their usual wordings without the AI, the others are compared by it as before.
   Two checks behind the AI were wrong: "House No." counted as "not", and "per year" as years of experience. With the

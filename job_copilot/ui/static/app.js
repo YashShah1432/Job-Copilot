@@ -27,7 +27,7 @@ const TASKS = {
   search: "Looking for new jobs", check: "Reading what the jobs ask for", prepare: "Checking jobs and making resumes", replies: "Looking for answers in your Gmail", next: "Going through your jobs", apply: "Working on your link",
   login: "Waiting for you to log in", practice: "Practice form",
 };
-const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form", continue: "Continue", skip: "Leave this site for later" };
+const CHOICES = { yes: "Yes", no: "No", stop: "Stop here", email: "Prepare the email", form: "I opened the form", continue: "Continue", skip: "Leave this site for later", always: "Yes, for every job", unwanted: "I don't want this job" };
 
 function h(tag, props = {}, ...children) {
   const element = document.createElement(tag);
@@ -1201,7 +1201,7 @@ async function settingsPage() {
     number(config, "forms_at_once", "Forms filled side by side", "For jobs on company sites that have a finished resume. 1 means one by one.", { required: true, min: "1" }),
     h("label", {}, h("b", {}, "AI limit per day ($)"), h("input", { type: "number", min: "0", step: "0.1", required: true, value: Number(config.daily_ai_budget_usd),
       onchange: (event) => { config.daily_ai_budget_usd = event.target.value; } }), h("p", { class: "hint" }, "Work stops when it is reached."))),
-  group("Sites", h("p", { class: "wide soft" }, "Find new jobs looks on the sites you tick here."), h("div", { class: "wide row pills" }, info.portals.map(({ key }) => check(portal(key), config.enabled_portals.includes(key), toggle(config.enabled_portals, key)))))],
+  group("Sites", h("p", { class: "wide soft" }, "Find new jobs looks on the sites you tick here."), h("div", { class: "wide" }, check("Put the resume made for each job into my Naukri profile without asking", config.replace_naukri_resume, (on) => { config.replace_naukri_resume = on; })), h("div", { class: "wide row pills" }, info.portals.map(({ key }) => check(portal(key), config.enabled_portals.includes(key), toggle(config.enabled_portals, key)))))],
   h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings")))));
 }
 
