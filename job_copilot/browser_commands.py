@@ -3,6 +3,7 @@
 import contextlib
 import sqlite3
 import time
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -32,6 +33,7 @@ from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
 from job_copilot.core.resume_versions import VERSIONS, load_versions, save_versions
 from job_copilot.core.settings import Config, Profile, load_settings
+from job_copilot.core.skills import SkillChoice
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 from job_copilot.sign_in_commands import is_login_saved, log_in_by_itself, saved_sign_in
 
@@ -289,10 +291,14 @@ def answer_book(
     profile: Profile,
     config: Config,
     client: AiClient | None,
+    skills: Sequence[SkillChoice] = (),
 ) -> AnswerBook:
-    """What answers the questions of a form. Without the AI, more of them are left to the user."""
+    """What answers the questions of a form. `skills` are those to enter for the job.
+
+    Without the AI, more questions are left to the user.
+    """
     if client is None:
-        return AnswerBook(conn, resume.contact, profile, resume=resume, tell=say)
+        return AnswerBook(conn, resume.contact, profile, resume=resume, skills=skills, tell=say)
     matcher, reasoner = AnswerMatcher(client), AnswerReasoner(client)
 
     def match(new: list[str], saved: list[str]) -> dict[str, str]:
@@ -313,7 +319,7 @@ def answer_book(
         "Cities the applicant would like to work in": ", ".join(config.preferred_locations),
         "Ways of working that suit the applicant": ", ".join(config.work_modes),
     }
-    return AnswerBook(conn, resume.contact, profile, match, resume, work_out, wishes, say)
+    return AnswerBook(conn, resume.contact, profile, match, resume, work_out, wishes, skills, say)
 
 
 def practise(resume_file: str | None) -> int:

@@ -23,8 +23,41 @@ _YES_NO_BUTTONS = "[role=group] > button[type=button][aria-pressed]"
 # On these sites everything outside a pop-up is a search box.
 _POPUP_ONLY = ("linkedin", "naukri")
 
+# The entries that a field with several of them holds, by the buttons that take one out again.
+ENTRIES = r"""
+const buttonsOfEntries = el => {
+  const isSearch = el.getAttribute('role') === 'combobox'
+    || el.closest('[data-automation-id=multiSelectContainer]');
+  if (!isSearch) return [];
+  const other = 'input:not([type=hidden]), textarea, select';
+  const inList = e => e.closest('[role=listbox], [role=option], ng-dropdown-panel');
+  const wordsOf = b => (b.getAttribute('aria-label') || b.title || b.innerText || '').trim();
+  const removes = /^(remove|clear|delete|deselect|unselect|dismiss)\b|\s(remove|clear|delete)$/i;
+  const all = /^(clear|remove|delete|deselect)( all\b.*| selections?| value| search)?$/i;
+  let found = [];
+  let box = el.parentElement;
+  for (let n = 0; box && box !== document.body && n < 8; box = box.parentElement, n++) {
+    if ([...box.querySelectorAll(other)].some(e => e !== el && !inList(e))) break;
+    const here = [...box.querySelectorAll('button, [role=button], [aria-label], [class*=remove i],'
+      + '[data-automation-id=DELETE_charm]')].filter(b => b !== el && !inList(b)
+        && b.checkVisibility()
+        && (b.matches('[data-automation-id=DELETE_charm], [class*=remove i]')
+          || (removes.test(wordsOf(b)) && !all.test(wordsOf(b)))));
+    const inner = here.filter(b => !here.some(o => o !== b && b.contains(o)));
+    if (inner.length) found = inner.map(button => {
+      let text = wordsOf(button).replace(removes, '').trim();
+      for (let e = button; (!text || text.length < 2) && e !== box; e = e.parentElement)
+        text = e.innerText.trim();
+      return {button, text};
+    });
+  }
+  return found;
+};
+"""
+
 # Sites often leave a field without a proper label, so the text around it is used instead.
-_DESCRIBE = r"""el => {
+_DESCRIBE = r"""(el, withLocked) => {
+//ENTRIES
   const NOISE = new RegExp('^([*✱•:×]+|\\(?(required|optional)\\)?|attach|browse|enter manually'
     + '|(upload|choose|select)( a| your)? files?( \\(.*\\))?|drop files? here|or'
     + '|select\\.*|type (here|your response)\\.*'
@@ -64,7 +97,9 @@ _DESCRIBE = r"""el => {
   const isChoice = ['radio', 'checkbox'].includes(type);
   const drawnBy = isChoice && !el.getBoundingClientRect().width && el.labels?.[0];
   const seen = shownInstead || drawnBy || el;
-  if (el.disabled || el.readOnly || closest(seen, '[aria-hidden=true], [inert]')) return null;
+  const isLocked = Boolean(el.readOnly);
+  if (el.disabled || (isLocked && !withLocked)) return null;
+  if (closest(seen, '[aria-hidden=true], [inert]')) return null;
   // Uploads are normally hidden behind a button. Other hidden fields are traps for bots.
   if (type === 'file') {
     // A form can have a second upload for small screens, hidden together with its button.
@@ -160,15 +195,17 @@ _DESCRIBE = r"""el => {
     : isYesNo ? options[group.findIndex(e => e.getAttribute('aria-pressed') === 'true')] || ''
     : kind === 'checkbox' ? (el.checked ? 'yes' : '')
     : kind === 'file' ? el.files[0]?.name || ''
-    : kind === 'combobox' ? picked?.innerText.trim() || el.value
+    : kind === 'combobox' ? picked?.innerText.trim()
+      || buttonsOfEntries(el).map(e => e.text).join(', ') || el.value
     : el.value || chosen.map(e => e.innerText.trim()).join(', ');
   return {
     question, kind, options, value, number: type === 'number',
     first: group[0] === el,
+    locked: isLocked,
     popup: Boolean(closest(el, '[role=dialog], [aria-modal=true], dialog')),
     required: starred || group.some(e => e.required || e.getAttribute('aria-required') === 'true'),
   };
-}"""
+}""".replace("//ENTRIES", ENTRIES)
 
 
 @dataclass
@@ -182,14 +219,17 @@ class Field:
     in_popup: bool
     frame: Frame
     element: ElementHandle
+    # Cannot be typed into, such as a date that is picked in a calendar.
+    is_locked: bool = False
     # What to show the user if JobCopilot filled it in without being certain.
     to_check: str = ""
 
 
-def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
+def read_form(page: Page, *, everywhere: bool = False, with_locked: bool = False) -> list[Field]:
     """Every question the user can see, in page order. A group of choices is one question.
 
     If a pop-up asks questions, only those count, not the page behind it, unless `everywhere`.
+    Fields that nobody can type into are left out, unless `with_locked`.
     """
     fields = []
     for frame in page.frames:
@@ -201,7 +241,7 @@ def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
             has_list_buttons = site_of(frame.url) in _LIST_BUTTONS
             wanted = f"{_FIELDS}, {_YES_NO_BUTTONS}" + buttons * has_list_buttons
             for element in frame.locator(wanted).element_handles():
-                about = element.evaluate(_DESCRIBE)
+                about = element.evaluate(_DESCRIBE, with_locked)
                 if about is None or not about["first"]:
                     continue
                 fields.append(
@@ -215,6 +255,7 @@ def read_form(page: Page, *, everywhere: bool = False) -> list[Field]:
                         in_popup=about["popup"],
                         frame=frame,
                         element=element,
+                        is_locked=about["locked"],
                     )
                 )
     if everywhere:

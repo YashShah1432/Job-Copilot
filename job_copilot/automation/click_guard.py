@@ -95,11 +95,60 @@ _DESCRIBE_BUTTON = """el => ({
   submits: Boolean(el.form) && el.type === 'submit',
 })"""
 _IS_PLAIN_OPTION = """el => el.matches('[role=option], .dropdown-results > .dropdown-location')
-  && !el.closest('button, a, input, [role=button], [role=link]')"""
+  && !el.closest('a, input, [role=button], [role=link]')
+  && (!el.closest('button') || el.matches('[role=listbox] > button[type=button]'))"""
+# What takes one entry out of a field with several, such as the cross on "Python".
+_REMOVES = re.compile(
+    r"(?:remove|clear|delete|deselect|unselect|dismiss)(?: \S.*)?"
+    r"|\S.* (?:remove|clear|delete)|x|\u00d7"
+)
+_NO_ENTRY = re.compile(r"\b(?:submit|send|apply|application|account|profile|all)\b")
+_REMOVER = """el => {
+  const button = el.closest('button, [role=button]') || el;
+  return {
+    text: button.getAttribute('aria-label') || button.title || button.innerText || '',
+    isButton: button.matches('button, [role=button], [data-automation-id=DELETE_charm],'
+      + '[class*=remove i]:not(input)'),
+    leads: Boolean(button.closest('a[href], [type=submit]'))
+      || (button.tagName === 'BUTTON' && button.type === 'submit' && Boolean(button.form)
+          && !button.matches('[class*=badge] *, [class*=value] *, [class*=chip] *,'
+            + '[class*=tag] *')),
+  };
+}"""
+_WORKS_HERE = re.compile(
+    r"(?:i |you |yes i )*(?:currently|still|presently) (?:work|working|employed)"
+    r"(?: (?:here|there|for|at|in)\b.*)?"
+    r"|(?:this is )?(?:my |your )?(?:current|present)"
+    r"(?: (?:job|employer|employment|role|position|company))?"
+    r"|(?:till|until|to) (?:date|now|present)|present"
+)
+_ADDS_JOB = re.compile(
+    r"add(?: (?:a|an|another|more|new|additional|your))*(?: (?:work|job|past|previous|employment"
+    r"|professional))?(?: (?:experiences?|organi[sz]ation|employment|employer|job|position|history"
+    r"|work|company))?"
+)
+_ABOUT_JOBS = re.compile(
+    r"\b(?:experience|employment|work|job|career) ?(?:history|details|experience)?\b"
+)
+_HEADING_ABOVE = """el => {
+  for (let box = el; box && box !== document.body; box = box.parentElement) {
+    const heading = box.querySelector('h1, h2, h3, h4, h5, legend, [role=heading]');
+    if (heading) return heading.innerText;
+  }
+  return '';
+}"""
+_IS_CALENDAR = """el => el.matches('input[readonly]')
+  || Boolean(el.matches('button[type=button], button:not([type=submit])')
+    && /calendar|date/i.test(`${el.getAttribute('aria-label') || ''} ${el.className}`))"""
+_IS_CALENDAR_CELL = """el => Boolean(el.closest('mat-calendar, .mat-calendar'))
+  && el.matches('.mat-calendar-body-cell, .mat-calendar-period-button,'
+    + '.mat-calendar-previous-button, .mat-calendar-next-button')"""
 _IS_CHOICE = """el => el.matches('[role=group] > button[type=button][aria-pressed]')
   && /^(yes|no)$/i.test(el.innerText.trim())"""
 _IS_SEARCH_BOX = """el => el.matches('input[role=combobox], input.location-input')
   && ['text', 'search'].includes(el.type) && !el.closest('button, a, [role=button], [role=link]')"""
+# Workday's fields that take several entries. They search only once Enter is pressed.
+_IS_WORKDAY_SEARCH = "el => el.matches('[data-automation-id=multiSelectContainer] input')"
 _IS_LIST_BUTTON = "el => el.matches('button[type=button][aria-haspopup=listbox]')"
 _DESCRIBE_WAY_IN = """el => ({
   text: el.innerText || el.value || '',
@@ -544,9 +593,16 @@ def _main(url: str) -> str:
 
 def open_list(opener: ElementHandle) -> None:
     """Open a list by clicking its search box, or the button that shows what is picked."""
-    if not opener.evaluate(_IS_SEARCH_BOX) and not opener.evaluate(_IS_LIST_BUTTON):
+    if not any(opener.evaluate(w) for w in (_IS_SEARCH_BOX, _IS_LIST_BUTTON, _IS_WORKDAY_SEARCH)):
         raise UnsafeClickError("Not a list")
     opener.click()
+
+
+def search_list(box: ElementHandle) -> None:
+    """Look up what was typed, in a field that waits for Enter."""
+    if not box.evaluate(_IS_WORKDAY_SEARCH):
+        raise UnsafeClickError("Does not wait for Enter")
+    box.press("Enter")
 
 
 def close_list(opener: ElementHandle) -> None:
@@ -556,11 +612,81 @@ def close_list(opener: ElementHandle) -> None:
     opener.press("Escape")
 
 
+def leave_list(box: ElementHandle) -> None:
+    """Close the list of a search box that stays open after a choice."""
+    if not box.evaluate(_IS_SEARCH_BOX) and not box.evaluate(_IS_WORKDAY_SEARCH):
+        raise UnsafeClickError("Not a list")
+    box.press("Escape")
+
+
 def choose_option(option: ElementHandle) -> None:
     """Pick an entry in an open list."""
     if not option.evaluate(_IS_PLAIN_OPTION):
         raise UnsafeClickError("Not a list option")
     option.click()
+
+
+def remove_entry(button: ElementHandle) -> None:
+    """Take one entry out of a field that holds several."""
+    about = button.evaluate(_REMOVER)
+    text = normalise(about["text"]) or "x"  # a cross is no word
+    is_risky = about["leads"] or not about["isButton"] or _NO_ENTRY.search(text)
+    if is_risky or not _REMOVES.fullmatch(text):
+        raise UnsafeClickError("Does not remove an entry")
+    button.click(timeout=CLICK_WAIT_MS)
+
+
+def set_works_there(box: ElementHandle, wording: str, *, is_true: bool) -> None:
+    """Tick or untick "I currently work here" of a job in the user's history."""
+    is_box = box.evaluate("el => el.type === 'checkbox'")
+    if not is_box or not _WORKS_HERE.fullmatch(normalise(wording)):
+        raise UnsafeClickError("Not about a current job")
+    try:
+        box.set_checked(is_true, timeout=CLICK_WAIT_MS)
+    except Error:  # drawn by its label
+        box.evaluate("(el, wanted) => { if (el.checked !== wanted) el.click(); }", is_true)
+
+
+def add_job(page: Page) -> bool:
+    """Open fields for one more job in the user's history. Returns whether there was a button.
+
+    A button that only says "Add" counts below a heading about work experience.
+    """
+    for button in reversed(_buttons(page, in_dialog=False)):
+        with contextlib.suppress(Error):  # redrawn meanwhile
+            about = button.evaluate(_DESCRIBE_BUTTON)
+            text = normalise(about["texts"][0])
+            if about["submits"] or not _ADDS_JOB.fullmatch(text):
+                continue
+            names_job = bool(_ABOUT_JOBS.search(text)) or "organi" in text or "company" in text
+            heading = normalise(button.evaluate(_HEADING_ABOVE))
+            if not names_job and not _ABOUT_JOBS.search(heading):
+                continue
+            if button.is_visible() and button.is_enabled():
+                button.click(timeout=CLICK_WAIT_MS)
+                return True
+    return False
+
+
+def open_calendar(opener: ElementHandle) -> None:
+    """Open the calendar of a date that cannot be typed."""
+    if not opener.evaluate(_IS_CALENDAR):
+        raise UnsafeClickError("Not a calendar")
+    opener.click(timeout=CLICK_WAIT_MS)
+
+
+def close_calendar(cell: ElementHandle) -> None:
+    """Close an open calendar without picking anything."""
+    if not cell.evaluate(_IS_CALENDAR_CELL):
+        raise UnsafeClickError("Not part of a calendar")
+    cell.press("Escape")
+
+
+def press_in_calendar(cell: ElementHandle) -> None:
+    """Pick a year or month, or turn the page, in an open calendar."""
+    if not cell.evaluate(_IS_CALENDAR_CELL):
+        raise UnsafeClickError("Not part of a calendar")
+    cell.click(timeout=CLICK_WAIT_MS)
 
 
 def press_choice(button: ElementHandle) -> None:

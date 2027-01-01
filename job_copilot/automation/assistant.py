@@ -37,13 +37,14 @@ from job_copilot.automation.ending import (
 from job_copilot.automation.form_filler import (
     Letter,
     fill_form,
+    is_in_list,
     is_letter_field,
     is_resume_upload,
     upload_file,
 )
 from job_copilot.automation.form_reader import Field, has_form, read_form
 from job_copilot.automation.notices import close_notices, give_location, wait_for_notices
-from job_copilot.core.answers import AnswerBook
+from job_copilot.core.answers import AnswerBook, is_unhelpful
 from job_copilot.core.application_email import find_application_email
 from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
 from job_copilot.core.text import normalise, without_accents
@@ -216,6 +217,10 @@ def fill_open_form(
                 continue  # an answer revealed more questions, or the user moved on
         can_go_on = bool(questions) or (moved_on and has_next)
         moved_on = can_go_on and _go_to_next_step(page, questions, in_dialog=in_dialog)
+        if not moved_on and has_next and result.skipped and _questions(page) == questions:
+            # The site may want what it did not mark, which costs less than asking the user.
+            fill_form(page, book, company, None, everything=True)
+            moved_on = _go_to_next_step(page, questions, in_dialog=in_dialog)
         if not moved_on and has_next:
             # The click guard leaves some buttons to the user, such as one that sends a code.
             # Or the site wants an answer that it did not mark as required.
@@ -268,7 +273,7 @@ def _review(page: Page, filled: list[Field], ask: Ask, book: AnswerBook, company
             return is_new and has_form(page) and not find_problem(page)
         return False
 
-    left = [f for f in fields if not f.value]
+    left = [f for f in fields if not f.value and (f.required or not is_unhelpful(f.question))]
     report = Report(RunState.PAUSED_REVIEW, filled, left, is_done)
     watch = Watch(page)
     _show(ask, page, report, watch)
@@ -611,12 +616,14 @@ class Typed:
 
     def look(self) -> None:
         with contextlib.suppress(Error):  # closed, or between two pages
-            for f in read_form(self._page):
+            fields = read_form(self._page)
+            for f in fields:
                 before = self._before.get(f.question)
                 if before is None or f.kind in ("checkbox", "file"):
                     continue
                 if f.value and not _is_same_value(before, f.value):
-                    self._seen[f.question] = f
+                    if not is_in_list(f, fields):  # one of several jobs, or skills for this job
+                        self._seen[f.question] = f
                 elif f.value:  # the user took a change back
                     self._seen.pop(f.question, None)
 

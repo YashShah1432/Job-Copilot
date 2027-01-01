@@ -2,18 +2,20 @@
 
 import re
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from job_copilot.core.company_boards import is_in_india
 from job_copilot.core.database import transaction, utc_text
+from job_copilot.core.history import work_history
 from job_copilot.core.job_url import PORTAL_DOMAINS
 from job_copilot.core.jobs import normalise_company
 from job_copilot.core.places import state_names
 from job_copilot.core.ranges import NUMBER, fits
 from job_copilot.core.resume import Contact, Resume, current_job
 from job_copilot.core.settings import Profile
+from job_copilot.core.skills import SkillChoice
 from job_copilot.core.text import contains_phrase, normalise
 
 # Secrets, numbers of official documents, and statements that are made anew in each application.
@@ -31,6 +33,17 @@ _PERSONAL = re.compile(
     r"|disab\w+|veterans?|military|religio\w+|castes?|category|marital|married|nationality|citizen\w*"
     r"|visas?|sponsor\w*|authori[sz]\w+|legally|work permit|criminal|convict\w+|felony|divers\w+"
     r"|date of birth|birth ?date|dob|age|blood group|health|medical)\b"
+)
+_UNHELPFUL = re.compile(
+    r"\b(?:middle name|preferred (?:first |last )?name|known as|nick ?name|maiden name|suffix"
+    r"|salutation|prefix|name title|father\w*|mother\w*|spouse|emergency"
+    r"|(?:alternat\w+|secondary|other|second) (?:phone|mobile|contact|number|e ?mail)"
+    r"|fax|extension|phone (?:device )?type|type of phone|device type|(?<!mail )address|street"
+    r"|apartment|landmark|(?:pin|zip|postal|area) ?code|zip|county|district|hear about|heard about"
+    r"|hear of|how did you (?:find|learn|come)|(?<!open )source|referr\w+|refer code|twitter"
+    r"|facebook|instagram|skype|telegram|tik ?tok|hobbies|interests|anything else"
+    r"|additional (?:information|comments?|notes?)|comments?|newsletter|marketing)\b"
+    r"|^(?:title|mr ms)$"
 )
 _MONEY = re.compile(r"\b(?:salary|ctc|compensation|pay|stipend|remuneration|lpa|package|wages?)\b")
 # What a text about the user's own reasons or words looks like. Nothing to work out there.
@@ -212,6 +225,14 @@ def is_personal(question: str) -> bool:
     return bool(_PERSONAL.search(normalise(question)))
 
 
+def is_unhelpful(question: str) -> bool:
+    """Whether an answer that a form does not require would hardly help the application."""
+    text = normalise(question)
+    if _MAY_WORK.search(text) or re.search(r"\b(?:visas?|sponsor\w*|authori[sz]\w+)\b", text):
+        return False
+    return is_personal(question) or bool(_MONEY.search(text) or _UNHELPFUL.search(text))
+
+
 def is_closed(question: str) -> bool:
     """Whether a short answer is enough, also if the form has room for a long one."""
     text = normalise(question)
@@ -229,6 +250,7 @@ class AnswerBook:
         resume: Resume | None = None,
         work_out: WorkOut | None = None,
         wishes: Mapping[str, str] | None = None,
+        skills: Sequence[SkillChoice] = (),
         tell: Callable[[str], None] = lambda _: None,
     ) -> None:
         self._conn = conn
@@ -237,6 +259,11 @@ class AnswerBook:
         self.full_name = contact.name
         self.dial_code = next(iter(self._facts.get("dial_code", [])), "")
         self._tell = tell
+        # For the parts of a form that take a list. Without a resume or a job they are not known.
+        self.jobs = work_history(resume) if resume else []
+        self.skills = list(skills)
+        # What was entered there once, so that changes by the user stay.
+        self.entered: set[str] = set()
         self._match = match
         # New question to the saved one with the same meaning, or None if there is none.
         self._same: dict[tuple[str, str], str | None] = {}

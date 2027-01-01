@@ -19,7 +19,9 @@ from job_copilot.automation.click_guard import (
     submissions_blocked,
 )
 from job_copilot.automation.form_reader import Field, read_form
-from job_copilot.core.answers import AnswerBook, Unknown, is_closed, is_personal
+from job_copilot.automation.history_fields import fill_jobs, job_fields
+from job_copilot.automation.skill_fields import fill_skills, is_skills_field
+from job_copilot.core.answers import AnswerBook, Unknown, is_closed, is_personal, is_unhelpful
 from job_copilot.core.ranges import NUMBER, fits
 from job_copilot.core.text import contains_phrase, normalise, without_accents
 
@@ -46,6 +48,8 @@ _PHONE = re.compile(r"\b(?:phone|mobile|telephone|contact number|whatsapp)\b", r
 class FillResult:
     filled: list[Field]
     left: list[Field]
+    # Not required, and of no use for the application.
+    skipped: list[Field]
 
 
 class Letter(Protocol):
@@ -61,7 +65,10 @@ def fill_form(
     company: str,
     resume: Path | None,
     letter: Letter | None = None,
+    *,
+    everything: bool = False,
 ) -> FillResult:
+    """Answer what is known. Questions of no use stay empty, unless required or `everything`."""
     filled = []
     with submissions_blocked(page):
         # Upload first: a site that reads the resume may replace what was typed before.
@@ -74,7 +81,15 @@ def fill_form(
 
         left: list[Field] = []
         done = {field.question for field in filled}
+        filled += _fill_lists(page, book)
         fields = read_form(page)
+        of_lists = [f for f in fields if is_in_list(f, fields)] if book.jobs or book.skills else []
+        left += [f for f in of_lists if f.required and not f.value]
+        fields = [f for f in fields if f not in of_lists]
+        # Only where the form tells them apart.
+        is_marked = any(f.required for f in fields) and not everything
+        skipped = [f for f in fields if is_marked and not f.required and _is_unhelpful(f)]
+        fields = [f for f in fields if f not in skipped]
         for field in fields:
             if field.kind == "text" and _DIAL_CODE.fullmatch(field.value.strip()):
                 field.value = ""  # "+31" is where a site expects its users, and no number yet
@@ -114,9 +129,48 @@ def fill_form(
         # Some sites clear what was not picked from their own list, so look again. An upload can
         # look empty although the site has taken the file.
         page.wait_for_timeout(SETTLE_MS)
-        blank = {f.question for f in read_form(page) if not f.value and f.kind != "file"}
+        now = read_form(page)
+        if _enter_again(now, filled, book, company):
+            page.wait_for_timeout(SETTLE_MS)
+            now = read_form(page)
+        listed = [f for f in now if is_in_list(f, now)] if of_lists else []
+        blank = {f.question for f in now if not f.value and f.kind != "file" and f not in listed}
     left += [f for f in filled if f.question in blank]
-    return FillResult([f for f in filled if f.question not in blank], left)
+    filled = [f for f in filled if f.question not in blank]
+    return FillResult(filled, left, skipped)
+
+
+def _enter_again(now: list[Field], filled: list[Field], book: AnswerBook, company: str) -> bool:
+    """Once more what a site emptied while it drew the form anew. Returns whether there was any."""
+    gone = {f.question for f in filled if f.kind == "text" and not _PHONE.search(f.question)}
+    again = [f for f in now if f.question in gone and f.kind == "text" and not f.value]
+    return any([_answer(f, book.find(f.question, company)) for f in again])
+
+
+def _fill_lists(page: Page, book: AnswerBook) -> list[Field]:
+    """The user's jobs and skills. Each only once, so that what the user changes there stays."""
+    filled: list[Field] = []
+    if book.jobs and "jobs" not in book.entered and (done := fill_jobs(page, book.jobs)):
+        book.entered.add("jobs")
+        filled += done
+    if book.skills:
+        for field in read_form(page):
+            if field.question not in book.entered and is_skills_field(field):
+                book.entered.add(field.question)
+                with contextlib.suppress(Error):  # covered or redrawn
+                    if fill_skills(page, field, book.skills):
+                        filled.append(field)
+    return filled
+
+
+def is_in_list(field: Field, fields: list[Field]) -> bool:
+    """Whether it belongs to the list of jobs or skills, where no single answer is right."""
+    jobs = [item for group in job_fields(fields) for item in group.fields.values()]
+    return field in jobs or is_skills_field(field)
+
+
+def _is_unhelpful(field: Field) -> bool:
+    return field.kind != "file" and not field.value and is_unhelpful(field.question)
 
 
 def _wait_until_read(page: Page) -> None:
