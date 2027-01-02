@@ -18,6 +18,7 @@ from job_copilot.automation.click_guard import (
     open_list,
     press_choice,
     submissions_blocked,
+    tick_for_user,
 )
 from job_copilot.automation.form_reader import Field, read_form
 from job_copilot.automation.history_fields import begin_jobs, fill_jobs, job_fields, lacks_jobs
@@ -38,6 +39,7 @@ _READING = re.compile(
     r"\b(?:analy[sz]ing|parsing|reading|scanning|processing) (?:your |the )?(?:resume|cv)\b", re.I
 )
 SETTLE_MS = 300
+MAX_ENTRIES = 300  # of a list, such as all countries
 _DIAL_CODE = re.compile(r"\+\d{1,4}\b")
 # The code that a phone field has already, or the country that stands beside it.
 _SHOWN_COUNTRY = """el => {
@@ -269,6 +271,44 @@ def _enter_phone(field: Field, answers: list[str], dial_code: str) -> bool:
         if dial_code and taken.startswith("+") and not taken.startswith(dial_code):
             return _answer(field, [international])  # Teamtailor adds the employer's code
     return True
+
+
+def enter_as_typed(field: Field, answer: str) -> bool:
+    """Enter what the user typed for this very field. Returns whether the site took it."""
+    if field.kind == "checkbox":
+        with contextlib.suppress(Error):
+            return tick_for_user(field.element)
+        return False
+    return _answer(field, [answer])
+
+
+def offered_entries(field: Field, typed: str = "") -> list[str]:
+    """What a list offers for a text, or else all that it shows. Nothing is picked."""
+    entries: list[str] = []
+    with contextlib.suppress(Error):
+        field.frame.wait_for_timeout(SETTLE_MS)  # it may just be closing
+        open_list(field.element)
+        if field.kind == "list":
+            entries = _shown_entries(field)
+            close_list(field.element)
+        else:
+            for text in dict.fromkeys((typed, "")):
+                field.element.fill(text, timeout=ACTION_TIMEOUT_MS)
+                if entries := _shown_entries(field):
+                    break
+            field.element.fill("", timeout=ACTION_TIMEOUT_MS)
+            field.element.evaluate("el => el.blur()")
+    return entries
+
+
+def _shown_entries(field: Field) -> list[str]:
+    deadline = time.monotonic() + LIST_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        field.frame.wait_for_timeout(SETTLE_MS)
+        shown = [option for option in _open_options(field) if option.is_visible()]
+        if texts := [text for o in shown if (text := " ".join(o.inner_text().split()))]:
+            return list(dict.fromkeys(texts))[:MAX_ENTRIES]
+    return []
 
 
 def _answer(field: Field, answers: list[str]) -> bool:

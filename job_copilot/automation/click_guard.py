@@ -600,6 +600,11 @@ def type_code(page: Page, first: ElementHandle, code: str) -> None:
 
 def accept_terms(box: ElementHandle) -> bool:
     """Tick the box that an account needs. Only after the user allowed creating accounts."""
+    return tick_for_user(box)
+
+
+def tick_for_user(box: ElementHandle) -> bool:
+    """Tick a box which the user just ticked themself, on the phone or in the dashboard."""
     if box.evaluate("el => el.type !== 'checkbox'"):
         raise UnsafeClickError("Not a checkbox")
     try:

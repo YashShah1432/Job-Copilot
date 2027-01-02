@@ -219,6 +219,66 @@ function webLink(url) {
   try { return ["http:", "https:"].includes(new URL(url).protocol) ? url : null; } catch { return null; }
 }
 
+/** What a form in the laptop's browser still asks. What was typed here outlives a change of the questions. */
+function openFields(send) {
+  const box = h("form", { class: "open-fields stack" });
+  const typed = new Map();
+  let about = null;
+  const nameOf = (item) => JSON.stringify([item.form, item.question]);
+
+  function control(item, n, id) {
+    const name = nameOf(item);
+    const before = typed.get(name) ?? "";
+    const keep = ({ target }) => { typed.set(name, target.type === "checkbox" ? (target.checked ? "yes" : "") : target.value); };
+    const common = { id, oninput: keep, "aria-describedby": item.note ? `${id}-note` : undefined };
+    if (item.kind === "checkbox") return h("label", { class: "check" }, h("input", { ...common, type: "checkbox", checked: before === "yes" }), item.question);
+    if (item.kind === "long_text") return h("textarea", { ...common, rows: "3", value: before });
+    if (item.kind !== "choice") return h("input", { ...common, type: "text", inputmode: item.number ? "decimal" : undefined, autocomplete: "off", value: before });
+    if (item.options.length <= 5) {
+      return h("div", { class: "pills", role: "radiogroup", "aria-labelledby": `${id}-label` }, item.options.map((option) =>
+        h("label", { class: "check" }, h("input", { type: "radio", name: `open-${n}`, value: option, checked: before === option, oninput: keep }), option)));
+    }
+    const options = [h("option", { value: "" }, "Choose"), ...item.options.map((option) => h("option", { value: option }, option))];
+    return h("select", { ...common, value: undefined }, options.map((option) => { option.selected = option.value === before; return option; }));
+  }
+
+  function row(item, n) {
+    const id = `open-${n}`;
+    const isPlain = ["checkbox", "file"].includes(item.kind) || (item.kind === "choice" && item.options.length <= 5);
+    const needed = item.required && h("span", { class: "soft small" }, " needed");
+    return h("div", { class: "open-field" },
+      item.kind === "checkbox" ? null : h(isPlain ? "p" : "label", { id: `${id}-label`, for: isPlain ? undefined : id }, h("b", {}, item.question), needed),
+      item.kind !== "file" && control(item, n, id),
+      item.note && h("p", { class: "hint", id: `${id}-note`, role: "status" }, item.note));
+  }
+
+  box.addEventListener("submit", (event) => event.preventDefault());
+  box.show = (question) => {
+    if (about !== question.id) { about = question.id; typed.clear(); }
+    const { fields } = question;
+    box.hidden = !fields.length;
+    const canType = fields.some((item) => item.kind !== "file");
+    const enter = button(question.is_entering ? "Typing it into the form" : "Put these into the form", async () => {
+      const answers = Object.fromEntries(fields.map((item, n) => [n, (typed.get(nameOf(item)) ?? "").trim()]).filter(([, text]) => text));
+      if (!Object.keys(answers).length) throw new Error("Answer at least one of them first.");
+      await send(answers);
+    }, "go");
+    let form = "";
+    fill(box, h("h3", {}, "Still open in the form"),
+      fields.map((item, n) => [item.form !== form && h("h4", {}, form = item.form), row(item, n)]),
+      canType && h("div", { class: "row" }, enter),
+      canType && h("p", { class: "soft small" }, "JobCopilot types them into the form on your laptop and remembers them. It does not send the form."));
+    if (question.is_entering) box.querySelectorAll("input, textarea, select, button").forEach((part) => { part.disabled = true; });
+  };
+  return box;
+}
+
+/** What cannot be done from the phone yet. */
+const ON_LAPTOP = {
+  login: "This has to be done in the browser window on your laptop.",
+  application: "The form is open in the browser window on your laptop. It has to be checked and sent there. If you leave it for later, it stays under Jobs, in To confirm.",
+};
+
 // The run: one piece of work at a time, asked about every second while it is active.
 
 const run = { state: "IDLE", lines: [], next: 0, question: null, task: "", changes: null, listeners: new Set() };
@@ -415,8 +475,14 @@ async function todayPage() {
     kinds.querySelector(`input[value="${value}"]`).focus();
   }
 
+  const open = openFields(async (answers) => {
+    await api("POST", "/run/fields", { question: run.question.id, answers });
+    await refreshRun();
+  });
+
   function drawBusy() {
     const { question } = run;
+    if (question) open.show(question);
     const answer = (text) => async () => {
       await api("POST", "/run/answer", { question: question.id, answer: text });
       await refreshRun();
@@ -424,10 +490,11 @@ async function todayPage() {
     const stop = button(run.stopping ? "Stopping" : "Stop", async () => { await api("POST", "/run/stop"); await refreshRun(); });
     if (run.stopping) stop.disabled = true;
     fill(top, h("div", { class: "row spread" }, h("h1", {}, question ? "Your turn" : TASKS[run.task]), stop),
-      question ? h("div", { class: "ask" }, h("p", { class: "question" }, question.text),
+      question ? h("div", { class: "ask" }, question.job && h("p", { class: "soft" }, question.job), h("p", { class: "question" }, question.text),
+        isPhone && ON_LAPTOP[question.kind] && h("p", { class: "soft" }, ON_LAPTOP[question.kind]), open,
         h("div", { class: "row choices" }, question.choices.length
           ? question.choices.map((choice, n) => button(CHOICES[choice] ?? choice, answer(choice), n ? "" : "go"))
-          : button("Done, continue", answer(""), "go")))
+          : button("Done, continue", answer(""), question.fields.length ? "" : "go")))
         : h("p", { class: "soft" }, run.task === "replies" ? "This takes some seconds. Nothing in your mail is changed."
           : "Leave the browser window open. You will be asked here when you are needed."));
   }
@@ -436,7 +503,7 @@ async function todayPage() {
     const { counts } = info;
     const review = counts.AWAITING_REVIEW ?? 0;
     const isIdle = run.state === "IDLE";
-    const key = JSON.stringify([run.state, run.question?.id, run.stopping, run.task, info.waiting, info.unchecked, info.prepared, counts]);
+    const key = JSON.stringify([run.state, run.question?.id, run.question?.round, run.stopping, run.task, info.waiting, info.unchecked, info.prepared, counts]);
     setup.hidden = !isIdle || setup.children.length < 2;
     more.hidden = !isIdle;
     if (key !== shown) { // the buttons must not be replaced while somebody presses them

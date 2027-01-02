@@ -48,6 +48,7 @@ from job_copilot.automation.job_page import (
     stays_logged_out,
 )
 from job_copilot.automation.naukri import replace_profile_resume
+from job_copilot.automation.open_fields import open_fields
 from job_copilot.browser_commands import (
     GO_ON,
     answer_book,
@@ -344,6 +345,7 @@ def _review(desk: Desk, context: BrowserContext, forms: list[_OpenForm]) -> None
                 look,
                 kind=Kind.APPLICATION,
                 job=plural(len(forms), "application"),
+                fields=open_fields((form.page, form.name) for form in forms),
             )
         except (BrowserError, Error):  # the window was closed
             noticed = ""
@@ -885,7 +887,15 @@ def _ask_if_sent(
     page = context.pages[-1] if context.pages else None
     if page:
         with contextlib.suppress(BrowserError, Error):  # closed while waiting
-            return ask_user(page, _SUBMITTED, _IF_SENT, notice, kind=Kind.APPLICATION, job=name)
+            return ask_user(
+                page,
+                _SUBMITTED,
+                _IF_SENT,
+                notice,
+                kind=Kind.APPLICATION,
+                job=name,
+                fields=open_fields([(page, "")]) if typed else None,
+            )
 
     deadline = time.monotonic() + CLOSED_WAIT_SECONDS
 

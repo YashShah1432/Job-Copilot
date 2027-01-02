@@ -24,7 +24,8 @@ from job_copilot.automation.browser import (
 )
 from job_copilot.automation.ending import ApplicationEndedError, How, describe
 from job_copilot.automation.job_page import needs_login
-from job_copilot.console import YES_NO, ask_user, call_user, console, say, tell_phone
+from job_copilot.automation.open_fields import OpenFields, open_fields
+from job_copilot.console import ANSWERED, YES_NO, ask_user, call_user, console, say, tell_phone
 from job_copilot.core.answers import AnswerBook, Known, Unknown
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
@@ -443,6 +444,11 @@ def company_from_url(url: str) -> str:
 
 def show_report(page: Page, report: Report) -> None:
     describe_report(report)
+    fields = None
+    if report.state is RunState.PAUSED_REVIEW:
+        fields = open_fields([(page, "")])
+    elif report.left:
+        fields = OpenFields(page, report.left)
     answer = ask_user(
         page,
         login_advice(page) if report.state is RunState.PAUSED_LOGIN else _ADVICE[report.state],
@@ -451,8 +457,10 @@ def show_report(page: Page, report: Report) -> None:
         urgent=report.state in (RunState.PAUSED_BLOCKED, RunState.PAUSED_LOGIN),
         kind=_KINDS.get(report.state, Kind.QUESTION),
         job=report.company,
+        fields=fields,
     )
     report.goes_on = answer == GO_ON
+    report.was_answered = answer == ANSWERED
 
 
 def describe_report(report: Report) -> None:

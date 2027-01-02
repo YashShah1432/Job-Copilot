@@ -6,16 +6,18 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar
-from typing import Protocol
+from typing import Any, Protocol
 
 from playwright.sync_api import Error, Page
 
 from job_copilot.automation.browser import current_page
+from job_copilot.automation.open_fields import OpenFields
 from job_copilot.core.background import UNUSED_SECONDS, seconds_unused
 from job_copilot.core.notification import notify
 from job_copilot.core.phone_messages import Kind, PhoneMessage
 
 YES_NO = ("yes", "no")
+ANSWERED = "answered"  # the reply once all that was open in a form is answered
 POLL_SECONDS = 0.2
 # After this long without a question, the user has probably turned to something else.
 AWAY_SECONDS = 20
@@ -39,6 +41,12 @@ class Console(Protocol):
 
     def check(self) -> None:
         """Raises if the user asked to stop."""
+
+    def show_fields(self, fields: list[dict[str, Any]]) -> None:
+        """Questions of a form that can be answered here, as part of the open question."""
+
+    def typed(self) -> dict[int, str] | None:
+        """What the user typed for some of them, once."""
 
     def tell(self, message: PhoneMessage) -> None:
         """Something worth knowing on the phone, which needs no answer."""
@@ -70,6 +78,11 @@ class Terminal:
         print()  # the reader goes on waiting, for the answer to the next question
 
     def check(self) -> None: ...
+
+    def show_fields(self, fields: list[dict[str, Any]]) -> None: ...  # the browser is beside it
+
+    def typed(self) -> dict[int, str] | None:
+        return None
 
     def tell(self, message: PhoneMessage) -> None: ...  # whoever reads the terminal is there
 
@@ -130,19 +143,28 @@ def ask_user(
     urgent: bool = False,
     kind: Kind = Kind.QUESTION,
     job: str = "",
+    fields: OpenFields | None = None,
 ) -> str:
     """Ask while keeping the browser responsive. `page` is None if it is closed.
 
     `notice` looks at the page again and again. Once it returns an answer, nobody has to give one.
     If the user seems to be away, or it is `urgent`, Windows shows them a message too.
+    `fields` are what a form still asks. They can be answered in the dashboard as well.
     """
     must_call = urgent or time.monotonic() - _last_answer[-1] > AWAY_SECONDS
     console().ask(question, choices, kind, job)
+    if fields:
+        console().show_fields(fields.shown())
     try:
         while (reply := console().reply()) is None:
             if notice and (noticed := notice()) is not None:
                 console().withdraw()
                 return noticed
+            if fields and (typed := console().typed()) is not None:
+                if fields.enter(typed):
+                    console().withdraw()
+                    return ANSWERED
+                console().show_fields(fields.shown())
             if must_call:  # not if there was an answer at once, as at night
                 must_call = False
                 call_user(page, question)

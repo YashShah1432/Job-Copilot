@@ -195,4 +195,4 @@ def test_a_new_route_is_opened_to_phones_on_purpose() -> None:
     routes = [route for route in router.routes if isinstance(route, APIRoute)]
     writes = [route.path for route in routes if (route.methods or set()) - {"GET"}]
     assert not [path for path in writes if re.search("key|login|gmail|phone|password", path)]
-    assert len(writes) == 26
+    assert len(writes) == 27

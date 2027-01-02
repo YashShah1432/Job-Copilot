@@ -9,7 +9,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from datetime import time as clock
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import httpx2
 import segno
@@ -139,6 +139,11 @@ class Start(BaseModel):
 class Answer(BaseModel):
     question: int
     answer: str = ""
+
+
+class TypedFields(BaseModel):
+    question: int
+    answers: dict[int, Annotated[str, Field(max_length=10_000)]]
 
 
 class Decision(BaseModel):
@@ -433,6 +438,14 @@ def start_run(request: Request, start: Start) -> dict[str, Any]:
 @router.post("/run/answer")
 def answer_question(request: Request, answer: Answer) -> dict[str, Any]:
     if not _runner(request).answer(answer.question, answer.answer):
+        raise HTTPException(409, "That question is no longer open.")
+    return _runner(request).snapshot()
+
+
+@router.post("/run/fields")
+def fill_fields(request: Request, typed: TypedFields) -> dict[str, Any]:
+    """Answers for the form in the laptop's browser. They are typed in there, never sent."""
+    if not _runner(request).fill(typed.question, typed.answers):
         raise HTTPException(409, "That question is no longer open.")
     return _runner(request).snapshot()
 

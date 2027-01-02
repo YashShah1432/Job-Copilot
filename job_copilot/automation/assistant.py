@@ -53,7 +53,8 @@ from job_copilot.automation.notices import (
     is_loading,
     wait_for_notices,
 )
-from job_copilot.core.answers import AnswerBook, is_unhelpful
+from job_copilot.automation.open_fields import unanswered
+from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import find_application_email
 from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
 from job_copilot.core.text import normalise, without_accents
@@ -121,6 +122,8 @@ class Report:
     # Notices how the application ended meanwhile.
     watch: Watch | None = None
     company: str = ""
+    # Set if the user answered what was left in the dashboard, so that the form can go on.
+    was_answered: bool = False
 
 
 type Ask = Callable[[Page, Report], None]
@@ -259,6 +262,8 @@ def fill_open_form(
             report = Report(RunState.PAUSED_NEXT_STEP, result.filled, result.left, step.is_done)
             step.show(ask, report, book, company)
             moved_on = step.is_done()
+            if report.was_answered and not moved_on:
+                continue
         if not moved_on:
             moved_on = _review(page, result.filled, ask, book, company)
         if not moved_on:
@@ -310,7 +315,7 @@ def _review(page: Page, filled: list[Field], ask: Ask, book: AnswerBook, company
             return is_new and has_form(page) and not find_problem(page)
         return False
 
-    left = [f for f in fields if not f.value and (f.required or not is_unhelpful(f.question))]
+    left = unanswered(page)
     report = Report(RunState.PAUSED_REVIEW, filled, left, is_done)
     watch = Watch(page)
     _show(ask, page, report, watch)

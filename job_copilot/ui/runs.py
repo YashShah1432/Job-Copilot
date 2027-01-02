@@ -33,6 +33,10 @@ _BUTTONS = [
     (r"^PAUSED_LOGIN$", "The site asks you to log in."),
     (r"^PAUSED_BLOCKED$", "The site is limiting visits."),
     (r"^PAUSED_UNKNOWN_FIELD$", "Some answers are needed from you."),
+    (
+        r"^Your answers are needed in the browser window\.$",
+        "Some answers are needed from you. Type them here or in the browser window.",
+    ),
     (r"^PAUSED_NEXT_STEP$", "This page is ready for the next step."),
     (r"^PAUSED_REVIEW$", "The form is ready for you to check."),
     (r"^Stopped: [A-Z_]+\. ", "Stopped. "),
@@ -69,6 +73,7 @@ class Runner:
         self._question: dict[str, Any] | None = None
         self._questions = 0
         self._answer: str | None = None
+        self._typed: dict[int, str] | None = None  # for the fields of the open question
         self._task = ""
 
     def start(self, task: str, work: Callable[[], int]) -> None:
@@ -123,7 +128,7 @@ class Runner:
         self.check()
         with self._lock:
             self._questions += 1
-            self._answer = None
+            self._answer = self._typed = None
             text = _for_dashboard(question).strip()
             self._question = {
                 "id": self._questions,
@@ -131,8 +136,35 @@ class Runner:
                 "choices": list(choices),
                 "kind": kind,
                 "job": job,
+                "fields": [],  # of a form, which can be answered here
+                "round": 0,  # counts how often they changed
+                "is_entering": False,
             }
             self._asked_at = time.monotonic()
+
+    def show_fields(self, fields: list[dict[str, Any]]) -> None:
+        with self._lock:
+            if self._question:
+                count = self._question["round"] + 1
+                news = {"fields": fields, "round": count, "is_entering": False}
+                self._question = self._question | news
+
+    def fill(self, question_id: int, answers: dict[int, str]) -> bool:
+        """Have these typed into the form. Returns False if that question is no longer open."""
+        with self._lock:
+            question = self._question
+            if question is None or question["id"] != question_id or question["is_entering"]:
+                return False
+            if not answers or max(answers) >= len(question["fields"]) or min(answers) < 0:
+                return False
+            self._question = question | {"is_entering": True, "round": question["round"] + 1}
+            self._typed = answers
+            return True
+
+    def typed(self) -> dict[int, str] | None:
+        with self._lock:
+            typed, self._typed = self._typed, None
+            return typed
 
     def reply(self) -> str | None:
         self.check()
@@ -157,7 +189,10 @@ class Runner:
         title = _TITLES[question["kind"]]
         if question["job"]:
             title = f"{title}: {question['job']}"
-        self.tell(PhoneMessage(question["kind"], title, question["text"], tag=OPEN_QUESTION))
+        text = question["text"]
+        if names := [f["question"] for f in question["fields"] if f["required"]]:
+            text = f"Still to answer: {', '.join(names)}"
+        self.tell(PhoneMessage(question["kind"], title, text, tag=OPEN_QUESTION))
 
     def withdraw(self) -> None:
         with self._lock:

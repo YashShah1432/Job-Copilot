@@ -24,6 +24,11 @@ class Listener:
 
     def tell(self, message: object) -> None: ...
 
+    def show_fields(self, fields: object) -> None: ...
+
+    def typed(self) -> dict[int, str] | None:
+        return None
+
     def reply(self) -> str | None:
         return None
 

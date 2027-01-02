@@ -13,6 +13,7 @@ from pydantic import SecretStr
 
 from job_copilot import apply_commands, browser_commands, prepare_commands, search_commands
 from job_copilot.ai.client import AiSettings
+from job_copilot.automation.open_fields import OpenFields
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.phone_messages import Kind
 from job_copilot.core.requirements import AnyOfSkills, Requirements
@@ -34,6 +35,7 @@ class User:
         self.replies: dict[str, Reply] = {}
         self.asked: list[str] = []
         self.about: list[tuple[Kind, str]] = []
+        self.fields: OpenFields | None = None  # what the open question lets the user answer
         self.notice: Callable[[], str | None] | None = None  # of the question that is open
 
     def __call__(
@@ -46,9 +48,11 @@ class User:
         urgent: bool = False,
         kind: Kind = Kind.QUESTION,
         job: str = "",
+        fields: OpenFields | None = None,
     ) -> str:
         self.asked.append(question)
         self.about.append((kind, job))
+        self.fields = fields
         self.notice = notice
         for part, reply in self.replies.items():
             if part in question:

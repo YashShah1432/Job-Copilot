@@ -213,6 +213,12 @@ label b, .label { display: block; margin-bottom: .35rem; font-weight: 600; }
 .latest::before { content: ""; flex: none; width: .65rem; height: .65rem; border-radius: 50%; background: var(--sun); box-shadow: 0 0 .8rem var(--sun); }
 .ask { padding: clamp(1.4rem, 2vw, 2.4rem); display: grid; gap: 1.4rem; --glass: color-mix(in srgb, var(--sun-2) 16%, color-mix(in srgb, var(--solid) 78%, transparent)); }
 .ask::before { padding: 2px; background: conic-gradient(from var(--turn), var(--sun), var(--line) 25%, var(--sun-2) 50%, var(--line) 75%, var(--sun)); }
+.open-fields { gap: 1.1rem; }
+.open-fields[hidden] { display: none; }
+.open-field { display: grid; gap: .45rem; min-width: 0; }
+.open-field > * { min-width: 0; max-width: 46rem; overflow-wrap: anywhere; }
+.open-field > label b { display: inline; }
+.open-field .pills { display: flex; flex-wrap: wrap; gap: .5rem; }
 .question { font-size: 1.5rem; font-weight: 550; line-height: 1.4; letter-spacing: -.01em; white-space: pre-line; overflow-wrap: anywhere; text-wrap: pretty; }
 .log { max-height: 19rem; margin: .6rem 0 0; padding: 1rem 1.2rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   font: .875rem/1.65 "Cascadia Code", Consolas, monospace; border-radius: 1.1rem; color: var(--ink); background: var(--well); border: 1px solid var(--line); }

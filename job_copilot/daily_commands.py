@@ -7,6 +7,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 from job_copilot.console import say, use_console
 from job_copilot.core.application_email import EmailError, load_gmail_account
@@ -53,6 +54,11 @@ class Unattended:
     def withdraw(self) -> None: ...
 
     def check(self) -> None: ...
+
+    def show_fields(self, fields: list[dict[str, Any]]) -> None: ...
+
+    def typed(self) -> dict[int, str] | None:
+        return None
 
     def tell(self, message: PhoneMessage) -> None:
         # Read anew each time: a phone can be connected or removed at any moment.
