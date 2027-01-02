@@ -10,7 +10,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
-from job_copilot.packaged import NO_WINDOW, is_packaged
+from job_copilot.packaged import NO_WINDOW, own_command
 
 TASK_NAME = "JobCopilot daily search"
 _SPACE = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
@@ -80,7 +80,7 @@ def schedule(at: time) -> None:
     """Run the daily search at this time from now on."""
     if sys.platform != "win32":
         raise ScheduleError("The daily search works on Windows only.")
-    program, arguments, folder = _command()
+    program, arguments, folder = own_command("--daily")
     task = _TASK.format(
         start=_next(at, datetime.now()).isoformat(timespec="seconds"),
         command=escape(str(program)),
@@ -108,16 +108,6 @@ def _next(at: time, now: datetime) -> datetime:
     """A start in the past could count as missed, and Windows would make up for it at once."""
     today = datetime.combine(now.date(), at)
     return today if today > now else today + timedelta(days=1)
-
-
-def _command() -> tuple[Path, str, Path]:
-    program = Path(sys.executable)
-    if is_packaged():
-        return program, "--daily", program.parent
-    # Python without a terminal window.
-    silent = program.with_name("pythonw.exe")
-    project = Path(__file__).resolve().parents[2]
-    return silent if silent.exists() else program, "-P -m job_copilot.main --daily", project
 
 
 def _schtasks(*arguments: str) -> subprocess.CompletedProcess[str]:

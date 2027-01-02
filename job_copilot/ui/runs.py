@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from job_copilot.console import use_console
+from job_copilot.core.background import stay_awake
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.run_lock import RunLock
 from job_copilot.packaged import LOG_NAME, is_packaged
@@ -141,6 +142,7 @@ class Runner:
             self._first += extra
 
     def _work(self, work: Callable[[], int], lock: RunLock) -> None:
+        stay_awake()  # until this thread ends
         try:
             with use_console(self):
                 work()

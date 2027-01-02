@@ -26,6 +26,7 @@ from job_copilot.console import ask_user, say
 from job_copilot.core import health
 from job_copilot.core.ai_models import AiTask, load_choices
 from job_copilot.core.answers import AnswerBook
+from job_copilot.core.background import Background, load_background
 from job_copilot.core.company_boards import BoardError, FoundBoard
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.documents import (
@@ -964,6 +965,7 @@ def test_every_page_works_in_a_browser(address: tuple[str, Runner], browser: Bro
         "costs": "Day by day",
         "answers": "No answers yet",
         "accounts": "Which model does what",
+        "phone": "While the window is closed",
         "settings": "Changes apply after saving.",
     }
     for name, text in ({"resume": "Please check"} | texts).items():
@@ -1040,7 +1042,17 @@ def test_the_page_uses_the_whole_window(
     url, _ = address
     page = browser.new_page(viewport={"width": size[0], "height": size[1]})
     page.goto(f"{url}/?token=launch")
-    for name in ("today", "jobs", "insights", "costs", "resume", "answers", "accounts", "settings"):
+    for name in (
+        "today",
+        "jobs",
+        "insights",
+        "costs",
+        "resume",
+        "answers",
+        "accounts",
+        "phone",
+        "settings",
+    ):
         page.goto(f"{url}/#{name}")
         expect(page.locator("main h1")).to_be_visible()
         expect(page.locator("main[aria-busy]")).to_have_count(0)
@@ -1056,6 +1068,24 @@ def test_the_page_uses_the_whole_window(
             "() => Math.abs(document.querySelector('.jobs').getBoundingClientRect().bottom"
             " - innerHeight) < 60"
         )
+    page.close()
+
+
+def test_what_goes_on_without_the_window_is_chosen_on_the_page(
+    address: tuple[str, Runner], browser: Browser, data_dir: Path
+) -> None:
+    url, _ = address
+    page = browser.new_page()
+    page.goto(f"{url}/?token=launch")
+    page.goto(f"{url}/#phone")
+    page.get_by_text("Keep this laptop awake while it is plugged in").click()
+    expect(page.get_by_label("Keep this laptop awake while it is plugged in")).to_be_checked()
+    page.get_by_text("Keep JobCopilot running when I close the window").click()
+    expect(page.get_by_label("Keep JobCopilot running when I close")).not_to_be_checked()
+    expect(page.locator("[name=stays]")).to_be_focused()
+    assert load_background(data_dir) == Background(stays=False, keeps_awake=True)
+    page.get_by_role("button", name="End JobCopilot").click()
+    expect(page.get_by_role("heading", name="JobCopilot has ended")).to_be_visible()
     page.close()
 
 

@@ -18,6 +18,17 @@ def is_packaged() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def own_command(option: str) -> tuple[Path, str, Path]:
+    """Program, arguments and folder with which Windows can start JobCopilot by itself."""
+    program = Path(sys.executable)
+    if is_packaged():
+        return program, option, program.parent
+    # Python without a terminal window.
+    silent = program.with_name("pythonw.exe")
+    project = Path(__file__).resolve().parents[1]
+    return silent if silent.exists() else program, f"-P -m job_copilot.main {option}", project
+
+
 def prepare(data_dir: Path) -> None:
     """Call this first. Problems go to a file, since there is no terminal to show them."""
     for name in ("stdout", "stderr"):

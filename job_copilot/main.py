@@ -83,6 +83,11 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
         help="connect Gmail, for drafts and to look for answers",
     )
     mode.add_argument("--practice", action="store_true", help="try the form filler safely")
+    mode.add_argument(
+        "--background",
+        action="store_true",
+        help="start near the clock, without a window; what Windows starts",
+    )
     parser.add_argument(
         "--resume-file", metavar="PDF", help="resume to attach, for --fill and --practice"
     )
@@ -124,7 +129,7 @@ def launch_app(argv: Sequence[str] | None = None) -> int:
 
     if not (get_user_data_dir() / DATABASE_NAME).exists():
         commands.initialise()
-    return serve()
+    return serve(in_background=args.background)
 
 
 def _browser_work(args: argparse.Namespace) -> Callable[[], int] | None:

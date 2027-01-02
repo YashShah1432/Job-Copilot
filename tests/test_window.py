@@ -50,9 +50,11 @@ class FakeLibrary:
         self.options = options
         assert "confirm_close" not in options  # the window closes at once
         names = ("minimized", "restored", "maximized", "before_show")
+        self.log += ["hidden"] if options["hidden"] else []
         self.window = SimpleNamespace(
             events=SimpleNamespace(**{name: Event() for name in names}),
             native=None,
+            show=lambda: self.log.append("shown"),
             restore=lambda: self.log.append("restored"),
             maximize=lambda: self.log.append("maximized"),
             destroy=self.closed.set,

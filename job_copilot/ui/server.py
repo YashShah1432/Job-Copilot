@@ -26,7 +26,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from job_copilot import __version__
 from job_copilot.console import say
+from job_copilot.core.background import Waker, load_background, save_background
 from job_copilot.core.health import HealthReport, code_state, run_health_checks
+from job_copilot.core.notification import notify
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.settings import Config, load_settings
 from job_copilot.packaged import is_packaged, show_message
@@ -65,6 +67,8 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.launch_token = launch_token
     app.state.show = lambda: False
     app.state.paint = lambda look: None
+    app.state.end = lambda: None
+    app.state.waker = Waker(get_user_data_dir())
     app.state.is_closing = False
     session = secrets.token_urlsafe(32)
 
@@ -190,13 +194,28 @@ def _wait_until_ended() -> bool:
     return True
 
 
-def serve() -> int:
-    """Run the dashboard until the user closes its window, or stops it in the terminal."""
+def _tell_where_it_went() -> None:
+    """Once, or somebody would think that closing the window ended JobCopilot."""
+    data_dir = get_user_data_dir()
+    background = load_background(data_dir)
+    if background.was_told:
+        return
+    background.was_told = True
+    save_background(data_dir, background)
+    text = "It stays near the clock. Click its icon to open it, or right-click it to end it."
+    message = ("JobCopilot goes on without its window", text)
+    threading.Thread(target=notify, args=message, name="notify", daemon=True).start()
+
+
+def serve(*, in_background: bool = False) -> int:
+    """Run the dashboard until the user ends it, at first without its window if `in_background`."""
     if _is_taken():
         if not _is_running():
             return _give_up(
                 f"Another program uses port {PORT}, which JobCopilot needs. Close it and try again."
             )
+        if in_background:  # Windows started it, and nobody asked for a window
+            return 0
         state = _show_running()
         if state == "shown":
             say("JobCopilot is already open.")
@@ -228,7 +247,14 @@ def serve() -> int:
 
     address = f"http://{HOST}:{PORT}/?token={token}"
     if library:
-        window = Window(library, address, _look())
+        window = Window(
+            library,
+            address,
+            _look(),
+            stays=lambda: load_background(get_user_data_dir()).stays,
+            on_hidden=_tell_where_it_went,
+            hidden=in_background,
+        )
 
         def show() -> bool:
             window.show()
@@ -239,7 +265,7 @@ def serve() -> int:
             window.close()
 
         app.state.show, app.state.restart = show, restart_window
-        app.state.paint = window.paint
+        app.state.paint, app.state.end = window.paint, window.close
         return _serve_in_window(app, server, window, must_restart)
 
     say("The dashboard opens in your browser. Keep this window open, and press Ctrl+C to end it.")
@@ -248,7 +274,10 @@ def serve() -> int:
         must_restart.set()
         server.should_exit = True
 
-    app.state.restart = restart
+    def end() -> None:
+        server.should_exit = True
+
+    app.state.restart, app.state.end = restart, end
 
     def open_when_ready() -> None:
         while not server.started:
@@ -279,16 +308,19 @@ def _give_up(reason: str) -> int:
 def _serve_in_window(
     app: FastAPI, server: uvicorn.Server, window: Window, must_restart: threading.Event
 ) -> int:
-    say("JobCopilot opens in its own window. Close that window to end it.")
+    say("JobCopilot opens in its own window.")
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     while not server.started:
         thread.join(0.05)
         if not thread.is_alive():
             return 1
+    waker: Waker = app.state.waker
+    waker.start()
     try:
         window.run()
     finally:
+        waker.stop()
         app.state.is_closing = True
         # Lets a run close its browser and save the login first.
         runner: Runner = app.state.runner

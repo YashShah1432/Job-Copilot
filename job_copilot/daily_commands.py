@@ -10,6 +10,7 @@ from pathlib import Path
 
 from job_copilot.console import say, use_console
 from job_copilot.core.application_email import EmailError, load_gmail_account
+from job_copilot.core.background import stay_awake
 from job_copilot.core.database import utc_text
 from job_copilot.core.notification import notify
 from job_copilot.core.paths import get_user_data_dir
@@ -85,6 +86,7 @@ def run_daily() -> int:
     while True:
         try:
             with RunLock(data_dir):
+                stay_awake()
                 result = _search_and_prepare(data_dir)
             break
         except BusyError as error:

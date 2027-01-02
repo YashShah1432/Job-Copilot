@@ -1303,6 +1303,30 @@ async function settingsPage() {
   h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings")))));
 }
 
+async function phonePage() {
+  let background = await api("GET", "/background");
+  const away = h("section", { class: "card stack" });
+
+  function drawAway() {
+    const change = (name) => press(async (event) => {
+      try { background = await api("PUT", "/background", { ...background, [name]: event.currentTarget.checked }); } finally { drawAway(); }
+      away.querySelector(`[name=${name}]`).focus();
+    });
+    const choice = (name, label, hint) => h("div", {}, h("label", { class: "check" }, h("input", { type: "checkbox", name, checked: background[name], onchange: change(name) }), label), h("p", { class: "hint" }, hint));
+    fill(away, h("h2", {}, "While the window is closed"),
+      choice("stays", "Keep JobCopilot running when I close the window", "It goes on with its work and stays as an icon near the clock. Click the icon to open it, or right-click it to end it."),
+      choice("starts_with_windows", "Start JobCopilot with Windows", "It starts near the clock, without opening its window."),
+      choice("keeps_awake", "Keep this laptop awake while it is plugged in", "The screen may still go dark. During a run it stays awake anyway."),
+      h("details", {}, h("summary", {}, "If you close the lid"), h("p", { class: "soft" }, "Windows then puts the laptop to sleep, and nothing can go on. To change that, open Windows Settings, then System, Power & battery, and Lid, power & sleep button controls. Choose Do nothing for closing the lid while it is plugged in.")),
+      h("div", {}, button("End JobCopilot", async () => {
+        await api("POST", "/end");
+        fill(view, h("section", { class: "card empty" }, h("h2", {}, "JobCopilot has ended"), h("p", {}, "Start it again from its icon when you need it.")));
+      }, "quiet")));
+  }
+  drawAway();
+  fill(view, head("Phone", "What goes on while you are away from this laptop."), away);
+}
+
 /** After an update, the copy that is running still has the old code until it is started again. */
 async function showUpdate() {
   const response = await fetch("/api/update").catch(() => null);
@@ -1320,7 +1344,7 @@ async function showUpdate() {
   }));
 }
 
-const PAGES = { today: todayPage, jobs: jobsPage, insights: insightsPage, costs: costsPage, resume: resumePage, answers: answersPage, accounts: accountsPage, settings: settingsPage };
+const PAGES = { today: todayPage, jobs: jobsPage, insights: insightsPage, costs: costsPage, resume: resumePage, answers: answersPage, accounts: accountsPage, phone: phonePage, settings: settingsPage };
 let leave;
 let visit = 0;
 

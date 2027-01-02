@@ -13,7 +13,8 @@ Ashby and Keka.
 uv run job-copilot
 ```
 
-It opens in its own window. Close that window to end it. After an update, a bar at the top of the page
+It opens in its own window. When you close it, JobCopilot goes on and stays as an icon near the clock: click it to open
+the window, or right-click it to end JobCopilot. The Phone page has a switch for that. After an update, a bar at the top of the page
 offers to restart it.
 
 To start it without PowerShell, build it once as a Windows program (see [below](#windows-program)).

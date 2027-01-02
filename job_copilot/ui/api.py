@@ -2,6 +2,7 @@
 
 import contextlib
 import sqlite3
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import asdict
@@ -45,6 +46,12 @@ from job_copilot.core.answers import (
     saved_answers,
 )
 from job_copilot.core.application_email import EmailError, load_gmail_account
+from job_copilot.core.background import (
+    load_background,
+    save_background,
+    start_with_windows,
+    starts_with_windows,
+)
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError, month_costs
 from job_copilot.core.company_boards import SUGGESTIONS, BoardError, FoundBoard, find_boards
 from job_copilot.core.database import DATABASE_NAME, open_database, transaction
@@ -167,6 +174,12 @@ class ChosenLook(BaseModel):
 
 class DailyTime(BaseModel):
     time: clock | None
+
+
+class ChosenBackground(BaseModel):
+    stays: bool
+    keeps_awake: bool
+    starts_with_windows: bool
 
 
 class AiKey(BaseModel):
@@ -646,6 +659,40 @@ def set_daily(chosen: DailyTime) -> dict[str, Any]:
     else:
         schedule(chosen.time)
     return daily()
+
+
+@router.get("/background")
+def read_background() -> dict[str, bool]:
+    """What JobCopilot does without its window."""
+    background = load_background(get_user_data_dir())
+    return {
+        "stays": background.stays,
+        "keeps_awake": background.keeps_awake,
+        "starts_with_windows": starts_with_windows(),
+    }
+
+
+@router.put("/background")
+def write_background(chosen: ChosenBackground, request: Request) -> dict[str, bool]:
+    data_dir = get_user_data_dir()
+    background = load_background(data_dir)
+    if chosen.starts_with_windows != starts_with_windows():
+        start_with_windows(chosen.starts_with_windows)
+    if chosen.stays and not background.stays:
+        background.was_told = False
+    background.stays, background.keeps_awake = chosen.stays, chosen.keeps_awake
+    save_background(data_dir, background)
+    request.app.state.waker.look_again()
+    return read_background()
+
+
+@router.post("/end")
+def end(request: Request) -> dict[str, bool]:
+    """End JobCopilot for good, also if closing the window only hides it."""
+    if _runner(request).snapshot()["state"] != "IDLE":
+        raise HTTPException(409, "JobCopilot is still working. Stop that first, then end it.")
+    threading.Timer(0.3, request.app.state.end).start()  # once this answer is sent
+    return {"ending": True}
 
 
 @router.get("/companies")

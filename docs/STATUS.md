@@ -40,6 +40,8 @@ weekday there may be more, so count again before deciding:
 | Date | Decision | Why |
 | --- | --- | --- |
 | 2026-12-22 | SQLite is the source of truth; JSON/CSV are exports | Safe concurrent writes, real queries |
+| 2027-01-02 | The phone shows the same dashboard through the user's own Tailscale network; no cloud and no app from a store | One program and one database, so both always show the same; logins stay on the laptop |
+| 2027-01-02 | Closing the window hides it; JobCopilot goes on near the clock | User approved it; the phone needs it running |
 | 2026-12-31 | Cookies are accepted as the last resort, the location shared only with a site that demands it | User decision |
 | 2027-01-02 | Liquid glass only where things float above the page; tinted glass behind text | User wants the current look; clear glass is hard to read on |
 | 2027-01-01 | As few questions as possible; the user stops a run instead of agreeing to each job | User request |
@@ -197,6 +199,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **Phone, step 1a: JobCopilot goes on without its window.** An icon near the clock opens or ends it; it can start with
+  Windows, and it keeps the laptop awake during a run or while plugged in. The plan for the phone is in SPEC.md, section 10.
+- 2027-01-02: **Starting JobCopilot a second time no longer freezes its window.** Since the new top bar, bringing the window to the
+  front from another thread made both wait for each other for good.
 - 2027-01-02: **First application sent at Accenture**, and JobCopilot recognised its confirmation by itself. Two faults of
   that run: a name corrected in the second or third job was learned as an answer for other forms (dates from a calendar
   were not seen, so those jobs did not count as jobs), and the user was called while a step was still being saved under a
