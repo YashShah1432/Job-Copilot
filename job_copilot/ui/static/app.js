@@ -80,8 +80,8 @@ function drop(row, chosen) {
   let at;
   function move(slide = true) {
     const target = row.querySelector(chosen);
-    element.style.opacity = target ? 1 : 0;
-    if (!target) { at = undefined; return; }
+    element.style.opacity = target?.offsetWidth ? 1 : 0;
+    if (!target?.offsetWidth) { at = undefined; return; }
     const was = at;
     at = { left: target.offsetLeft, top: target.offsetTop, width: target.offsetWidth, height: target.offsetHeight };
     const place = ({ left, top, width, height }) => ({ transform: `translate(${left}px, ${top}px)`, width: `${width}px`, height: `${height}px` });
@@ -96,6 +96,7 @@ function drop(row, chosen) {
 let lensCount = 0;
 /** Bends what lies behind an element towards its rim, as thick glass does, with a little colour at the edge. */
 function bend(element, { rim = 20, pull = 46 } = {}) {
+  if (isPhone) return; // it would make scrolling stutter
   // Only Chromium bends what lies behind. Anything else keeps the frosted glass of the stylesheet.
   if (!navigator.userAgentData?.brands.some(({ brand }) => brand === "Chromium")) return;
   if (matchMedia("(prefers-reduced-transparency: reduce)").matches) return;
@@ -157,8 +158,12 @@ async function api(method, path, body) {
       headers: body && { "Content-Type": "application/json" },
     });
   } catch {
-    throw new Error("JobCopilot is not running. Start it again.");
+    throw new Error(isPhone ? "Your laptop does not answer. Is it on, and is Tailscale on here?" : "JobCopilot is not running. Start it again.");
   }
+  if (response.status === 401 && isPhone) { location.reload(); return new Promise(() => {}); } // it was removed on the laptop
+  // What this page changed itself is no news to it, unless the other device changed something too.
+  const changes = Number(response.headers.get("X-Changes") ?? NaN);
+  if (changes === run.changes + 1) run.changes = changes;
   if (response.ok) return response.json();
   const problem = await response.json().catch(() => ({}));
   throw new Error(typeof problem.detail === "string" ? problem.detail : "That did not work.");
@@ -166,6 +171,7 @@ async function api(method, path, body) {
 
 /** Inside this page, because links to new tabs open in a browser that may not be let in. */
 function showPdf(title, href) {
+  if (isPhone) { window.open(href, "_blank"); return; } // Chrome on a phone shows none inside a page
   const box = h("dialog", { class: "pdf", "aria-label": title, onclose: () => box.remove() },
     h("div", { class: "row spread" }, h("h2", {}, title), button("Close", () => box.close())),
     h("iframe", { src: `${href}#view=FitH`, title }));
@@ -183,6 +189,10 @@ function press(action) {
     if (button instanceof HTMLButtonElement) button.disabled = false;
   };
 }
+
+/** The server refuses these from a phone, so that a stolen one cannot change them. */
+const secret = (form) => isPhone ? h("p", { class: "hint" }, "For safety, this can only be changed on the laptop.") : form;
+const isNarrow = matchMedia("(max-width: 640px)");
 
 const button = (label, action, kind) => h("button", { type: "button", class: kind, onclick: press(action) }, label);
 const head = (title, text, ...actions) => h("div", { class: "head" },
@@ -210,7 +220,7 @@ function webLink(url) {
 
 // The run: one piece of work at a time, asked about every second while it is active.
 
-const run = { state: "IDLE", lines: [], next: 0, question: null, task: "", listeners: new Set() };
+const run = { state: "IDLE", lines: [], next: 0, question: null, task: "", changes: null, listeners: new Set() };
 
 let asked = Promise.resolve();
 /** One request at a time, so that no line is added twice. */
@@ -224,17 +234,55 @@ async function readRun() {
   const now = await api("GET", `/run?after=${run.next}`);
   if (now.first >= run.next) run.lines = []; // a new run
   run.lines.push(...now.lines);
+  const isNews = run.changes !== null && now.changes !== run.changes;
+  run.changes = now.changes;
   Object.assign(run, { state: now.state, next: now.next, question: now.question, task: now.task, stopping: now.stopping });
   const turn = document.getElementById("turn");
   turn.hidden = run.state !== "WAITING";
   document.body.dataset.run = run.state;
   document.title = run.state === "WAITING" ? "Your turn - JobCopilot" : "JobCopilot";
-  run.listeners.forEach((listener) => listener(was !== "IDLE" && run.state === "IDLE"));
+  const hasEnded = was !== "IDLE" && run.state === "IDLE";
+  run.listeners.forEach((listener) => listener(hasEnded));
+  if (isNews || hasEnded) renew().catch(() => {});
 }
 
+let missed = 0;
 async function follow() {
-  try { await refreshRun(); } catch { /* shown when the user does something */ }
-  setTimeout(follow, run.state === "IDLE" ? 3000 : 1000);
+  // A phone in the pocket asks nothing, which would empty its battery.
+  if (isPhone && document.hidden) await new Promise((shown) => document.addEventListener("visibilitychange", shown, { once: true }));
+  try {
+    await refreshRun();
+    missed = 0;
+  } catch { missed += 1; }
+  showConnection();
+  setTimeout(follow, missed ? 4000 : run.state === "IDLE" ? 3000 : 1000);
+}
+
+/** Says so if what the page shows may be old. */
+function showConnection() {
+  const box = document.getElementById("offline");
+  if (missed < 2) { box.hidden = true; return; }
+  if (!box.hidden) return;
+  const since = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  fill(box, h("p", {}, h("b", {}, isPhone ? "Your laptop does not answer. " : "JobCopilot does not answer. "),
+    isPhone ? `It may be asleep, off or without internet, or Tailscale is off. This page shows how it was at ${since}.` : "Start it again. This page shows how it was before."));
+  box.hidden = false;
+}
+
+// Laptop and phone show the same. What one of them changes, the other shows within seconds.
+
+let touched = false; // whether something was typed here that is not saved
+let renewPage; // how the open page gets its news without being built again
+async function renew() {
+  const box = document.getElementById("other");
+  if (view.ariaBusy === "true") return;
+  if (touched) {
+    fill(box, h("p", {}, "This was changed on your other device, or by JobCopilot."), button("Show the changes", () => draw({ quietly: true })));
+    box.hidden = false;
+    return;
+  }
+  if (renewPage) await renewPage(); else await draw({ quietly: true });
+  showLook((await api("GET", "/config")).look);
 }
 
 async function start(task, target = "") {
@@ -474,8 +522,7 @@ async function todayPage() {
     drawSide(); drawNews();
   };
   const update = async (ended) => {
-    if (ended) { await refresh(); drawSetup(); }
-    draw();
+    if (!ended) draw(); // the page gets its news then
   };
   // The daily search works outside this window, so look again when the user comes back.
   const lookAgain = async () => {
@@ -487,6 +534,7 @@ async function todayPage() {
   };
   drawSetup(); drawKinds(); drawSide(); drawNews(); draw();
   run.listeners.add(update);
+  renewPage = async () => { await refresh(); drawSetup(); drawKinds(); draw(); };
   window.addEventListener("focus", lookAgain);
   return () => { path.end(); run.listeners.delete(update); window.removeEventListener("focus", lookAgain); };
 }
@@ -520,10 +568,29 @@ async function jobsPage(chosen) {
   }, label)));
   const list = h("div", { class: "list" });
   const detail = h("section", { class: "detail", "aria-live": "polite" });
+  const back = h("button", { type: "button", class: "quiet back", onclick: () => history.back() }, "Back to the list");
+  const panes = h("div", { class: "jobs" }, h("div", { class: "card pane" }, list), h("div", { class: "card pane" }, back, detail));
+  let place = 0; // where the list was before a job covered it
+
+  /** On a phone there is room for one of them. The phone's own way back leads to the list too. */
+  function cover() {
+    if (!isNarrow.matches || panes.classList.contains("open")) return;
+    place = document.body.scrollTop;
+    history.pushState({ job: true }, "");
+    view.classList.add("covered-by-job");
+    panes.classList.add("open");
+    document.body.scrollTo(0, 0);
+  }
+  function uncover() {
+    if (!panes.classList.contains("open")) return;
+    view.classList.remove("covered-by-job");
+    panes.classList.remove("open");
+    document.body.scrollTo(0, place);
+  }
   fill(view, 
     head("Jobs", null, h("a", { class: "button", href: "/api/jobs/export", download: "jobs.csv" }, "Download as CSV")),
     h("div", { class: "row spread" }, tabs, h("div", { class: "find" }, search)),
-    h("div", { class: "jobs" }, h("div", { class: "card pane" }, list), h("div", { class: "card pane" }, detail)));
+    panes);
   const slide = drop(tabs, "[aria-pressed=true]");
 
   async function load() {
@@ -548,7 +615,7 @@ async function jobsPage(chosen) {
   }
 
   const item = (job) => h("button", {
-    type: "button", class: job.match ? "job matched" : "job", "data-id": job.id, "aria-current": String(job.id === current), onclick: press(() => show(job.id)),
+    type: "button", class: job.match ? "job matched" : "job", "data-id": job.id, "aria-current": String(job.id === current), onclick: press(async () => { await show(job.id); cover(); }),
   },
   job.match && dial(job.match),
   h("span", {}, h("b", {}, job.title || "Job without a title"),
@@ -582,6 +649,7 @@ async function jobsPage(chosen) {
       if (question && !confirm(question)) return;
       await api("POST", `/jobs/${id}/decision`, { decision });
       current = null;
+      if (panes.classList.contains("open")) history.back();
       await load();
     };
     const link = webLink(job.url);
@@ -676,7 +744,14 @@ async function jobsPage(chosen) {
 
   let typing;
   search.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { page = 1; load().catch((e) => toast(e.message, true)); }, 250); });
+  addEventListener("popstate", uncover);
+  renewPage = async () => {
+    const isOpen = panes.classList.contains("open");
+    await load();
+    if (current !== null) await show(current); else if (isOpen) history.back();
+  };
   await load();
+  return () => { removeEventListener("popstate", uncover); view.classList.remove("covered-by-job"); };
 }
 
 const KINDS = { ai: "AI jobs", data: "Data jobs", software: "Software jobs", other: "Other jobs" };
@@ -992,7 +1067,7 @@ function siteLoginCard(login, info) {
     h("div", { class: "row spread" }, h("h2", {}, "Login for job and company sites"),
       h("span", { class: `badge ${login.saved ? "" : "no"}` }, login.saved ? "Saved" : "Not saved")),
     h("p", { class: "soft" }, "JobCopilot types this wherever a site asks for a login, so you need not wait at the window. The password is encrypted on this computer and is not shown again."),
-    h("form", { class: "stack", onsubmit: press(async () => {
+    secret(h("form", { class: "stack", onsubmit: press(async () => {
       await api("PUT", "/site-login", { email: email.value, password: password.value || null, creates_accounts: creates.checked, asks_first: asks.checked });
       toast("Saved."); await accountsPage();
     }) },
@@ -1004,7 +1079,7 @@ function siteLoginCard(login, info) {
     h("p", { class: "hint" }, info.gmail ? "Codes that a site sends to your Gmail are read and typed in too." : "Connect Gmail below, so that JobCopilot can also read the codes that sites send you."),
     h("p", { class: "hint" }, "Do not use the password of your Gmail here. Whoever gets that one can open all your accounts."),
     h("div", { class: "row" }, h("button", { class: login.saved ? "" : "go" }, "Save login"),
-      login.saved && button("Forget it", async () => { await api("DELETE", "/site-login"); toast("Forgotten."); await accountsPage(); }, "quiet"))),
+      login.saved && button("Forget it", async () => { await api("DELETE", "/site-login"); toast("Forgotten."); await accountsPage(); }, "quiet")))),
     login.accounts.length > 0 && h("details", {}, h("summary", {}, `Used on ${plural(login.accounts.length, "site")}`),
       login.accounts.map((account) => h("p", { class: "small" }, h("b", {}, account.site), `, ${account.email}. ${states[account.state]}, ${ago(account.used_at)}.`))));
 }
@@ -1025,13 +1100,13 @@ async function accountsPage() {
       h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Gmail"),
         h("span", { class: `badge ${info.gmail ? "" : "no"}` }, info.gmail ? "Connected" : "Optional")),
       h("p", { class: "soft small" }, "Puts emails in your drafts, which you send. Also looks for answers: only emails that name a company you applied to are read, on this computer, and they stay unread. While a site waits for a code it sent you, the newest emails are looked at too."),
-      h("form", { class: "stack", onsubmit: press(async () => {
+      secret(h("form", { class: "stack", onsubmit: press(async () => {
         await api("POST", "/gmail", { password: password.value });
         toast("Gmail works."); await accountsPage();
       }) },
       h("label", {}, h("b", {}, "App password for ", info.email), password),
       h("p", { class: "hint" }, "16 letters from ", h("a", { href: "https://myaccount.google.com/apppasswords", target: "_blank", rel: "noopener noreferrer" }, "Google's app password page"), ". Not your normal password."),
-      h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect")))),
+      h("div", {}, h("button", {}, info.gmail ? "Replace" : "Connect"))))),
       aiCard(ai, info)]));
 }
 
@@ -1048,7 +1123,7 @@ function aiCard(ai, info) {
     return h("div", { class: "stack" },
       h("div", { class: "row spread" }, h("h3", {}, p.label),
         h("span", { class: `badge ${p.has_key ? "" : "no"}` }, p.has_key ? "Key saved" : "No key")),
-      h("form", { class: "stack", onsubmit: press(async () => {
+      secret(h("form", { class: "stack", onsubmit: press(async () => {
         const { cost } = await api("POST", `/ai/keys/${p.key}`, { key: key.value });
         toast(`The key works. Trying it cost $${cost.toFixed(5)}.`); await accountsPage();
       }) },
@@ -1060,7 +1135,7 @@ function aiCard(ai, info) {
         p.can_forget && button("Remove", async () => {
           if (!confirm(`Remove the ${p.label} key from JobCopilot?`)) return;
           await api("DELETE", `/ai/keys/${p.key}`); toast("Removed."); await accountsPage();
-        }, "quiet"))));
+        }, "quiet")))));
   };
   const work = (task) => {
     const [automatic] = task.automatic;
@@ -1304,8 +1379,25 @@ async function settingsPage() {
   h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings")))));
 }
 
+let offer = null; // Chrome's own question whether to put JobCopilot on the home screen
+addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); offer = event; if (location.hash === "#phone") draw({ quietly: true }); });
+addEventListener("appinstalled", () => { offer = null; });
+
+/** The page Phone, as the phone itself shows it. */
+async function thisPhonePage() {
+  const isInstalled = matchMedia("(display-mode: standalone)").matches;
+  const home = h("section", { class: "card stack" }, h("h2", {}, "On your home screen"),
+    isInstalled ? h("p", { class: "soft" }, "JobCopilot is on your home screen and opens like any other app.")
+      : offer ? h("p", { class: "soft" }, "JobCopilot then opens like any other app, without Chrome around it.")
+        : h("p", { class: "soft" }, "Open Chrome's menu (three dots), then choose Add to home screen. JobCopilot then opens like any other app."),
+    !isInstalled && offer && h("div", {}, button("Add to home screen", async () => { await offer.prompt(); offer = null; await draw({ quietly: true }); }, "go")));
+  fill(view, head("Phone", "This phone is connected to your laptop."), home,
+    h("section", { class: "card stack" }, h("h2", {}, "If you lose this phone"),
+      h("p", { class: "soft" }, "Open JobCopilot on your laptop, go to this same page and press Remove next to the phone. It is locked out at once.")));
+}
+
 async function phonePage() {
-  if (isPhone) { fill(view, head("Phone", "This phone is connected."), h("section", { class: "card stack" }, h("p", {}, "Phones are connected and removed on the laptop, on this same page."))); return undefined; }
+  if (isPhone) return thisPhonePage();
   let background = await api("GET", "/background");
   const away = h("section", { class: "card stack" });
 
@@ -1411,7 +1503,7 @@ function open() {
   return drawing;
 }
 
-async function draw() {
+async function draw({ quietly = false } = {}) {
   const [name, detail] = location.hash.slice(1).split("/");
   const page = PAGES[name] ? name : "today";
   leave?.();
@@ -1419,11 +1511,15 @@ async function draw() {
   document.querySelectorAll("nav a").forEach((link) => {
     if (link.hash === `#${page}`) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   });
+  document.getElementById("more").classList.toggle("here", !document.querySelector("nav [aria-current][data-main]"));
   slidePage();
   const row = document.querySelector("nav");
   row.scrollLeft = row.querySelector("[aria-current]").offsetLeft - row.clientWidth / 2; // only in a narrow window
-  arrive();
-  document.body.scrollTo(0, 0);
+  const place = document.body.scrollTop;
+  touched = false;
+  renewPage = undefined;
+  document.getElementById("other").hidden = true;
+  if (!quietly) { arrive(); document.body.scrollTo(0, 0); }
   showUpdate();
   view.setAttribute("aria-busy", "true");
   try {
@@ -1432,6 +1528,7 @@ async function draw() {
     fill(view, h("section", { class: "card empty" }, h("h2", {}, "This page could not be loaded"), h("p", {}, error.message), button("Try again", open)));
   }
   view.removeAttribute("aria-busy");
+  if (quietly) document.body.scrollTo(0, place);
 }
 
 /** The parts of a page come in one after the other, once. What is drawn again later stays in place. */
@@ -1449,7 +1546,7 @@ document.fonts.ready.then(() => slidePage(false));
 bend(document.getElementById("bar"));
 
 const look = document.getElementById("look");
-const showLook = (chosen) => { document.documentElement.dataset.look = chosen; look.setAttribute("aria-pressed", String(chosen === "day")); };
+const showLook = (chosen) => { document.documentElement.dataset.look = chosen; document.querySelector("meta[name=theme-color]").content = chosen === "day" ? "#dfeafa" : "#050b16"; look.setAttribute("aria-pressed", String(chosen === "day")); };
 showLook(document.documentElement.dataset.look);
 look.addEventListener("click", async () => {
   const chosen = document.documentElement.dataset.look === "day" ? "night" : "day";
@@ -1477,7 +1574,19 @@ addEventListener("pointermove", ({ clientX, clientY }) => {
 addEventListener("blur", () => document.body.classList.add("away"));
 addEventListener("focus", () => document.body.classList.remove("away"));
 
-addEventListener("hashchange", open);
+// On a phone, the bar at the bottom has room for four pages. The others are behind More.
+const menu = h("dialog", { id: "menu", "aria-label": "More pages", onclick: (event) => { if (event.target === menu || event.target.closest("a")) menu.close(); } },
+  h("div", { class: "pages" }, [...document.querySelectorAll("nav a:not([data-main])")].map((link) => link.cloneNode(true))),
+  button("Change between night and day", () => look.click(), "quiet"));
+document.body.append(menu);
+document.getElementById("more").addEventListener("click", () => {
+  menu.querySelectorAll("a").forEach((link) => { if (link.hash === (location.hash.split("/")[0] || "#today")) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current"); });
+  menu.showModal();
+});
+
+view.addEventListener("input", (event) => { if (event.target.type !== "search") touched = true; });
+addEventListener("hashchange", () => open());
 await refreshRun().catch(() => {});
 if (!visit) open(); // The user may have chosen a page already.
 follow();
+if (isPhone) navigator.serviceWorker?.register("/sw.js").catch(() => {});

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-look="night" data-device="phone">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050b16">
+<title>JobCopilot</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/offline.js" type="module"></script>
+</head>
+<body>
+<div id="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+<main id="view">
+  <section class="card stack">
+    <img src="/static/icon.svg" alt="" width="56" height="56">
+    <h1>Your laptop does not answer</h1>
+    <p class="soft">JobCopilot works on your laptop, and this phone only shows it. Check these:</p>
+    <ul class="steps">
+      <li>The laptop is on, not asleep, and has internet.</li>
+      <li>JobCopilot is running there: its icon is near the clock.</li>
+      <li>Tailscale is switched on here and there.</li>
+    </ul>
+    <div><button id="again" class="go" type="button">Try again</button></div>
+    <p id="state" class="hint" role="status">It opens by itself once the laptop is back.</p>
+  </section>
+</main>
+</body>
+</html>

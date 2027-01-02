@@ -745,6 +745,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `POST /api/jobs/{id}/standing`, `/reminder` | What the user heard; write a reminder, or `dismiss` it |
 | `GET, PUT /api/background`; `POST /api/end` | What goes on without the window; end JobCopilot, 409 during a run |
 | `GET /api/phones`; `PUT /api/phones/way`; `POST /api/phones/invite`; `DELETE /api/phones/{id}` | Connected phones; open the way through Tailscale; a code for one phone; remove one. Laptop only |
+| `GET /pair`, `GET /sw.js`, `GET /static/manifest.json` | The page that connects a phone; its offline page and home screen icon. Open to every device in the user's Tailscale network, and without any data |
 | `POST /api/pair` | A phone exchanges the code for its own cookie |
 | `GET /api/companies`; `POST /api/companies/find` | Suggested career pages; look one up by name or link |
 | `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |

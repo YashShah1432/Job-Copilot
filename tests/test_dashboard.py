@@ -3,16 +3,16 @@
 import json
 import re
 import socket
-import subprocess
 import threading
 import time
 import webbrowser
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from datetime import time as clock
 from pathlib import Path
+from queue import Queue
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -865,19 +865,26 @@ def test_restart_runs_the_new_program_in_the_same_window(
                 raise KeyboardInterrupt  # Ctrl+C reaches both, so wait for the new one to end
             return 5
 
+    ended: Queue[object] = Queue()
+
     def press_restart(link: str) -> None:
-        with httpx2.Client(headers={"Origin": link.partition("/?")[0]}, trust_env=False) as page:
-            page.get(link, follow_redirects=True)
-            page.post(f"{link.partition('/?')[0]}/api/restart").raise_for_status()
+        site = link.partition("/?")[0]
+        try:
+            with httpx2.Client(headers={"Origin": site}, trust_env=False, timeout=30) as page:
+                page.get(link, follow_redirects=True)
+                page.post(f"{site}/api/restart").raise_for_status()
+        except Exception as error:  # the server would go on for ever, and nobody would know why
+            ended.put(error)
 
     with closing(socket.socket()) as probe:
         probe.bind(("127.0.0.1", 0))
         monkeypatch.setattr(server, "PORT", probe.getsockname()[1])
-    monkeypatch.setattr(subprocess, "Popen", Program)
+    # Only for the server: Python itself starts a program when Windows is slow to tell its version.
+    monkeypatch.setattr(server, "subprocess", SimpleNamespace(Popen=Program))
     monkeypatch.setattr(webbrowser, "open", press_restart)
     # In a thread of its own, because the browser tests keep an event loop in this one.
-    with ThreadPoolExecutor() as pool:
-        assert pool.submit(server.serve).result(timeout=60) == 5
+    threading.Thread(target=lambda: ended.put(server.serve()), daemon=True).start()
+    assert ended.get(timeout=60) == 5
 
 
 def test_answers_can_be_changed_and_forgotten(client: TestClient, data_dir: Path) -> None:
@@ -1181,7 +1188,7 @@ def test_a_resume_is_shown_over_the_page(
     shown = page.get_by_role("dialog", name="Your general resume")
     expect(shown.frame_locator("iframe").get_by_text("the resume")).to_be_visible()
     shown.get_by_role("button", name="Close").click()
-    expect(page.locator("dialog")).to_have_count(0)
+    expect(page.locator("dialog.pdf")).to_have_count(0)
     page.close()
 
 

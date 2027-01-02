@@ -104,7 +104,7 @@ from job_copilot.core.tailscale import (
 )
 from job_copilot.core.vault import SessionVault, VaultError
 from job_copilot.core.verifier import JobVerifier, saved_verdict
-from job_copilot.daily_commands import last_result
+from job_copilot.daily_commands import RESULT_NAME, last_result
 from job_copilot.document_commands import save_letter_pdf, write_letter, write_sheet
 from job_copilot.prepare_commands import (
     check_jobs,
@@ -284,6 +284,20 @@ def _phones(request: Request) -> PhoneBook:
     return phones
 
 
+def _count_changes(request: Request) -> int:
+    """The daily search is a program of its own, so its report tells that something is new."""
+    state = request.app.state
+    try:
+        report = (get_user_data_dir() / RESULT_NAME).stat().st_mtime_ns
+    except OSError:
+        report = 0
+    if report != state.daily_report:
+        state.changes += state.daily_report is not None
+        state.daily_report = report
+    changes: int = state.changes
+    return changes
+
+
 def _runner(request: Request) -> Runner:
     runner: Runner = request.app.state.runner
     return runner
@@ -382,7 +396,8 @@ def restart(request: Request) -> dict[str, bool]:
 
 @router.get("/run")
 def run_state(request: Request, after: int = 0) -> dict[str, Any]:
-    return _runner(request).snapshot(after)
+    """`changes` counts what was saved, so that laptop and phone notice each other's changes."""
+    return _runner(request).snapshot(after) | {"changes": _count_changes(request)}
 
 
 @router.post("/run")

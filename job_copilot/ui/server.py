@@ -20,7 +20,7 @@ import httpx2
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
@@ -49,7 +49,9 @@ _KEPT_SECONDS = 400 * 24 * 3600  # Chrome keeps no cookie for longer. Each visit
 _LAPTOP_HOSTS = (HOST, "localhost")
 _OPEN = ("/", "/api/health", "/api/show")  # paths that work without the cookie
 # The same for a phone. Chrome asks for some of them without telling who it is.
-_OPEN_TO_PHONES = ("/", "/pair", "/api/pair")
+_OPEN_TO_PHONES = ("/", "/pair", "/api/pair", "/sw.js")
+# A run tells about itself, and the others only look something up.
+_CHANGE_NOTHING = ("/api/run", "/api/suggestions", "/api/companies", "/api/phones/invite")
 _STOP_SECONDS = 10
 _WAY_TRIES, _WAY_SECONDS = 20, 30  # Tailscale may start later than JobCopilot
 _HEADERS = {
@@ -81,6 +83,7 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.end = lambda: None
     app.state.waker = Waker(get_user_data_dir())
     app.state.is_closing = False
+    app.state.changes, app.state.daily_report = 0, None
     phones = app.state.phones = PhoneBook(get_user_data_dir())
     session = secrets.token_urlsafe(32)
 
@@ -112,6 +115,10 @@ def create_app(launch_token: str | None = None) -> FastAPI:
         else:
             request.state.known = known
             response = await call_next(request)
+            is_read = request.method in ("GET", "HEAD") or path.startswith(_CHANGE_NOTHING)
+            if not is_read and response.status_code < 400:
+                app.state.changes += 1
+                response.headers["X-Changes"] = str(app.state.changes)
         response.headers.update(_HEADERS)
         if request.url.path.endswith(".pdf"):
             # Shown in a frame of our own page. The PDF viewer needs what the policy forbids.
@@ -139,6 +146,11 @@ def create_app(launch_token: str | None = None) -> FastAPI:
         if not request.state.from_phone:
             return RedirectResponse("/", 303)
         return HTMLResponse((STATIC / "pair.html").read_text(encoding="utf-8"))
+
+    @app.get("/sw.js")
+    def phone_helper() -> Response:
+        """Shows a page on the phone while the laptop is away. It has to lie at the top."""
+        return FileResponse(STATIC / "sw.js", media_type="text/javascript")
 
     @app.post("/api/pair")
     def pair(wanted: Pairing, request: Request, response: Response) -> dict[str, str]:
