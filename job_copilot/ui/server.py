@@ -13,7 +13,7 @@ import webbrowser
 from collections.abc import Awaitable, Callable
 from contextlib import closing
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx2
@@ -30,7 +30,8 @@ from job_copilot.core.background import Waker, load_background, save_background
 from job_copilot.core.health import HealthReport, code_state, run_health_checks
 from job_copilot.core.notification import notify
 from job_copilot.core.paths import get_user_data_dir
-from job_copilot.core.phones import PhoneBook
+from job_copilot.core.phone_lock import LockError, PhoneLocks
+from job_copilot.core.phones import Phone, PhoneBook
 from job_copilot.core.settings import Config, load_settings
 from job_copilot.core.tailscale import TailscaleError, look, open_way
 from job_copilot.packaged import is_packaged, show_message
@@ -50,8 +51,9 @@ _LAPTOP_HOSTS = (HOST, "localhost")
 _OPEN = ("/", "/api/health", "/api/show")  # paths that work without the cookie
 # The same for a phone. Chrome asks for some of them without telling who it is.
 _OPEN_TO_PHONES = ("/", "/pair", "/api/pair", "/sw.js")
+_UNLOCK = "/api/unlock"  # all that a connected phone can do while it is locked
 # A run tells about itself, and the others only look something up.
-_CHANGE_NOTHING = ("/api/run", "/api/suggestions", "/api/companies", "/api/phones/invite")
+_CHANGE_NOTHING = (_UNLOCK, "/api/run", "/api/suggestions", "/api/companies", "/api/phones/invite")
 _STOP_SECONDS = 10
 _WAY_TRIES, _WAY_SECONDS = 20, 30  # Tailscale may start later than JobCopilot
 _HEADERS = {
@@ -85,6 +87,7 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.is_closing = False
     app.state.changes, app.state.daily_report = 0, None
     phones = app.state.phones = PhoneBook(get_user_data_dir())
+    locks = PhoneLocks()
     session = secrets.token_urlsafe(32)
 
     @app.middleware("http")
@@ -112,6 +115,10 @@ def create_app(launch_token: str | None = None) -> FastAPI:
             response: Response = JSONResponse({"detail": detail}, 401)
         elif request.method not in ("GET", "HEAD") and not _is_own_page(request):
             response = JSONResponse({"detail": "This request came from another page."}, 403)
+        elif (
+            phone and phone.has_lock and not (is_open or path == _UNLOCK or locks.is_open(phone.id))
+        ):
+            response = JSONResponse({"detail": "Unlock JobCopilot first."}, 423)
         else:
             request.state.known = known
             response = await call_next(request)
@@ -162,6 +169,49 @@ def create_app(launch_token: str | None = None) -> FastAPI:
         threading.Thread(target=notify, args=message, name="notify", daemon=True).start()
         return {"name": phone.name}
 
+    def this_phone(request: Request) -> Phone:
+        phone: Phone | None = request.state.phone
+        if phone is None:
+            raise HTTPException(403, "This can only be done on the phone.")
+        return phone
+
+    @app.get(_UNLOCK)
+    def ask_to_unlock(request: Request) -> dict[str, Any]:
+        """What the phone has to sign, with which key. Without a lock, `key_id` is empty."""
+        phone = this_phone(request)
+        return {"challenge": locks.challenge(phone.id), "key_id": phone.key_id, "host": phones.host}
+
+    @app.post(_UNLOCK)
+    def unlock(proof: Proof, request: Request) -> dict[str, bool]:
+        phone = this_phone(request)
+        if not phone.has_lock:
+            raise LockError("This phone has no lock.")
+        locks.unlock(
+            phone.id,
+            phones.host,
+            phone.public_key,
+            proof.client_data,
+            proof.device_data,
+            proof.signature,
+        )
+        return {"open": True}
+
+    @app.put("/api/phone-lock")
+    def add_lock(new: NewLock, request: Request) -> dict[str, bool]:
+        phone = this_phone(request)
+        if phone.has_lock:
+            raise LockError("This phone has a lock already. Remove it first.")
+        locks.check_new_key(phone.id, phones.host, new.public_key, new.client_data, new.device_data)
+        phones.set_lock(phone.id, new.key_id, new.public_key)
+        return {"has_lock": True}
+
+    @app.delete("/api/phone-lock")
+    def remove_lock(proof: Proof, request: Request) -> dict[str, bool]:
+        """Only for the owner, and not for somebody who picks up the phone while it is open."""
+        unlock(proof, request)
+        phones.set_lock(this_phone(request).id, "", "")
+        return {"has_lock": False}
+
     @app.get("/api/health")
     def health() -> HealthReport:
         return run_health_checks()
@@ -195,6 +245,21 @@ def create_app(launch_token: str | None = None) -> FastAPI:
 class Pairing(BaseModel):
     code: str = Field(max_length=100)
     name: str = Field(max_length=200)
+
+
+class Proof(BaseModel):
+    """That the phone recognised its owner just now."""
+
+    client_data: str = Field(max_length=4000)
+    device_data: str = Field(max_length=4000)
+    signature: str = Field(max_length=1000)
+
+
+class NewLock(BaseModel):
+    key_id: str = Field(min_length=1, max_length=1000)
+    public_key: str = Field(min_length=1, max_length=1000)
+    client_data: str = Field(max_length=4000)
+    device_data: str = Field(max_length=4000)
 
 
 def _remember_phone(response: Response, secret: str) -> None:

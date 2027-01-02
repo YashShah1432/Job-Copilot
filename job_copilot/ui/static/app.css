@@ -428,6 +428,9 @@ details[open] > .stack { margin-top: .75rem; }
 #menu a { display: flex; align-items: center; gap: .8rem; min-height: 3.4rem; padding: 0 1.1rem; border-radius: 1.15rem; color: var(--ink); font-weight: 550; text-decoration: none; background: var(--part-of); box-shadow: inset 0 0 0 1px var(--line); }
 #menu a[aria-current] { background: var(--ice-tint); box-shadow: inset 0 0 0 1.5px var(--ice); }
 #menu svg { width: 1.35rem; height: 1.35rem; fill: none; stroke: var(--ice); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#locked { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: 2rem; color: inherit; background: var(--solid); }
+#locked[open] { display: grid; place-content: center; justify-items: center; gap: 1.1rem; text-align: center; }
+#locked button { min-width: 12rem; } #locked .doubt { min-height: 1.5em; }
 /* A phone: no costly movement, which would empty its battery. */
 [data-device=phone] #sky i { animation: none; }
 /* Fingers need more room than a mouse. */

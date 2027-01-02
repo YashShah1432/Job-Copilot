@@ -71,6 +71,7 @@ from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.match_score import Match, best_first, match, needs_in_short
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.phone_lock import LockError
 from job_copilot.core.phones import CODE_SECONDS, PairingError, PhoneBook
 from job_copilot.core.places import indian_cities
 from job_copilot.core.replies import ReplyKind, ReplyStore
@@ -748,7 +749,9 @@ def read_phones(request: Request) -> dict[str, Any]:
         "name": way.host,
         "host": phones.host,
         "phones": [
-            phone.model_dump(mode="json", exclude={"secret_hash"}) for phone in phones.all()
+            phone.model_dump(mode="json", include={"id", "name", "paired_at", "seen_at"})
+            | {"has_lock": phone.has_lock}
+            for phone in phones.all()
         ],
     }
 
@@ -1032,6 +1035,7 @@ SHOWN_ERRORS = (
     EmailError,
     LatexError,
     PairingError,
+    LockError,
     ScheduleError,
     TailscaleError,
     VaultError,

@@ -161,6 +161,7 @@ async function api(method, path, body) {
     throw new Error(isPhone ? "Your laptop does not answer. Is it on, and is Tailscale on here?" : "JobCopilot is not running. Start it again.");
   }
   if (response.status === 401 && isPhone) { location.reload(); return new Promise(() => {}); } // it was removed on the laptop
+  if (response.status === 423) { await unlock(); return api(method, path, body); }
   // What this page changed itself is no news to it, unless the other device changed something too.
   const changes = Number(response.headers.get("X-Changes") ?? NaN);
   if (changes === run.changes + 1) run.changes = changes;
@@ -1379,19 +1380,85 @@ async function settingsPage() {
   h("div", { class: "save" }, h("span", {}, "Changes apply after saving."), h("button", { class: "go" }, "Save settings")))));
 }
 
+// The lock on the phone: fingerprint, face or the phone's own screen lock. The laptop checks it.
+const toText = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const toBytes = (text) => Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (letter) => letter.charCodeAt(0));
+
+/** Lets the phone recognise its owner. Returns the proof of it for the laptop. */
+async function recognise() {
+  const asked = await api("GET", "/unlock");
+  const { response } = await navigator.credentials.get({ publicKey: {
+    challenge: toBytes(asked.challenge), rpId: asked.host, userVerification: "required", timeout: 60000,
+    allowCredentials: [{ type: "public-key", id: toBytes(asked.key_id), transports: ["internal"] }],
+  } });
+  return { client_data: toText(response.clientDataJSON), device_data: toText(response.authenticatorData), signature: toText(response.signature) };
+}
+
+async function addLock() {
+  const asked = await api("GET", "/unlock");
+  const made = await navigator.credentials.create({ publicKey: {
+    challenge: toBytes(asked.challenge), rp: { id: asked.host, name: "JobCopilot" }, timeout: 60000, attestation: "none",
+    user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "JobCopilot", displayName: "JobCopilot" },
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "discouraged", userVerification: "required" },
+  } });
+  const { response } = made;
+  await api("PUT", "/phone-lock", { key_id: toText(made.rawId), public_key: toText(response.getPublicKey()), client_data: toText(response.clientDataJSON), device_data: toText(response.getAuthenticatorData()) });
+}
+
+/** What went wrong, in words. Chrome only says that it was "not allowed". */
+const lockProblem = (error) => error.name === "NotAllowedError" ? "You were not recognised. Try again." : error.message;
+
+let unlocking = null; // several requests may need it at once, but it is asked for once
+const unlock = () => (unlocking ??= new Promise((opened) => {
+  const problem = h("p", { class: "doubt", role: "alert" });
+  const box = h("dialog", { id: "locked", "aria-label": "JobCopilot is locked", oncancel: (event) => event.preventDefault() },
+    h("img", { src: "/static/icon.svg", alt: "", width: 64, height: 64 }), h("h2", {}, "JobCopilot is locked"),
+    h("button", { type: "button", class: "go", onclick: () => attempt() }, "Unlock"), problem);
+  let isBusy = false;
+  async function attempt() {
+    if (isBusy || document.hidden) return;
+    isBusy = true;
+    problem.textContent = "";
+    try {
+      await api("POST", "/unlock", await recognise());
+      box.remove();
+      unlocking = null;
+      opened();
+    } catch (error) { problem.textContent = lockProblem(error); } finally { isBusy = false; }
+  }
+  document.body.append(box);
+  box.showModal();
+  attempt();
+}));
+
 let offer = null; // Chrome's own question whether to put JobCopilot on the home screen
 addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); offer = event; if (location.hash === "#phone") draw({ quietly: true }); });
 addEventListener("appinstalled", () => { offer = null; });
 
 /** The page Phone, as the phone itself shows it. */
 async function thisPhonePage() {
+  const asked = await api("GET", "/unlock");
+  const canLock = await window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false);
+  const change = (work, told) => async () => {
+    try { await work(); } catch (error) { throw new Error(lockProblem(error)); }
+    toast(told);
+    await draw({ quietly: true });
+  };
+  const lock = h("section", { class: "card stack" }, h("div", { class: "row spread" }, h("h2", {}, "Lock"),
+    h("span", { class: `badge ${asked.key_id ? "" : "no"}` }, asked.key_id ? "On" : "Off")),
+  asked.key_id ? [h("p", { class: "soft" }, "JobCopilot asks for your fingerprint, your face or your screen lock when it was not used for 5 minutes."),
+    h("div", {}, button("Switch the lock off", change(async () => api("DELETE", "/phone-lock", await recognise()), "The lock is off."), "quiet"))]
+    : canLock ? [h("p", { class: "soft" }, "Ask for your fingerprint, your face or your screen lock before JobCopilot opens here. Your fingerprint stays in the phone."),
+      h("div", {}, button("Switch the lock on", change(addLock, "The lock is on."), "go"))]
+      : h("p", { class: "soft" }, "Set up a screen lock or a fingerprint in your phone's settings first. Then JobCopilot can use it too."));
   const isInstalled = matchMedia("(display-mode: standalone)").matches;
   const home = h("section", { class: "card stack" }, h("h2", {}, "On your home screen"),
     isInstalled ? h("p", { class: "soft" }, "JobCopilot is on your home screen and opens like any other app.")
       : offer ? h("p", { class: "soft" }, "JobCopilot then opens like any other app, without Chrome around it.")
         : h("p", { class: "soft" }, "Open Chrome's menu (three dots), then choose Add to home screen. JobCopilot then opens like any other app."),
     !isInstalled && offer && h("div", {}, button("Add to home screen", async () => { await offer.prompt(); offer = null; await draw({ quietly: true }); }, "go")));
-  fill(view, head("Phone", "This phone is connected to your laptop."), home,
+  fill(view, head("Phone", "This phone is connected to your laptop."), lock, home,
     h("section", { class: "card stack" }, h("h2", {}, "If you lose this phone"),
       h("p", { class: "soft" }, "Open JobCopilot on your laptop, go to this same page and press Remove next to the phone. It is locked out at once.")));
 }
@@ -1443,7 +1510,7 @@ async function phonePage() {
       h("div", {}, button(consent ? "I allowed it, go on" : "Let my phone reach this laptop", () => change(true), "go"))];
     return [
       phones.phones.length ? h("div", { class: "stack" }, phones.phones.map((phone) => h("div", { class: "site row spread" },
-        h("div", {}, h("b", {}, phone.name), h("span", { class: "soft small" }, `Connected ${ago(phone.paired_at)}, last used ${ago(phone.seen_at)}`)),
+        h("div", {}, h("b", {}, phone.name), h("span", { class: "soft small" }, `Connected ${ago(phone.paired_at)}, last used ${ago(phone.seen_at)}. ${phone.has_lock ? "Locked with fingerprint, face or screen lock." : "No lock of its own."}`)),
         button("Remove", async () => { phones = await api("DELETE", `/phones/${phone.id}`); toast(`${phone.name} can no longer open JobCopilot.`); drawWay(); }, "quiet"))))
         : h("p", {}, "The way is open. Now connect your phone."),
       code ? h("div", { class: "scan" }, h("img", { src: code.picture, alt: "Code to scan with the phone", width: 260, height: 260 }),

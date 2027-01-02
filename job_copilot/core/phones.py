@@ -35,6 +35,13 @@ class Phone(BaseModel):
     secret_hash: str
     paired_at: datetime
     seen_at: datetime
+    # The lock the user switched on: which key of the phone opens it, and its public half.
+    key_id: str = Field(default="", max_length=1000)
+    public_key: str = Field(default="", max_length=1000)
+
+    @property
+    def has_lock(self) -> bool:
+        return bool(self.public_key)
 
 
 class _File(BaseModel):
@@ -120,6 +127,15 @@ class PhoneBook:
                         self._save()
                     return phone.model_copy()
         return None
+
+    def set_lock(self, phone_id: str, key_id: str, public_key: str) -> None:
+        """Lock this phone with its own key, or no longer if both are empty."""
+        with self._lock:
+            phone = next((phone for phone in self._file.phones if phone.id == phone_id), None)
+            if phone is None:
+                raise KeyError(phone_id)
+            phone.key_id, phone.public_key = key_id, public_key
+            self._save()
 
     def remove(self, phone_id: str) -> None:
         """From now on it is a stranger again. Raises KeyError if there is none."""

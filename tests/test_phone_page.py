@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from playwright.sync_api import Browser, Page, expect
 
+from job_copilot.core import phone_lock
 from job_copilot.ui.server import create_app
 from tests.test_dashboard import data_dir  # noqa: F401 - fixture
 
@@ -260,3 +261,64 @@ def test_chrome_can_put_it_on_the_home_screen(
     problems = session.send("Page.getInstallabilityErrors")["installabilityErrors"]
     # A window that leaves nothing behind can install nothing. Nothing else may be wrong.
     assert [p["errorId"] for p in problems if p["errorId"] != "in-incognito"] == []
+
+
+@pytest.fixture
+def recognises(open_phone: Callable[..., Page]) -> tuple[Page, Callable[[bool], None]]:
+    """A phone with a fingerprint reader, and a way to say whether it knows the finger."""
+    page = open_phone()
+    session = page.context.new_cdp_session(page)
+    session.send("WebAuthn.enable")
+    reader = session.send(
+        "WebAuthn.addVirtualAuthenticator",
+        {
+            "options": {
+                "protocol": "ctap2",
+                "transport": "internal",
+                "hasUserVerification": True,
+                "isUserVerified": True,
+                "automaticPresenceSimulation": True,
+            }
+        },
+    )["authenticatorId"]
+
+    def know(finger: bool) -> None:
+        session.send(
+            "WebAuthn.setUserVerified", {"authenticatorId": reader, "isUserVerified": finger}
+        )
+
+    return page, know
+
+
+def test_the_phone_is_locked_with_a_fingerprint(
+    laptop: Laptop,
+    recognises: tuple[Page, Callable[[bool], None]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page, know = recognises
+    connect(laptop, page)
+    page.get_by_role("button", name="Switch the lock on").click()
+    expect(page.get_by_role("button", name="Switch the lock off")).to_be_visible()
+    [phone] = laptop.app.state.phones.all()
+    assert phone.has_lock
+
+    # Nobody used it for a while, and then a stranger picks it up.
+    know(False)
+    monkeypatch.setattr(phone_lock, "UNUSED_SECONDS", -1)
+    locked = page.get_by_role("dialog", name="JobCopilot is locked")
+    expect(locked).to_be_visible()
+    expect(locked).to_contain_text("You were not recognised")
+    monkeypatch.undo()
+    page.reload()
+    expect(locked).to_contain_text("You were not recognised")
+    expect(page.locator("main h1")).to_have_count(0)  # nothing of the page was sent
+    page.keyboard.press("Escape")
+    expect(locked).to_be_visible()
+
+    know(True)
+    locked.get_by_role("button", name="Unlock").click()
+    expect(locked).to_have_count(0)
+    expect(page.locator("main h1")).to_be_visible()
+    page.get_by_role("button", name="Switch the lock off").click()
+    expect(page.get_by_role("button", name="Switch the lock on")).to_be_visible()
+    assert not laptop.app.state.phones.all()[0].has_lock
