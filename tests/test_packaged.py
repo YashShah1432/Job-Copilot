@@ -33,7 +33,7 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 
 def test_it_starts_without_a_terminal(program: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "serve", lambda: say("Hello"))
+    monkeypatch.setattr(main, "serve", lambda *, in_background: say("Hello"))
     main.launch_app([])
     assert (program / "job_copilot.db").exists()
     assert os.environ["PLAYWRIGHT_BROWSERS_PATH"] == str(program / "local" / "ms-playwright")
