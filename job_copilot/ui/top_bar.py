@@ -151,7 +151,9 @@ class TopBar:
         ]
         controls.RemoveWindowSubclass.argtypes = [wintypes.HWND, _Handler, ctypes.c_size_t]
         controls.SetWindowSubclass(self._window, self._handler, 1, 0)
+        state = self._form.WindowState
         ctypes.windll.user32.SetWindowPos(self._window, 0, 0, 0, 0, 0, _FRAME_CHANGED)
+        self._form.WindowState = state  # a window not shown yet forgets that it is to be full
 
     def _on_message(
         self, window: int, message: int, first: int, second: int, _: int, __: int

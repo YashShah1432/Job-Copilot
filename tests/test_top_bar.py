@@ -65,3 +65,11 @@ def test_the_bar_has_the_look_of_the_page(form: Any) -> None:
     bar.paint("day")
     light = [part.BackColor.GetBrightness() for part in _parts(form)]
     assert max(dark) < 0.3 < 0.7 < min(light)
+
+
+def test_a_window_that_opens_full_still_does(form: Any) -> None:
+    full = importlib.import_module("System.Windows.Forms").FormWindowState.Maximized
+    assert form.Handle
+    form.WindowState = full
+    TopBar(form, "night")
+    assert form.WindowState == full
