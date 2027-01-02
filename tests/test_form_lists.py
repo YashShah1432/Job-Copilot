@@ -16,7 +16,7 @@ from job_copilot.automation.click_guard import (
     remove_entry,
     set_works_there,
 )
-from job_copilot.automation.form_filler import fill_form
+from job_copilot.automation.form_filler import add_missing_jobs, fill_form
 from job_copilot.automation.form_reader import read_form
 from job_copilot.automation.skill_fields import fill_skills, is_skills_field
 from job_copilot.core.answers import AnswerBook, is_unhelpful
@@ -216,6 +216,14 @@ function calendar(field) {
     const number = String(months.indexOf(month) + 1).padStart(2, '0');
     field.value = number + '/' + year; box.remove(); }));
 }
+// It searches the same list, and only counts what was typed with real keys.
+const OTHER = `<label>Please specify the name*<input class=named role=combobox
+  aria-autocomplete=list aria-expanded=false required></label>`;
+function keepName(field) {
+  if (!field) return;
+  field.addEventListener('input', () => { field.dataset.kept = ''; });
+  field.addEventListener('keyup', () => { field.dataset.kept = field.value; });
+}
 let n = 0;
 function add(title, company, from, to) {
   n++;
@@ -233,6 +241,7 @@ function add(title, company, from, to) {
   const get = s => box.querySelector(s);
   get(`#t${n}`).value = title; get(`#c${n}`).value = company;
   get(`#f${n}`).value = from; get(`#e${n}`).value = to;
+  if (company === 'Others') { get('.other').innerHTML = OTHER; keepName(get('.named')); }
   for (const button of box.querySelectorAll('[aria-label="Open calendar"]'))
     button.onclick = () => calendar(button.previousElementSibling);
   get('.now')?.addEventListener('change', e => { get('.to').hidden = e.target.checked; });
@@ -245,8 +254,8 @@ function add(title, company, from, to) {
       const option = list.appendChild(document.createElement('button'));
       option.type = 'button'; option.setAttribute('role', 'option'); option.textContent = name;
       option.onclick = () => { input.value = name; list.innerHTML = '';
-        get('.other').innerHTML = name === 'Others'
-          ? '<label>Please specify the name*<input class=named required></label>' : ''; };
+        get('.other').innerHTML = name === 'Others' ? OTHER : '';
+        keepName(get('.named')); };
     }
   }, 50));
 }
@@ -255,7 +264,8 @@ const more = document.getElementById('more');
 more.onclick = () => add('', '', '', '');
 // Off until all that is asked about the jobs is there.
 setInterval(() => { more.disabled = [...document.querySelectorAll('#jobs input[required]')]
-  .some(field => field.checkVisibility() && !field.value); }, 50);
+  .some(field => field.checkVisibility()
+    && !(field.matches('.named') ? field.dataset.kept : field.value)); }, 50);
 </script>"""
 
 
@@ -290,6 +300,8 @@ FIRST_ONE = ["AI Intern - Virtual", "Others", "Initech Academy", "12/2025", "02/
         "['', '', '', '']",
         # What Accenture's own reader made of the resume.
         "['Engineer', 'Acme Technologies India Pvt. Ltd.', '01/2026', '06/2026']",
+        # Saved there by a run that could not enter the name.
+        "['Software Intern', 'Others', '10/2026', '']",
     ],
 )
 def test_newest_job_is_filled_in_first(
@@ -300,6 +312,25 @@ def test_newest_job_is_filled_in_first(
     assert page.locator(".now").is_checked()
     assert _filled(page) == [NEWEST, BEFORE, FIRST_ONE]
     assert not [f.question for f in result.left if f.required]
+    assert page.evaluate("window.sent") == 0
+
+
+def test_further_jobs_follow_once_the_user_completed_the_first(
+    site: Callable[..., Page], db: sqlite3.Connection
+) -> None:
+    html = JOBS_FORM.replace("FIRST", "['', '', '', '']")
+    wanted = "<label>Team*<input id=team required></label><div id=jobs>"
+    html = html.replace("<div id=jobs>", wanted).replace("'#jobs input[", "'#team, #jobs input[")
+    page = site({URL: html})
+    book = AnswerBook(db, CONTACT, PROFILE, resume=WORKER)
+    fill_form(page, book, "Umbrella", None)
+    assert _filled(page) == [NEWEST]  # the button for more is still off
+    assert not add_missing_jobs(page, book)
+    page.fill("#team", "Sales")
+    page.wait_for_timeout(100)
+    assert add_missing_jobs(page, book)
+    assert _filled(page) == [NEWEST, BEFORE, FIRST_ONE]
+    assert not add_missing_jobs(page, book)
     assert page.evaluate("window.sent") == 0
 
 

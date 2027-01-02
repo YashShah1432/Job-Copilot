@@ -1,6 +1,7 @@
 """Fill in the answers that are known for certain and leave everything else blank."""
 
 import contextlib
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -19,11 +20,13 @@ from job_copilot.automation.click_guard import (
     submissions_blocked,
 )
 from job_copilot.automation.form_reader import Field, read_form
-from job_copilot.automation.history_fields import begin_jobs, fill_jobs, job_fields
+from job_copilot.automation.history_fields import begin_jobs, fill_jobs, job_fields, lacks_jobs
 from job_copilot.automation.skill_fields import fill_skills, is_skills_field
 from job_copilot.core.answers import AnswerBook, Unknown, is_closed, is_personal, is_unhelpful
 from job_copilot.core.ranges import NUMBER, fits
 from job_copilot.core.text import contains_phrase, normalise, without_accents
+
+_LOG = logging.getLogger("job_copilot.login_steps")
 
 ACTION_TIMEOUT_MS = 3000
 LIST_WAIT_SECONDS = 3
@@ -158,6 +161,9 @@ def _fill_lists(page: Page, book: AnswerBook) -> list[Field]:
         if done := fill_jobs(page, book.jobs):
             book.entered.add("jobs")
             filled += done
+            if lacks_jobs(page, book.jobs):
+                book.entered.add("jobs to add")
+                _LOG.info("the form took only some of %d jobs", len(book.jobs))
     if book.skills:
         for field in read_form(page):
             if field.question not in book.entered and is_skills_field(field):
@@ -166,6 +172,18 @@ def _fill_lists(page: Page, book: AnswerBook) -> list[Field]:
                     if fill_skills(page, field, book.skills):
                         filled.append(field)
     return filled
+
+
+def add_missing_jobs(page: Page, book: AnswerBook) -> bool:
+    """Add the jobs that the form did not take before the user completed the one above them."""
+    if "jobs to add" not in book.entered or not lacks_jobs(page, book.jobs):
+        return False
+    count = len(job_fields(read_form(page, with_locked=True)))
+    with submissions_blocked(page):
+        filled = fill_jobs(page, book.jobs, start=count)
+    if filled and not lacks_jobs(page, book.jobs):
+        book.entered.discard("jobs to add")
+    return bool(filled)
 
 
 def is_in_list(field: Field, fields: list[Field]) -> bool:

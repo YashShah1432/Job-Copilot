@@ -714,6 +714,11 @@ def add_job(page: Page, *, is_first: bool = False) -> bool:
     return False
 
 
+def can_add_job(page: Page) -> bool:
+    """Whether the page has a button for one more job, also while that is off."""
+    return _job_adder(page, is_first=False) is not None
+
+
 def _job_adder(page: Page, *, is_first: bool) -> ElementHandle | None:
     for button in reversed(page.locator(f"{_BUTTONS}, {_PLAIN_LINKS}").element_handles()):
         with contextlib.suppress(Error):  # redrawn meanwhile

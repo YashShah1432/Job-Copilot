@@ -13,6 +13,7 @@ from playwright.sync_api import ElementHandle, Error, Page
 
 from job_copilot.automation.click_guard import (
     add_job,
+    can_add_job,
     choose_option,
     close_calendar,
     open_calendar,
@@ -83,8 +84,9 @@ class JobFields:
 
     @property
     def company(self) -> str:
-        """The name, also where the list only says "Others"."""
-        return self.value("other") or self.value("company")
+        """The name, also where the list only says "Others". That alone is no name."""
+        listed = self.value("company")
+        return self.value("other") or ("" if _is_others(listed) else listed)
 
     @property
     def is_empty(self) -> bool:
@@ -135,16 +137,24 @@ def begin_jobs(page: Page) -> bool:
     return True
 
 
-def fill_jobs(page: Page, jobs: list[PastJob]) -> list[Field]:
+def lacks_jobs(page: Page, jobs: list[PastJob]) -> bool:
+    """Whether there is room for more of the jobs, such as after a button that was still off."""
+    groups = job_fields(read_form(page, with_locked=True))
+    has_room = 0 < len(groups) < min(len(jobs), MAX_JOBS)
+    return has_room and all(_may_replace(g, jobs) for g in groups) and can_add_job(page)
+
+
+def fill_jobs(page: Page, jobs: list[PastJob], start: int = 0) -> list[Field]:
     """Fill in the jobs, the newest first. Returns the fields that were filled.
 
     A group with a company that is not the user's stays, since somebody wrote it there on purpose.
+    With `start`, so do the groups before it.
     """
     filled: list[Field] = []
     groups = job_fields(read_form(page, with_locked=True))
     if not groups:
         return filled
-    for number, job in enumerate(jobs[:MAX_JOBS]):
+    for number, job in list(enumerate(jobs[:MAX_JOBS]))[start:]:
         if number >= len(groups):
             if not add_job(page) or not _wait_for_group(page, len(groups)):
                 break
@@ -196,13 +206,14 @@ def _fill_job(page: Page, number: int, job: PastJob) -> list[Field]:
     if (item := now("company")) and not (
         is_same_company(item.value, job.company) or is_same_company(_other_name(now), job.company)
     ):
-        with contextlib.suppress(Error):
-            if _enter_company(page, item, job.company):
-                filled.append(item)
-        page.wait_for_timeout(REDRAW_MS)
+        if not (_is_others(item.value) and now("other")):
+            with contextlib.suppress(Error):
+                if _enter_company(page, item, job.company):
+                    filled.append(item)
+            page.wait_for_timeout(REDRAW_MS)
         if other := now("other"):
             with contextlib.suppress(Error):
-                if _put(page, other, [job.company]):
+                if _enter_other(page, other, job.company):
                     filled.append(other)
     for when, name in ((job.start, "start"), (job.end, "end")):
         if when is None:
@@ -217,6 +228,10 @@ def _fill_job(page: Page, number: int, job: PastJob) -> list[Field]:
     if (item := now("points")) and job.points:
         enter("points", "\n".join(f"\u2022 {point}" for point in job.points))
     return filled
+
+
+def _is_others(company: str) -> bool:
+    return normalise(company) in ("other", "others")
 
 
 def _other_name(now: object) -> str:
@@ -270,8 +285,26 @@ def _enter_company(page: Page, item: Field, company: str) -> bool:
     return False
 
 
-def _pick(page: Page, item: Field, text: str, accepted: list[str]) -> bool:
-    """Search a list for the text, and choose the one entry that is the same."""
+def _enter_other(page: Page, item: Field, company: str) -> bool:
+    """The name of a company that is not in the list.
+
+    On Accenture's form this field searches the list too, although the name cannot be there.
+    """
+    if item.kind != "combobox":
+        return _put(page, item, [company])
+    if _pick(page, item, company, [company], keeps_text=True):
+        return True
+    page.wait_for_timeout(REDRAW_MS)  # some check the name on their server
+    return bool(item.element.input_value())
+
+
+def _pick(
+    page: Page, item: Field, text: str, accepted: list[str], *, keeps_text: bool = False
+) -> bool:
+    """Search a list for the text, and choose the one entry that is the same.
+
+    Without one, the field is empty again, or keeps the text if that is an answer too.
+    """
     element = item.element
     open_list(element)
     element.fill("", timeout=ACTION_TIMEOUT_MS)
@@ -290,7 +323,8 @@ def _pick(page: Page, item: Field, text: str, accepted: list[str]) -> bool:
         if names == seen and (shown or passed > EMPTY_WAIT_SECONDS):  # complete, without it
             break
         seen = names
-    element.fill("", timeout=ACTION_TIMEOUT_MS)
+    if not keeps_text:
+        element.fill("", timeout=ACTION_TIMEOUT_MS)
     element.evaluate("el => el.blur()")
     return False
 

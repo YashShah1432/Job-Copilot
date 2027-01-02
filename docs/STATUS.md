@@ -197,6 +197,11 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **Accenture's "Please specify the name" is filled, so "Add Organization" works** (user's report). That field
+  searches a list too, and JobCopilot emptied it when the company was not in there; the button stays off without the name.
+  The name is now typed with real keys and stays. An entry saved as "Others" without a name counts as empty. Jobs the
+  form did not take follow once the user completed the one above. A page that still shows a turning circle and no fields
+  is waited for (20 s) before the user is asked. Checked on the real search box component; not yet behind Accenture's login.
 - 2027-01-02: **Accenture's card "you agree that the information is complete, accurate" is confirmed by JobCopilot** (user's
   request), and no other agreement. Before the final submit the user still checks everything.
 - 2027-01-02: **Closing the window asks nothing any more**, also while JobCopilot works (user's request). The work ends in the

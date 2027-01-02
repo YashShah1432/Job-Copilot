@@ -298,6 +298,19 @@ def _close_popups(page: Page, *, is_new: bool) -> bool:
     return was_pressed
 
 
+def is_loading(page: Page) -> bool:
+    """Whether something without any words covers the page, such as a turning circle."""
+    with contextlib.suppress(Error):
+        found = page.evaluate_handle(_POPUPS)
+        busy = {button.box for button in _buttons(found)}
+        texts = found.get_property("texts").json_value()
+        return any(
+            not shown.strip() and not fields and not asks and n not in busy
+            for n, (shown, fields, asks) in enumerate(texts)
+        )
+    return False
+
+
 def describe_windows(page: Page) -> str:
     """What the open windows say, for the log that tells why the user was needed."""
     with contextlib.suppress(Error):

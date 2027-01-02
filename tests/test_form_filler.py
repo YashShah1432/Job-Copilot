@@ -588,6 +588,26 @@ def test_a_card_over_a_step_needs_nobody(
     assert page.locator("h1").inner_text() == "2. Review"
 
 
+def test_a_page_that_still_loads_is_no_reason_to_ask(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    """Like Accenture's, with a turning circle over a page that has no fields yet."""
+    circle = (
+        "<div id=busy style='position:fixed;inset:0'><i></i></div><main><h1>Profile</h1></main>"
+    )
+    form = "<label>First name* <input required></label><button type=button>Submit</button>"
+    page = site(
+        {
+            URL: f"""{circle}<script>setTimeout(() => {{
+        busy.remove(); document.querySelector('main').innerHTML = `{form}`; }}, 2500)</script>"""
+        }
+    )
+    seen: list[RunState] = []
+    fill_open_form(page.context, book, lambda _, report: seen.append(report.state))
+    assert seen == [RunState.PAUSED_REVIEW]
+    assert page.locator("input").input_value()
+
+
 def test_a_declaration_between_two_steps_needs_nobody(
     site: Callable[..., Page], book: AnswerBook
 ) -> None:

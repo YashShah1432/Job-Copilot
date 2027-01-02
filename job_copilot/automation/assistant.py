@@ -37,6 +37,7 @@ from job_copilot.automation.ending import (
 )
 from job_copilot.automation.form_filler import (
     Letter,
+    add_missing_jobs,
     fill_form,
     is_in_list,
     is_letter_field,
@@ -48,6 +49,7 @@ from job_copilot.automation.notices import (
     close_notices,
     describe_windows,
     give_location,
+    is_loading,
     wait_for_notices,
 )
 from job_copilot.core.answers import AnswerBook, is_unhelpful
@@ -66,6 +68,7 @@ FORM_WAIT_MS = 5000
 EMPTY_WAIT_MS = 20_000
 UPLOAD_WAIT_MS = 10_000
 STEP_WAIT_MS = 10_000  # until a site has saved one step and shows the next
+LOADING_WAIT_MS = 20_000
 _UPLOAD_NOT_SEEN = "The site did not show the new resume. Check that the right one is selected."
 CHECK_WAIT_SECONDS = 20
 CHECK_PATIENCE_SECONDS = 180.0  # until a site whose check nobody does is left
@@ -171,7 +174,7 @@ def fill_open_form(
     `ask` shows a report to the user and returns once they have dealt with it. Raises
     ApplicationEndedError once the site shows that the application was sent or cannot be.
     """
-    moved_on = is_begun = False
+    moved_on = is_begun = has_waited = False
     cards = 0
     go_to_form(context)
     for _ in range(MAX_STEPS):
@@ -215,6 +218,11 @@ def fill_open_form(
             cards += 1  # it came late, and its button would be taken for the one of the step
             page.wait_for_timeout(SETTLE_MS)
         questions = _questions(page)
+        if not (questions or has_waited) and is_loading(page):
+            has_waited = True  # once, since some pages are never done
+            _wait_until_loaded(page)
+            continue
+        has_waited = has_waited and not questions
         has_next = _steady(page, partial(shows_next, in_dialog=in_dialog))
         if not questions and moved_on and not has_next:  # the last step only shows a summary
             if not _review(page, result.filled, ask, book, company):
@@ -226,7 +234,7 @@ def fill_open_form(
             report = Report(RunState.PAUSED_UNKNOWN_FIELD, result.filled, needed, step.is_done)
             step.show(ask, report, book, company)
             page = current_page(context)
-            if _questions(page) != questions:
+            if _questions(page) != questions or add_missing_jobs(page, book):
                 continue  # an answer revealed more questions, or the user moved on
         can_go_on = bool(questions) or (moved_on and has_next)
         moved_on = can_go_on and _go_to_next_step(page, questions, in_dialog=in_dialog)
@@ -596,6 +604,12 @@ def _wait_for_step(page: Page, questions: list[str]) -> None:
     """After a card that came between two steps, the next one can take a moment."""
     deadline = time.monotonic() + STEP_WAIT_MS / 1000
     while _questions(page) == questions and time.monotonic() < deadline:
+        page.wait_for_timeout(250)
+
+
+def _wait_until_loaded(page: Page) -> None:
+    deadline = time.monotonic() + LOADING_WAIT_MS / 1000
+    while time.monotonic() < deadline and is_loading(page) and not _questions(page):
         page.wait_for_timeout(250)
 
 
