@@ -14,6 +14,8 @@ from playwright.sync_api import ElementHandle, Error, Frame, JSHandle, Page
 
 from job_copilot.automation.browser import allow_location
 from job_copilot.automation.click_guard import (
+    ASKS_CONSENT,
+    MAX_NOTICE,
     NOTICE_BUTTONS,
     UnsafeClickError,
     press_notice_button,
@@ -57,6 +59,8 @@ _HELPERS = r"""
     return text || label || (/(^|[-_ ])close/i.test(`${e.id} ${e.getAttribute('class')}`)
       ? 'close' : '');
   };
+  const choices = 'input[type=checkbox], input[type=radio], [role=checkbox], [role=radio],'
+    + ' [role=switch], [role=combobox], [contenteditable=true], iframe';
   const buttons = 'button, [role=button], a, input[type=button]';
   const isLink = e => e.matches('a[href]') && !/^(#|javascript:)/i.test(e.getAttribute('href'));
   const sends = e => Boolean(e.form) && e.type === 'submit';
@@ -109,13 +113,14 @@ _POPUPS = (
     e => !found.some(other => other !== e && other.contains(e)));
   const texts = windows.map((box, number) => {
     for (const button of box.querySelectorAll(buttons)) {
-      if (!shown(button) || sends(button) || isLink(button)) continue;
+      if (!shown(button) || isLink(button)) continue;
       elements.push(button);
-      about.push([name(button), number]);
+      about.push([name(button), number, sends(button)]);
     }
     const fields = [...box.querySelectorAll(typed)].filter(shown);
     const isPrivate = box.querySelector('input[type=password], input[type=file], textarea');
-    return [box.innerText || '', isPrivate ? 99 : fields.length];
+    const asks = [...box.querySelectorAll(choices)].some(shown);
+    return [box.innerText || '', isPrivate ? 99 : fields.length, fields.length > 0 || asks];
   });
   return {elements, about, texts};
 }"""
@@ -137,6 +142,17 @@ _APPLYING = (
 _IS_APPLYING = re.compile(rf"\b(?:{_APPLYING})\b")
 _IS_NEEDED = re.compile(rf"\b(?:{_APPLYING}|(?:log|sign) ?(?:in|up|out)|register)\b")
 _NEEDS_AGREEMENT = re.compile(r"\b(?:agree|accept|consent|terms|declare|certify|confirm)\b")
+# Words of a card that the user has to see: what sends, ends or loses something, or went wrong.
+_MATTERS = re.compile(
+    r"\b(?:submi\w*|send\w*|sent|sign\w*|log ?(?:in|out)|final\w*|finish\w*|completed|is complete"
+    r"|pay\w*|fees?|delet\w*|remov\w*|discard\w*|withdraw\w*|cancel\w*|leav(?:e|ing)|los(?:e|t|ing)"
+    r"|overwrit\w*|replac\w*|unsaved|password|otp|code|captcha|robot|human|errors?|fail\w*|invalid"
+    r"|incorrect|wrong|missing|mandatory|required|requires|must|unable|cannot|can t|could ?n t"
+    r"|not (?:able|found|available|eligible|allowed|possible)|sorry|unfortunately|expir\w*|ended"
+    r"|closed|already appl\w*|thank(?:s| you) for (?:appl\w*|your application)|received|declar\w*"
+    r"|certif\w*|aadhaar|pan)\b"
+)
+_SENDS_OR_AGREES = re.compile(r"\b(?:submi\w*|agree\w*|accept\w*|consent\w*|terms|pay\w*)\b")
 _NEEDS_LOCATION = re.compile(
     r"\b(?:enable|allow|turn on|switch on|share|grant|provide|permit)\b(?: \w+){0,5} location\b"
     r"(?: \w+){0,6} (?:to|before|in order to) (?:\w+ )?"
@@ -152,6 +168,8 @@ class _Button:
     element: ElementHandle
     wording: str
     box: int
+    # Stands in a form, and sends it unless a script of the page does something else.
+    sends: bool = False
 
 
 def close_notices(page: Page, *, is_new: bool = False) -> bool:
@@ -248,16 +266,20 @@ def _close_popups(page: Page, *, is_new: bool) -> bool:
     with contextlib.suppress(Error):  # the page can redraw meanwhile
         found = page.evaluate_handle(_POPUPS)
         buttons = _buttons(found)
-        for number, (shown, fields) in enumerate(found.get_property("texts").json_value()):
+        for number, (shown, fields, asks) in enumerate(found.get_property("texts").json_value()):
             text = normalise(shown)
             is_in_the_way = bool(_IN_THE_WAY.search(text))
             if fields > MAX_POPUP_FIELDS or len(shown) > MAX_POPUP or not text:
+                continue
+            is_card = not asks and not is_new and not is_in_the_way
+            if is_card and _pass_card(page, [b for b in buttons if b.box == number], shown):
+                was_pressed = True
                 continue
             if not is_in_the_way and (not is_new or _IS_NEEDED.search(text)):
                 continue
             if not is_new and _IS_APPLYING.search(text):  # a step can offer job alerts too
                 continue
-            inside = [button for button in buttons if button.box == number]
+            inside = [b for b in buttons if b.box == number and not b.sends]
             may_agree = "?" not in shown and not fields and not _NEEDS_AGREEMENT.search(text)
             is_closed = _press(inside, "closes", page) or _press(inside, "no_thanks", page)
             is_closed = is_closed or (may_agree and _press(inside, "got_it", page))
@@ -265,12 +287,47 @@ def _close_popups(page: Page, *, is_new: bool) -> bool:
     return was_pressed
 
 
+def describe_windows(page: Page) -> str:
+    """What the open windows say, for the log that tells why the user was needed."""
+    with contextlib.suppress(Error):
+        found = page.evaluate_handle(_POPUPS)
+        buttons = _buttons(found)
+        texts = found.get_property("texts").json_value()
+        about = [
+            f"{' '.join(shown.split())[:200]!r} with {[b.wording for b in buttons if b.box == n]}"
+            for n, (shown, _, _) in enumerate(texts)
+        ]
+        return re.sub(r"\S*@\S*|\d+", "#", "; ".join(about))
+    return ""
+
+
+def _pass_card(page: Page, buttons: list[_Button], shown: str) -> bool:
+    """Go on from a card that a step of an application begins with. Returns whether it was one.
+
+    Such a card asks nothing and has one way on, as Accenture's "Please review your details". Or it
+    offers to go on with what was begun. All that could send, agree to or lose something stays.
+    """
+    text = normalise(shown)
+    if len(text) > MAX_NOTICE or _SENDS_OR_AGREES.search(text):
+        return False
+    begun = [button for button in buttons if _says(button, "keeps_on")]
+    if len(begun) == 1:
+        return _press(begun, "keeps_on", page)
+    ways = [button for button in buttons if _says(button, "goes_on")]
+    others = [button for button in buttons if button not in ways]
+    if len(ways) != 1 or not all(not b.wording or _says(b, "closes") for b in others):
+        return False
+    if "?" in shown or _MATTERS.search(text) or ASKS_CONSENT.search(text):
+        return False
+    return _press(ways, "goes_on", page)
+
+
 def _buttons(found: JSHandle) -> list[_Button]:
     about = found.get_property("about").json_value()
     elements = _elements(found.get_property("elements"))
     return [
-        _Button(element, normalise(text), box)
-        for element, (text, box) in zip(elements, about, strict=True)
+        _Button(element, normalise(text), *more)
+        for element, (text, *more) in zip(elements, about, strict=True)
     ]
 
 

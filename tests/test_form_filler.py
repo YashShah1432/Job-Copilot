@@ -554,6 +554,40 @@ def test_it_goes_from_an_advert_to_the_last_step(
     assert page.locator("#first").input_value() == "Asha"
 
 
+# Like Accenture: a card lies over the first step, and its button says the same as the page's.
+CARD = """<div id=card role=dialog style="position:fixed;inset:20%">Complete Your Application !
+  Please review and update your profile details.
+  <button type=button onclick="card.remove(); passed++">Continue</button></div>"""
+CARD_STEPS = f"""<main><h1>1. My Information</h1><label>First name* <input required></label>
+<button type=button id=next>Continue</button></main><script>
+window.passed = 0;
+const show = () => document.body.insertAdjacentHTML('beforeend', `{CARD}`);
+document.getElementById('next').onclick = () => {{
+  document.querySelector('main').innerHTML = `<h1>2. Review</h1><label>Email* <input required>
+    </label><button type=button>Submit</button>`; }};
+SHOW;
+</script>"""
+
+
+@pytest.mark.parametrize(
+    "when",
+    [
+        "show()",
+        # only once the step was filled in
+        "document.querySelector('input').addEventListener('input', show, {once: true})",
+    ],
+)
+def test_a_card_over_a_step_needs_nobody(
+    site: Callable[..., Page], book: AnswerBook, when: str
+) -> None:
+    page = site({URL: CARD_STEPS.replace("SHOW", when)})
+    seen: list[RunState] = []
+    fill_open_form(page.context, book, lambda _, report: seen.append(report.state))
+    assert seen == [RunState.PAUSED_REVIEW]
+    assert page.evaluate("window.passed") == 1
+    assert page.locator("h1").inner_text() == "2. Review"
+
+
 def test_an_unfinished_step_is_the_last_one(site: Callable[..., Page], book: AnswerBook) -> None:
     page = site(STEPS)
     seen: list[RunState] = []

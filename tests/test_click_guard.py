@@ -118,6 +118,8 @@ def test_a_page_cannot_submit_itself_while_the_automation_works(site: Callable[.
     page = site({URL: "<form action='/sent'><input name=a><button>Send</button></form>"})
     page.evaluate("document.forms[0].addEventListener('submit', () => { window.sent = true })")
     with submissions_blocked(page):
+        with submissions_blocked(page):  # a button pressed while the form is filled in
+            pass
         page.evaluate("document.forms[0].requestSubmit()")
         assert page.evaluate("window.sent") is None
         assert page.url == URL

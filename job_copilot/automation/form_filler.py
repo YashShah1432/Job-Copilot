@@ -19,7 +19,7 @@ from job_copilot.automation.click_guard import (
     submissions_blocked,
 )
 from job_copilot.automation.form_reader import Field, read_form
-from job_copilot.automation.history_fields import fill_jobs, job_fields
+from job_copilot.automation.history_fields import begin_jobs, fill_jobs, job_fields
 from job_copilot.automation.skill_fields import fill_skills, is_skills_field
 from job_copilot.core.answers import AnswerBook, Unknown, is_closed, is_personal, is_unhelpful
 from job_copilot.core.ranges import NUMBER, fits
@@ -144,15 +144,20 @@ def _enter_again(now: list[Field], filled: list[Field], book: AnswerBook, compan
     """Once more what a site emptied while it drew the form anew. Returns whether there was any."""
     gone = {f.question for f in filled if f.kind == "text" and not _PHONE.search(f.question)}
     again = [f for f in now if f.question in gone and f.kind == "text" and not f.value]
-    return any([_answer(f, book.find(f.question, company)) for f in again])
+    # A job's date has no answer of its own, such as the end of the one the user still has.
+    known = [(f, answers) for f in again if (answers := book.find(f.question, company))]
+    return any([_answer(f, answers) for f, answers in known if not is_in_list(f, now)])
 
 
 def _fill_lists(page: Page, book: AnswerBook) -> list[Field]:
     """The user's jobs and skills. Each only once, so that what the user changes there stays."""
     filled: list[Field] = []
-    if book.jobs and "jobs" not in book.entered and (done := fill_jobs(page, book.jobs)):
-        book.entered.add("jobs")
-        filled += done
+    if book.jobs and "jobs" not in book.entered:
+        if "first job" not in book.entered and begin_jobs(page):
+            book.entered.add("first job")
+        if done := fill_jobs(page, book.jobs):
+            book.entered.add("jobs")
+            filled += done
     if book.skills:
         for field in read_form(page):
             if field.question not in book.entered and is_skills_field(field):

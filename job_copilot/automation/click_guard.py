@@ -32,7 +32,7 @@ _IS_NOTICE = re.compile(
     r"(?:apply|applying|continue|proceed)\b"
     r"|\bbefore (?:you )?(?:apply|applying|start|begin)\b"
 )
-_ASKS_CONSENT = re.compile(
+ASKS_CONSENT = re.compile(
     r"\b(?:agree\w*|accept\w*|consent\w*|terms|privacy|polic(?:y|ies)|confirm\w*|declare|certify"
     r"|are you sure|do you (?:want|wish)|would you like|by (?:clicking|pressing|continuing)"
     r"|(?:will|is going to|to) be (?:sent|submitted|shared)|(?:submit|send) (?:your|the|my|this))\b"
@@ -86,7 +86,27 @@ NOTICE_BUTTONS = {
         r"|skip(?: for now)?|(?:don t|do not|never) (?:allow|share|show(?: this)?(?: again)?)|deny"
         r"|block|decline|stay (?:here|on this (?:site|page))|continue to (?:the )?(?:web)?site"
     ),
+    # Leaves a card that only tells something, such as "Please review your details".
+    "goes_on": re.compile(
+        r"ok(?:ay)?(?: (?:thanks|got it|continue))?|got it|i understand|understood|continue"
+        r"|proceed|next|start|begin|done|get started|let s (?:go|start|begin|get started)"
+        r"|(?:continue|proceed|go) (?:to|with) (?:(?:my|your|the|this) )?"
+        r"(?:application|profile|form)"
+        r"|(?:start|begin) (?:(?:my|your|the) )?application"
+        r"|review (?:(?:my|your|the) )?(?:application|profile|details|information)"
+    ),
+    # Goes on with what was begun, or keeps the user logged in.
+    "keeps_on": re.compile(
+        r"(?:continue|resume) where (?:i|you|we) left off"
+        r"|(?:continue|resume|restore|open)(?: with)?(?: (?:my|your|the|this))?"
+        r" (?:saved|previous|existing|last|unfinished|incomplete|draft)(?: (?:application|draft))?"
+        r"|(?:resume|continue) (?:my |your |the )?(?:application|draft)"
+        r"|(?:stay|keep me|remain) (?:signed|logged) in"
+        r"|(?:extend|continue|keep)(?: (?:my|your|the))? session"
+    ),
 }
+# These may stand in a form, where a button sends it unless the site says otherwise.
+_MAY_STAND_IN_FORM = ("goes_on", "keeps_on")
 _FINAL = re.compile(r"\b(?:submit|apply|send|finish|complete|confirm|pay|post)\b")
 
 _DESCRIBE_BUTTON = """el => ({
@@ -123,12 +143,19 @@ _WORKS_HERE = re.compile(
     r"|(?:till|until|to) (?:date|now|present)|present"
 )
 _ADDS_JOB = re.compile(
+    r"(?:(?:add|plus)(?: circle)?(?: outline)? )?"  # an icon that is a word
     r"add(?: (?:a|an|another|more|new|additional|your))*(?: (?:work|job|past|previous|employment"
     r"|professional))?(?: (?:experiences?|organi[sz]ation|employment|employer|job|position|history"
     r"|work|company))?"
 )
 _ABOUT_JOBS = re.compile(
     r"\b(?:experience|employment|work|job|career) ?(?:history|details|experience)?\b"
+)
+# The heading of a part that is about nothing else, where no job was entered yet.
+_JOBS_ONLY = re.compile(
+    r"(?:\d+ )?(?:(?:my|your|previous|past|relevant) )?"
+    r"(?:(?:work|professional|employment|job|career)(?: and employment)? (?:experiences?|history)"
+    r"|experiences?|employment|work)(?: (?:details|history|information))?"
 )
 _HEADING_ABOVE = """el => {
   for (let box = el; box && box !== document.body; box = box.parentElement) {
@@ -250,6 +277,8 @@ _STEPS_BETWEEN = """(el, field) => {
   return steps;
 }"""
 _BUTTONS = "button, input[type=button], input[type=submit], [role=button]:not(a)"
+# Links that lead nowhere, and only run a script of the page.
+_PLAIN_LINKS = "a:not([href]), a[href='#'], a[href^='javascript:' i]"
 # Workday lays an empty button over the real one, and calls it "Submit" or like the real one.
 _TEXT_BELOW = """el => {
   if ((el.innerText || el.value || '').trim()) return '';
@@ -268,11 +297,17 @@ WINDOW_WAIT_MS = 8000
 # A cookie notice may cover the button.
 CLICK_WAIT_MS = 3000
 KEY_PAUSE_MS = 150
+# One block can lie within another one. The last to end lets the user send the form again.
 _BLOCK = """() => {
-  window.__jobCopilotBlock = e => { e.preventDefault(); e.stopImmediatePropagation(); };
+  window.__jobCopilotBlock ??= e => { e.preventDefault(); e.stopImmediatePropagation(); };
+  window.__jobCopilotBlocks = (window.__jobCopilotBlocks || 0) + 1;
   window.addEventListener('submit', window.__jobCopilotBlock, true);
 }"""
-_UNBLOCK = "() => window.removeEventListener('submit', window.__jobCopilotBlock, true)"
+_UNBLOCK = """() => {
+  window.__jobCopilotBlocks = Math.max(0, (window.__jobCopilotBlocks || 0) - 1);
+  if (!window.__jobCopilotBlocks)
+    window.removeEventListener('submit', window.__jobCopilotBlock, true);
+}"""
 
 
 class UnsafeClickError(Exception):
@@ -297,7 +332,9 @@ def press_notice_button(
     `wording` is what it says, or the label of one that only shows a cross. With `page`, forms are
     kept from being sent meanwhile.
     """
-    if not NOTICE_BUTTONS[kind].fullmatch(wording) or button.evaluate(_DESCRIBE_BUTTON)["submits"]:
+    may_stand_in_form = page is not None and kind in _MAY_STAND_IN_FORM
+    submits = button.evaluate(_DESCRIBE_BUTTON)["submits"] and not may_stand_in_form
+    if submits or not NOTICE_BUTTONS[kind].fullmatch(wording):
         raise UnsafeClickError("Not a button of a notice")
     with submissions_blocked(page) if page else contextlib.nullcontext():
         try:
@@ -395,7 +432,7 @@ def pass_notice(page: Page) -> bool:
             text = normalise(shown)
             if not window.is_visible() or "?" in shown or len(text) > MAX_NOTICE:
                 continue
-            if not _IS_NOTICE.search(text) or _ASKS_CONSENT.search(text):
+            if not _IS_NOTICE.search(text) or ASKS_CONSENT.search(text):
                 continue
             if window.query_selector("form, input:not([type=button]), textarea, select"):
                 continue
@@ -647,25 +684,40 @@ def set_works_there(box: ElementHandle, wording: str, *, is_true: bool) -> None:
         box.evaluate("(el, wanted) => { if (el.checked !== wanted) el.click(); }", is_true)
 
 
-def add_job(page: Page) -> bool:
+def add_job(page: Page, *, is_first: bool = False) -> bool:
     """Open fields for one more job in the user's history. Returns whether there was a button.
 
-    A button that only says "Add" counts below a heading about work experience.
+    With `is_first`, no fields for a job are open yet, so the part must be about jobs only.
+
+    A button that only says "Add" counts below a heading about work experience. Accenture's one is
+    off until the job before is complete, and stands in the form without saying that it does not
+    send it. So forms are kept from being sent meanwhile.
     """
-    for button in reversed(_buttons(page, in_dialog=False)):
+    button = _job_adder(page, is_first=is_first)
+    if button is None:
+        return False
+    with contextlib.suppress(Error), submissions_blocked(page):
+        button.click(timeout=CLICK_WAIT_MS)  # waits until it is on
+        return True
+    return False
+
+
+def _job_adder(page: Page, *, is_first: bool) -> ElementHandle | None:
+    for button in reversed(page.locator(f"{_BUTTONS}, {_PLAIN_LINKS}").element_handles()):
         with contextlib.suppress(Error):  # redrawn meanwhile
             about = button.evaluate(_DESCRIBE_BUTTON)
-            text = normalise(about["texts"][0])
-            if about["submits"] or not _ADDS_JOB.fullmatch(text):
+            text = normalise(about["texts"][0]).strip("+ ") or normalise(about["hints"][0])
+            if not _ADDS_JOB.fullmatch(text):
                 continue
             names_job = bool(_ABOUT_JOBS.search(text)) or "organi" in text or "company" in text
             heading = normalise(button.evaluate(_HEADING_ABOVE))
-            if not names_job and not _ABOUT_JOBS.search(heading):
-                continue
-            if button.is_visible() and button.is_enabled():
-                button.click(timeout=CLICK_WAIT_MS)
-                return True
-    return False
+            if is_first:
+                is_meant = _JOBS_ONLY.fullmatch(heading) is not None
+            else:
+                is_meant = names_job or bool(_ABOUT_JOBS.search(heading))
+            if is_meant and button.is_visible():
+                return button
+    return None
 
 
 def open_calendar(opener: ElementHandle) -> None:

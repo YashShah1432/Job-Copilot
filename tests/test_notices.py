@@ -7,7 +7,12 @@ from playwright.sync_api import Browser, Page
 
 from job_copilot.automation.assistant import go_to_form
 from job_copilot.automation.browser import refuse_questions
-from job_copilot.automation.notices import close_notices, give_location, wait_for_notices
+from job_copilot.automation.notices import (
+    close_notices,
+    describe_windows,
+    give_location,
+    wait_for_notices,
+)
 
 URL = "https://careers.example.com/job/7"
 COOKIES = "We use cookies and similar technologies to improve your experience on this website."
@@ -187,6 +192,78 @@ def test_a_step_of_the_application_that_offers_alerts_stays_open(site: Callable[
 @pytest.mark.parametrize("is_new", [True, False])
 def test_windows_that_matter_stay_open(site: Callable[..., Page], box: str, is_new: bool) -> None:
     assert pressed(site({URL: SCRIPT + box}), is_new=is_new) == []
+
+
+ACCENTURE = "Complete Your Application ! Please review and update your profile details."
+
+
+@pytest.mark.parametrize(
+    ("text", "label"),
+    [
+        (ACCENTURE, "Continue"),
+        ("We filled in your application from your resume. Please check it.", "Got it"),
+        ("Your progress is saved after each step.", "OK"),
+        ("Welcome! The application has five steps and takes ten minutes.", "Let's get started"),
+        ("Tell us about yourself.", "Continue to application"),
+    ],
+)
+@pytest.mark.parametrize("more", ["", button("x", "closed"), button("", "closed", "class=icon")])
+def test_a_card_that_only_tells_something_is_passed(
+    site: Callable[..., Page], text: str, label: str, more: str
+) -> None:
+    way_on = button(label, "went on")
+    box = window(text, more, f"<form onsubmit='press(`sent`)'>{way_on}</form>")
+    assert pressed(site({URL: SCRIPT + box})) == ["went on"]
+
+
+@pytest.mark.parametrize(
+    ("text", "label", "other"),
+    [
+        ("You have a saved application for this job.", "Continue where you left off", "Start over"),
+        ("Would you like to use your draft?", "Continue saved application", "Delete draft"),
+        ("Your session will expire in 2 minutes.", "Stay signed in", "Sign out"),
+    ],
+)
+def test_it_goes_on_with_what_was_begun(
+    site: Callable[..., Page], text: str, label: str, other: str
+) -> None:
+    page = site({URL: SCRIPT + window(text, button(other), button(label))})
+    assert pressed(page) == [label]
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        # Accenture's last card before its next step
+        window(
+            "Please declare your entire work history. By clicking Continue, you agree that the"
+            " information is complete, accurate and to the best of your knowledge.",
+            button("Cancel"),
+            button("Continue"),
+        ),
+        window("Your application will be submitted now.", button("Continue")),
+        window("Ready to go on?", button("Continue")),
+        window("Your details will be replaced by those of the resume.", button("OK")),
+        window("Something went wrong. Please fill in all mandatory fields.", button("OK")),
+        window("Please review your details.", button("Continue"), button("Cancel")),
+        window("Please review your details.", button("Continue"), button("Next")),
+        window("Please review your details.", button("Confirm and apply")),
+        window("Please review your details. <input type=checkbox>", button("Continue")),
+        window("Please review your details. <select><option>1</select>", button("Continue")),
+        window("Your draft is ready to submit.", button("Continue application")),
+        window("Please review your details. " + "It is long. " * 60, button("Continue")),
+    ],
+)
+def test_a_card_that_decides_something_stays(site: Callable[..., Page], box: str) -> None:
+    page = site({URL: SCRIPT + box})
+    assert pressed(page) == []
+    assert "with [" in describe_windows(page)
+
+
+def test_a_card_on_a_portal_stays(site: Callable[..., Page]) -> None:
+    address = "https://www.linkedin.com/jobs/view/1"
+    page = site({address: SCRIPT + window(ACCENTURE, button("Continue"))})
+    assert pressed(page) == []
 
 
 def test_the_page_itself_is_no_window(site: Callable[..., Page]) -> None:

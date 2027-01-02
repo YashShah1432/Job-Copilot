@@ -1,6 +1,7 @@
 """Work through one application in the visible browser, pausing whenever the user is needed."""
 
 import contextlib
+import logging
 import re
 import time
 from collections.abc import Callable
@@ -43,13 +44,20 @@ from job_copilot.automation.form_filler import (
     upload_file,
 )
 from job_copilot.automation.form_reader import Field, has_form, read_form
-from job_copilot.automation.notices import close_notices, give_location, wait_for_notices
+from job_copilot.automation.notices import (
+    close_notices,
+    describe_windows,
+    give_location,
+    wait_for_notices,
+)
 from job_copilot.core.answers import AnswerBook, is_unhelpful
 from job_copilot.core.application_email import find_application_email
 from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
 from job_copilot.core.text import normalise, without_accents
 
-MAX_STEPS = 15
+_LOG = logging.getLogger("job_copilot.login_steps")  # `steps_log` says where it is kept
+MAX_STEPS = 20
+MAX_CARDS = 3  # that appear only after a step was filled in
 MAX_LOGIN_FIELDS = 12
 MAX_LOOKS = 10
 MAX_WAYS_IN = 4  # "Apply" on the company's page, then on its job system, then "Apply Manually"
@@ -163,6 +171,7 @@ def fill_open_form(
     ApplicationEndedError once the site shows that the application was sent or cannot be.
     """
     moved_on = is_begun = False
+    cards = 0
     go_to_form(context)
     for _ in range(MAX_STEPS):
         page = current_page(context)
@@ -201,6 +210,9 @@ def fill_open_form(
             resume = None
             if not _shows_upload(page, *file):
                 ask(page, Report(RunState.PAUSED_UNKNOWN_FIELD, note=_UPLOAD_NOT_SEEN))
+        if cards < MAX_CARDS and clear_the_way(page):
+            cards += 1  # it came late, and its button would be taken for the one of the step
+            page.wait_for_timeout(SETTLE_MS)
         questions = _questions(page)
         has_next = _steady(page, partial(shows_next, in_dialog=in_dialog))
         if not questions and moved_on and not has_next:  # the last step only shows a summary
@@ -221,6 +233,10 @@ def fill_open_form(
             # The site may want what it did not mark, which costs less than asking the user.
             fill_form(page, book, company, None, everything=True)
             moved_on = _go_to_next_step(page, questions, in_dialog=in_dialog)
+        if not moved_on and has_next and cards < MAX_CARDS and clear_the_way(page):
+            cards += 1
+            moved_on = True
+            continue
         if not moved_on and has_next:
             # The click guard leaves some buttons to the user, such as one that sends a code.
             # Or the site wants an answer that it did not mark as required.
@@ -296,6 +312,8 @@ class _Step:
 
     def show(self, ask: Ask, report: Report, book: AnswerBook, company: str) -> None:
         """Let the user do their part, and learn from it."""
+        if windows := describe_windows(self._page):
+            _LOG.info("the user was asked while a window was open: %s", windows)
         watch = Watch(self._page)
         _show(ask, self._page, report, watch)
         self.typed.look()
@@ -318,10 +336,11 @@ class _Step:
         return len(self._questions & shown) * 2 < len(self._questions)
 
 
-def clear_the_way(page: Page) -> None:
-    """Close cookie notices and other windows that lie over the page."""
+def clear_the_way(page: Page) -> bool:
+    """Close cookie notices and other windows that lie over the page. Returns whether any was."""
     with contextlib.suppress(Error):  # some sites load the page again after it
-        _steady(page, close_notices)
+        return _steady(page, close_notices)
+    return False
 
 
 def _steady[T](page: Page, look: Callable[[Page], T]) -> T:

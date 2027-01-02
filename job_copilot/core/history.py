@@ -10,8 +10,6 @@ from job_copilot.core.resume import Experience, Resume
 _MONTHS = {name[:3].casefold(): number for number, name in enumerate(calendar.month_name) if number}
 _NOW = re.compile(r"\b(?:present|current(?:ly)?|now|today|ongoing|till date)\b", re.IGNORECASE)
 _POINT = re.compile(r"(?:([A-Za-z]{3,9})\.?,? *['\u2019]?|(\d{1,2})[/.-])?((?:19|20)\d{2})\b")
-# Courses and trials that are on a resume, but are no employment that a form asks for.
-_NO_EMPLOYMENT = re.compile(r"\bvirtual\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True, order=True)
@@ -32,7 +30,6 @@ class PastJob:
     end: Month | None  # None while the user works there
     location: str
     points: tuple[str, ...]
-    is_employment: bool = True
 
     @property
     def is_current(self) -> bool:
@@ -60,7 +57,6 @@ def _read(entry: Experience) -> PastJob | None:
         end=None if is_current else months[1],
         location=entry.location,
         points=tuple(entry.bullets),
-        is_employment=not _NO_EMPLOYMENT.search(f"{entry.role} {entry.location}"),
     )
 
 

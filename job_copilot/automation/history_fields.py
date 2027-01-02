@@ -29,7 +29,7 @@ LIST_WAIT_SECONDS = 5  # companies are looked up on a server
 EMPTY_WAIT_SECONDS = 2.5  # many lists show nothing at all if they know no such company
 PAUSE_MS = 150
 REDRAW_MS = 400
-MAX_JOBS = 4
+MAX_JOBS = 6
 
 _NUMBER = r"(?: \d{1,2})?"
 _PARTS = {
@@ -127,6 +127,14 @@ def _is_job(group: JobFields) -> bool:
     return {"title", "company"} <= group.fields.keys() and has_dates
 
 
+def begin_jobs(page: Page) -> bool:
+    """Open the first group where a part for jobs is still empty. Returns whether it was tried."""
+    if job_fields(read_form(page, with_locked=True)) or not add_job(page, is_first=True):
+        return False
+    _wait_for_group(page, 0)
+    return True
+
+
 def fill_jobs(page: Page, jobs: list[PastJob]) -> list[Field]:
     """Fill in the jobs, the newest first. Returns the fields that were filled.
 
@@ -134,12 +142,11 @@ def fill_jobs(page: Page, jobs: list[PastJob]) -> list[Field]:
     """
     filled: list[Field] = []
     groups = job_fields(read_form(page, with_locked=True))
-    wanted = [job for job in jobs if job.is_employment][:MAX_JOBS] or jobs[:1]
-    if not groups or not wanted:
+    if not groups:
         return filled
-    for number, job in enumerate(wanted):
+    for number, job in enumerate(jobs[:MAX_JOBS]):
         if number >= len(groups):
-            if not _add_group(page, len(groups)):
+            if not add_job(page) or not _wait_for_group(page, len(groups)):
                 break
             groups = job_fields(read_form(page, with_locked=True))
             if number >= len(groups):
@@ -151,9 +158,7 @@ def fill_jobs(page: Page, jobs: list[PastJob]) -> list[Field]:
     return filled
 
 
-def _add_group(page: Page, before: int) -> bool:
-    if not add_job(page):
-        return False
+def _wait_for_group(page: Page, before: int) -> bool:
     deadline = time.monotonic() + ACTION_TIMEOUT_MS / 1000
     while time.monotonic() < deadline:
         page.wait_for_timeout(PAUSE_MS)

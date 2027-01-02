@@ -53,7 +53,7 @@ def test_newest_job_comes_first() -> None:
     assert [job.company.split()[0] for job in jobs] == ["Globex", "Acme", "Initech"]
     assert jobs[0].is_current and jobs[0].start == Month(2026, 10)
     assert jobs[1].title == "Engineer - Internship" and jobs[1].end == Month(2026, 6)
-    assert [job.is_employment for job in jobs] == [True, True, False]
+    assert jobs[2].title == "AI Intern - Virtual"  # the title says what it was
 
 
 @pytest.mark.parametrize("dates", ["2026", "Summer 2026", "Jan 2026", "2025 - 2026", ""])
@@ -197,7 +197,7 @@ def test_other_questions_are_no_list_of_skills(site: Callable[..., Page], questi
 # Like Accenture's form: a list of companies, dates in a calendar and a button for further jobs.
 JOBS_FORM = """
 <h1>Apply</h1><form><div id=jobs></div>
-<button type=button id=more>Add Organization</button>
+<button id=more disabled>Add Organization</button>
 <label>Notice<input name=notice></label><button>Submit application</button></form>
 <script>
 window.sent = 0;
@@ -251,7 +251,11 @@ function add(title, company, from, to) {
   }, 50));
 }
 add(...FIRST);
-document.getElementById('more').onclick = () => add('', '', '', '');
+const more = document.getElementById('more');
+more.onclick = () => add('', '', '', '');
+// Off until all that is asked about the jobs is there.
+setInterval(() => { more.disabled = [...document.querySelectorAll('#jobs input[required]')]
+  .some(field => field.checkVisibility() && !field.value); }, 50);
 </script>"""
 
 
@@ -277,6 +281,9 @@ BEFORE = [
 ]
 
 
+FIRST_ONE = ["AI Intern - Virtual", "Others", "Initech Academy", "12/2025", "02/2026"]
+
+
 @pytest.mark.parametrize(
     "first",
     [
@@ -291,7 +298,7 @@ def test_newest_job_is_filled_in_first(
     page = _jobs_page(site, first)
     result = fill_form(page, AnswerBook(db, CONTACT, PROFILE, resume=WORKER), "Umbrella", None)
     assert page.locator(".now").is_checked()
-    assert _filled(page) == [NEWEST, BEFORE]
+    assert _filled(page) == [NEWEST, BEFORE, FIRST_ONE]
     assert not [f.question for f in result.left if f.required]
     assert page.evaluate("window.sent") == 0
 
@@ -309,8 +316,7 @@ def test_guard_refuses_other_buttons_for_lists_and_jobs(site: Callable[..., Page
         {
             URL: "<form><button>Remove and submit</button><a href=/out>Remove Python</a>"
             "<button type=button>Apply now</button><input type=checkbox aria-label='I agree'>"
-            "<input type=text><h2>Education</h2><button type=button>Add</button>"
-            "<button>Add experience</button></form>"
+            "<input type=text><h2>Education</h2><button type=button>Add</button></form>"
         }
     )
     elements = page.locator("button, a, input").element_handles()
@@ -320,7 +326,47 @@ def test_guard_refuses_other_buttons_for_lists_and_jobs(site: Callable[..., Page
                 act(element)
     with pytest.raises(UnsafeClickError):
         set_works_there(page.locator("input").first.element_handle(), "I agree", is_true=True)
-    assert not add_job(page)  # one sends the form, and the other is about schools
+    assert not add_job(page)  # that one is about schools
+
+
+# Like Workday: nothing to fill in before "Add" was pressed, and the same button for schools.
+EMPTY_PARTS = """<h1>My Experience for this job</h1><form>
+<div><h3>Work Experience</h3><div class=all></div><a href="#" class=add>+ Add</a></div>
+<div><h3>Education</h3><button type=button class=add>Add</button></div>
+<div><h3>Websites</h3><button type=button class=add>Add</button></div><button>Save</button></form>
+<script>
+window.pressed = [];
+for (const button of document.querySelectorAll('.add')) button.onclick = () => {
+  const part = button.parentElement; pressed.push(part.querySelector('h3').textContent);
+  part.querySelector('.all')?.insertAdjacentHTML('beforeend', `<div class=job>
+    <label>Job Title* <input required></label><label>Company* <input required></label>
+    <label><input type=checkbox> I currently work here</label>
+    <label>From* <input placeholder="MM/YYYY" required></label>
+    <label>To <input placeholder="MM/YYYY"></label></div>`); };
+</script>"""
+
+
+def test_an_empty_part_for_jobs_is_opened(
+    site: Callable[..., Page], db: sqlite3.Connection
+) -> None:
+    page = site({URL: EMPTY_PARTS})
+    fill_form(page, AnswerBook(db, CONTACT, PROFILE, resume=WORKER), "Umbrella", None)
+    assert page.evaluate("window.pressed") == ["Work Experience"] * 3
+    rows = page.locator(".job").evaluate_all(
+        "all => all.map(b => [...b.querySelectorAll('input:not([type=checkbox])')]"
+        ".map(e => e.value))"
+    )
+    assert [row[1:] for row in rows] == [
+        ["Globex India Pvt. Ltd.", "10/2026", ""],
+        ["Acme Technologies India Pvt. Ltd.", "01/2026", "06/2026"],
+        ["Initech Academy", "12/2025", "02/2026"],
+    ]
+
+
+@pytest.mark.parametrize("heading", ["Job application", "Work samples", "Skills for this job"])
+def test_other_parts_are_not_opened_for_jobs(site: Callable[..., Page], heading: str) -> None:
+    page = site({URL: f"<form><h2>{heading}</h2><button type=button>Add</button></form>"})
+    assert not add_job(page, is_first=True)
 
 
 @pytest.mark.parametrize(

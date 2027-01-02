@@ -197,6 +197,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **Cards such as Accenture's "Complete Your Application!" need nobody any more, and all jobs are entered** (user's
+  test at Accenture, where the login and its code worked). "Add Organization" was refused because it counts as a button that
+  sends the form; it is now pressed while nothing can be sent. Virtual internships are entered too, and empty parts for jobs are
+  opened. Tested on pages built after Accenture's public code, not behind its login. Workday's were not tried live yet.
 - 2027-01-02: **New look of the whole dashboard** (user's request): liquid glass over a moving aurora, by night or by day, a
   floating bar instead of the list at the side, and pages that fill any window. The contrast of 623 texts was measured in both looks.
 - 2027-01-02: **The window opens as large as the screen**, and **Full-time is chosen at first**. What the user ticks or unticks is
