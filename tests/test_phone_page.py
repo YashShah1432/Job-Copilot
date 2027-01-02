@@ -21,6 +21,8 @@ from cryptography.x509.oid import NameOID
 from playwright.sync_api import Browser, Page, expect
 
 from job_copilot.core import phone_lock
+from job_copilot.core.phone_messages import Kind, PhoneMessage
+from job_copilot.ui import server
 from job_copilot.ui.server import create_app
 from tests.test_dashboard import data_dir  # noqa: F401 - fixture
 
@@ -104,12 +106,17 @@ def laptop(data_dir: Path, certificate: Path) -> Iterator[Laptop]:  # noqa: F811
 
 
 @pytest.fixture
-def open_phone(laptop: Laptop, browser: Browser) -> Iterator[Callable[..., Page]]:
+def open_phone(
+    laptop: Laptop, browser: Browser, request: pytest.FixtureRequest
+) -> Iterator[Callable[..., Page]]:
+    # The smaller Chromium that tests use otherwise shows no notifications.
+    is_full = request.node.get_closest_marker("full_chromium")
     chrome = browser.browser_type.launch(
+        channel="chromium" if is_full else None,
         args=[
             f"--host-resolver-rules=MAP {HOST}:443 127.0.0.1:{laptop.port}",
             "--ignore-certificate-errors",
-        ]
+        ],
     )
 
     def open_phone(width: int = 412, height: int = 870) -> Page:
@@ -261,6 +268,71 @@ def test_chrome_can_put_it_on_the_home_screen(
     problems = session.send("Page.getInstallabilityErrors")["installabilityErrors"]
     # A window that leaves nothing behind can install nothing. Nothing else may be wrong.
     assert [p["errorId"] for p in problems if p["errorId"] != "in-incognito"] == []
+
+
+# Google's service is not reached from here, so a stand-in gives this phone its address.
+_SUBSCRIBE = """(() => {
+  let current = null;
+  PushManager.prototype.getSubscription = async () => current;
+  PushManager.prototype.subscribe = async function ({ applicationServerKey }) {
+    const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const own = await crypto.subtle.exportKey("raw", pair.publicKey);
+    current = {
+      endpoint: "https://fcm.googleapis.com/fcm/send/test", options: { applicationServerKey },
+      getKey: (name) => name === "auth" ? new Uint8Array(16).buffer : own,
+      unsubscribe: async () => { current = null; return true; },
+    };
+    return current;
+  };
+})()"""  # noqa: E501
+
+
+@pytest.mark.full_chromium
+def test_notifications_are_switched_on_and_shown(
+    laptop: Laptop, open_phone: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr(server, "send_to", lambda _, phone, message: sent.append(message.title))
+    page = open_phone()
+    page.context.grant_permissions(["notifications"], origin=FAR)
+    page.add_init_script(_SUBSCRIBE)
+    connect(laptop, page)
+    page.goto(f"{FAR}/#phone")
+    page.get_by_role("button", name="Switch notifications on").click()
+    page.get_by_role("button", name="Send a test").click()
+    expect(page.get_by_text("It should appear in a few seconds")).to_be_visible()
+    assert sent == ["Notifications work"]
+    page.get_by_label("The AI limit for today is reached").uncheck()
+    expect(page.get_by_label("The AI limit for today is reached")).to_be_enabled()
+    page.wait_for_timeout(300)
+    [phone] = laptop.app.state.phones.all()
+    assert phone.push
+    assert phone.quiet_about == ["limit"]
+
+    # What arrives is shown, and is gone once nothing is asked any more.
+    page.goto(f"{FAR}/#jobs/all")
+    session = page.context.new_cdp_session(page)
+    found: list[str] = []
+    session.on(
+        "ServiceWorker.workerRegistrationUpdated",
+        lambda e: found.extend(r["registrationId"] for r in e["registrations"]),
+    )
+    session.send("ServiceWorker.enable")
+    page.wait_for_timeout(300)
+    message = PhoneMessage(Kind.JOBS, "2 new jobs suit you", "Data Analyst, Acme", "jobs/waiting")
+    session.send(
+        "ServiceWorker.deliverPushMessage",
+        {"origin": FAR, "registrationId": found[0], "data": message.data().decode()},
+    )
+    shown = """async () => (await (await navigator.serviceWorker.ready).getNotifications())
+        .map((n) => [n.title, n.body, n.data.page])"""
+    page.wait_for_timeout(500)
+    assert page.evaluate(shown) == [["2 new jobs suit you", "Data Analyst, Acme", "jobs/waiting"]]
+
+    page.goto(f"{FAR}/#phone")
+    page.get_by_role("button", name="Switch off").click()
+    expect(page.get_by_role("button", name="Switch notifications on")).to_be_visible()
+    assert laptop.app.state.phones.all()[0].push is None
 
 
 @pytest.fixture

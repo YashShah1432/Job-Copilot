@@ -241,6 +241,7 @@ async function readRun() {
   const turn = document.getElementById("turn");
   turn.hidden = run.state !== "WAITING";
   document.body.dataset.run = run.state;
+  if (isPhone && !run.question) clearNotifications().catch(() => {});
   document.title = run.state === "WAITING" ? "Your turn - JobCopilot" : "JobCopilot";
   const hasEnded = was !== "IDLE" && run.state === "IDLE";
   run.listeners.forEach((listener) => listener(hasEnded));
@@ -1432,6 +1433,69 @@ const unlock = () => (unlocking ??= new Promise((opened) => {
   attempt();
 }));
 
+// Notifications on the phone. Chrome gets them from Google's service, encrypted for this phone alone.
+const canBeTold = isPhone && "PushManager" in window && "Notification" in window;
+
+/** Lets JobCopilot, and nobody else, send notifications to this browser. */
+async function subscribe(key) {
+  const helper = await navigator.serviceWorker.ready;
+  let push = await helper.pushManager.getSubscription();
+  if (push && toText(push.options.applicationServerKey) !== key) { await push.unsubscribe(); push = null; } // from another laptop
+  push ??= await helper.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(key) });
+  return { endpoint: push.endpoint, public_key: toText(push.getKey("p256dh")), secret: toText(push.getKey("auth")) };
+}
+
+async function switchNotificationsOn() {
+  if (await Notification.requestPermission() !== "granted") throw new Error("Your phone did not allow notifications. Allow them for JobCopilot in the phone's settings, under Apps and Notifications.");
+  const { key } = await api("GET", "/notifications");
+  let push;
+  try { push = await subscribe(key); } catch { throw new Error("Chrome could not switch notifications on. Check the phone's internet connection, then try again."); }
+  return api("PUT", "/notifications", { push });
+}
+
+async function switchNotificationsOff() {
+  await api("DELETE", "/notifications");
+  const helper = await navigator.serviceWorker.ready;
+  await (await helper.pushManager.getSubscription())?.unsubscribe();
+}
+
+/** Chrome changes the address now and then, so the laptop gets the current one at each start. */
+async function renewNotifications() {
+  if (!canBeTold || Notification.permission !== "granted") return;
+  const told = await api("GET", "/notifications");
+  if (told.on) await api("PUT", "/notifications", { push: await subscribe(told.key) });
+}
+
+/** What was answered meanwhile, here or on the laptop, need not stay in the list of the phone. */
+async function clearNotifications() {
+  const helper = await navigator.serviceWorker?.getRegistration();
+  (await helper?.getNotifications({ tag: "question" }))?.forEach((shown) => shown.close());
+}
+
+async function notificationsCard() {
+  const card = h("section", { class: "card stack", id: "notifications" });
+  let told = canBeTold ? await api("GET", "/notifications") : null;
+  const isOn = () => told?.on && Notification.permission === "granted";
+  function drawCard() {
+    const change = press(async () => {
+      const quiet = [...card.querySelectorAll("fieldset input:not(:checked)")].map((box) => box.value);
+      try { told = await api("PUT", "/notifications", { push: await subscribe(told.key), quiet_about: quiet }); } finally { drawCard(); }
+    });
+    fill(card, h("div", { class: "row spread" }, h("h2", {}, "Notifications"), h("span", { class: `badge ${isOn() ? "" : "no"}` }, isOn() ? "On" : "Off")),
+      !canBeTold ? h("p", { class: "soft" }, "This browser cannot show notifications. Open JobCopilot in Chrome.")
+        : !isOn() ? [h("p", { class: "soft" }, "Your phone then tells you when JobCopilot needs you, also while it is closed here."),
+          h("p", { class: "hint" }, "They come through Google's service, like those of any other app. They are encrypted, so only this phone can read them."),
+          h("div", {}, button("Switch notifications on", async () => { told = await switchNotificationsOn(); drawCard(); toast("Notifications are on."); }, "go"))]
+          : [h("fieldset", { class: "stack plain" }, h("legend", {}, "Tell me when"), told.kinds.map((kind) => h("label", { class: "check" },
+            h("input", { type: "checkbox", value: kind.name, checked: kind.wanted, onchange: change }), kind.label))),
+          h("p", { class: "hint" }, "Questions come here only when nobody has used the laptop for a minute."),
+          h("div", { class: "row" }, button("Send a test", async () => { await api("POST", "/notifications/test"); toast("Sent. It should appear in a few seconds."); }),
+            button("Switch off", async () => { await switchNotificationsOff(); told.on = false; drawCard(); toast("Notifications are off."); }, "quiet"))]);
+  }
+  drawCard();
+  return card;
+}
+
 let offer = null; // Chrome's own question whether to put JobCopilot on the home screen
 addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); offer = event; if (location.hash === "#phone") draw({ quietly: true }); });
 addEventListener("appinstalled", () => { offer = null; });
@@ -1458,7 +1522,7 @@ async function thisPhonePage() {
       : offer ? h("p", { class: "soft" }, "JobCopilot then opens like any other app, without Chrome around it.")
         : h("p", { class: "soft" }, "Open Chrome's menu (three dots), then choose Add to home screen. JobCopilot then opens like any other app."),
     !isInstalled && offer && h("div", {}, button("Add to home screen", async () => { await offer.prompt(); offer = null; await draw({ quietly: true }); }, "go")));
-  fill(view, head("Phone", "This phone is connected to your laptop."), lock, home,
+  fill(view, head("Phone", "This phone is connected to your laptop."), await notificationsCard(), lock, home,
     h("section", { class: "card stack" }, h("h2", {}, "If you lose this phone"),
       h("p", { class: "soft" }, "Open JobCopilot on your laptop, go to this same page and press Remove next to the phone. It is locked out at once.")));
 }
@@ -1510,7 +1574,7 @@ async function phonePage() {
       h("div", {}, button(consent ? "I allowed it, go on" : "Let my phone reach this laptop", () => change(true), "go"))];
     return [
       phones.phones.length ? h("div", { class: "stack" }, phones.phones.map((phone) => h("div", { class: "site row spread" },
-        h("div", {}, h("b", {}, phone.name), h("span", { class: "soft small" }, `Connected ${ago(phone.paired_at)}, last used ${ago(phone.seen_at)}. ${phone.has_lock ? "Locked with fingerprint, face or screen lock." : "No lock of its own."}`)),
+        h("div", {}, h("b", {}, phone.name), h("span", { class: "soft small" }, `Connected ${ago(phone.paired_at)}, last used ${ago(phone.seen_at)}. ${phone.has_lock ? "Locked with fingerprint, face or screen lock." : "No lock of its own."} Notifications are ${phone.is_told ? "on" : "off"}.`)),
         button("Remove", async () => { phones = await api("DELETE", `/phones/${phone.id}`); toast(`${phone.name} can no longer open JobCopilot.`); drawWay(); }, "quiet"))))
         : h("p", {}, "The way is open. Now connect your phone."),
       code ? h("div", { class: "scan" }, h("img", { src: code.picture, alt: "Code to scan with the phone", width: 260, height: 260 }),
@@ -1653,7 +1717,8 @@ document.getElementById("more").addEventListener("click", () => {
 
 view.addEventListener("input", (event) => { if (event.target.type !== "search") touched = true; });
 addEventListener("hashchange", () => open());
+if (isPhone) navigator.serviceWorker?.addEventListener("message", ({ data }) => { if (data.address?.startsWith("/#")) location.hash = data.address.slice(1); });
 await refreshRun().catch(() => {});
 if (!visit) open(); // The user may have chosen a page already.
 follow();
-if (isPhone) navigator.serviceWorker?.register("/sw.js").catch(() => {});
+if (isPhone) navigator.serviceWorker?.register("/sw.js").then(renewNotifications).catch(() => {});

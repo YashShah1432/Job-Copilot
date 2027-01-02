@@ -9,12 +9,14 @@ import logging
 import secrets
 import threading
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from job_copilot.core.settings import load_settings, save_settings
+from job_copilot.core.web_push import Subscription
 
 FILE_NAME = "phones.json"
 CODE_SECONDS = 300
@@ -38,6 +40,9 @@ class Phone(BaseModel):
     # The lock the user switched on: which key of the phone opens it, and its public half.
     key_id: str = Field(default="", max_length=1000)
     public_key: str = Field(default="", max_length=1000)
+    # Where its notifications go, once the user switched them on, and which ones they do not want.
+    push: Subscription | None = None
+    quiet_about: list[str] = []
 
     @property
     def has_lock(self) -> bool:
@@ -128,6 +133,14 @@ class PhoneBook:
                     return phone.model_copy()
         return None
 
+    def get(self, phone_id: str) -> Phone:
+        """Raises KeyError if it was removed."""
+        with self._lock:
+            for phone in self._file.phones:
+                if phone.id == phone_id:
+                    return phone.model_copy()
+        raise KeyError(phone_id)
+
     def set_lock(self, phone_id: str, key_id: str, public_key: str) -> None:
         """Lock this phone with its own key, or no longer if both are empty."""
         with self._lock:
@@ -136,6 +149,19 @@ class PhoneBook:
                 raise KeyError(phone_id)
             phone.key_id, phone.public_key = key_id, public_key
             self._save()
+
+    def set_push(
+        self, phone_id: str, push: Subscription | None, quiet_about: Sequence[str] | None = None
+    ) -> None:
+        """Send notifications there from now on, or none. Without `quiet_about`, that stays."""
+        with self._lock:
+            phone = next((phone for phone in self._file.phones if phone.id == phone_id), None)
+            if phone is None:
+                raise KeyError(phone_id)
+            quiet = phone.quiet_about if quiet_about is None else list(map(str, quiet_about))
+            if (phone.push, phone.quiet_about) != (push, quiet):
+                phone.push, phone.quiet_about = push, quiet
+                self._save()
 
     def remove(self, phone_id: str) -> None:
         """From now on it is a stranger again. Raises KeyError if there is none."""

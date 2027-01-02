@@ -31,9 +31,11 @@ from job_copilot.core.health import HealthReport, code_state, run_health_checks
 from job_copilot.core.notification import notify
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.phone_lock import LockError, PhoneLocks
+from job_copilot.core.phone_messages import LABELS, TEST, Kind, Messenger, send_to
 from job_copilot.core.phones import Phone, PhoneBook
 from job_copilot.core.settings import Config, load_settings
 from job_copilot.core.tailscale import TailscaleError, look, open_way
+from job_copilot.core.web_push import PushGoneError, PushKey, Subscription
 from job_copilot.packaged import is_packaged, show_message
 from job_copilot.ui.api import SHOWN_ERRORS, judge_again, laptop_router, router
 from job_copilot.ui.runs import Runner
@@ -53,7 +55,14 @@ _OPEN = ("/", "/api/health", "/api/show")  # paths that work without the cookie
 _OPEN_TO_PHONES = ("/", "/pair", "/api/pair", "/sw.js")
 _UNLOCK = "/api/unlock"  # all that a connected phone can do while it is locked
 # A run tells about itself, and the others only look something up.
-_CHANGE_NOTHING = (_UNLOCK, "/api/run", "/api/suggestions", "/api/companies", "/api/phones/invite")
+_CHANGE_NOTHING = (
+    _UNLOCK,
+    "/api/run",
+    "/api/suggestions",
+    "/api/companies",
+    "/api/phones/invite",
+    "/api/notifications",
+)
 _STOP_SECONDS = 10
 _WAY_TRIES, _WAY_SECONDS = 20, 30  # Tailscale may start later than JobCopilot
 _HEADERS = {
@@ -87,6 +96,7 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.is_closing = False
     app.state.changes, app.state.daily_report = 0, None
     phones = app.state.phones = PhoneBook(get_user_data_dir())
+    app.state.messenger = Messenger(get_user_data_dir(), phones)
     locks = PhoneLocks()
     session = secrets.token_urlsafe(32)
 
@@ -212,6 +222,38 @@ def create_app(launch_token: str | None = None) -> FastAPI:
         phones.set_lock(this_phone(request).id, "", "")
         return {"has_lock": False}
 
+    @app.get("/api/notifications")
+    def read_notifications(request: Request) -> dict[str, Any]:
+        """What this phone is told, and the key with which its browser lets JobCopilot in."""
+        phone = this_phone(request)
+        kinds = [
+            {"name": kind, "label": label, "wanted": kind not in phone.quiet_about}
+            for kind, label in LABELS.items()
+        ]
+        key = PushKey.of(get_user_data_dir()).public
+        return {"on": phone.push is not None, "key": key, "kinds": kinds}
+
+    @app.put("/api/notifications")
+    def write_notifications(wanted: WantedNotifications, request: Request) -> dict[str, Any]:
+        phones.set_push(this_phone(request).id, wanted.push, wanted.quiet_about)
+        request.state.phone = phones.get(this_phone(request).id)
+        return read_notifications(request)
+
+    @app.delete("/api/notifications")
+    def stop_notifications(request: Request) -> dict[str, bool]:
+        phones.set_push(this_phone(request).id, None)
+        return {"on": False}
+
+    @app.post("/api/notifications/test")
+    def test_notifications(request: Request) -> dict[str, bool]:
+        phone = this_phone(request)
+        try:
+            send_to(get_user_data_dir(), phone, TEST)
+        except PushGoneError:
+            phones.set_push(phone.id, None)
+            raise
+        return {"sent": True}
+
     @app.get("/api/health")
     def health() -> HealthReport:
         return run_health_checks()
@@ -260,6 +302,12 @@ class NewLock(BaseModel):
     public_key: str = Field(min_length=1, max_length=1000)
     client_data: str = Field(max_length=4000)
     device_data: str = Field(max_length=4000)
+
+
+class WantedNotifications(BaseModel):
+    push: Subscription
+    # None: as the user chose before.
+    quiet_about: list[Kind] | None = None
 
 
 def _remember_phone(response: Response, secret: str) -> None:

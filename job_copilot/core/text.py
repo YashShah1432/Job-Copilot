@@ -25,6 +25,14 @@ def plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
+def shortened(text: str, length: int) -> str:
+    """On one line, and cut between two words if it is too long."""
+    text = " ".join(text.split())
+    if len(text) <= length:
+        return text
+    return f"{text[:length].rsplit(' ', 1)[0].rstrip(' ,;:.')}\u2026"[:length]
+
+
 @lru_cache(maxsize=2048)  # the same descriptions and skills are compared again and again
 def normalise(text: str) -> str:
     """Lower-case words separated by single spaces, ignoring punctuation."""

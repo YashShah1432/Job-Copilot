@@ -37,6 +37,7 @@ packages = ["job_copilot"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["full_chromium: needs the whole Chromium, not only the part without a window"]
 
 [tool.ruff]
 line-length = 100

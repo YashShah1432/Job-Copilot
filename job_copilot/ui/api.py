@@ -105,6 +105,7 @@ from job_copilot.core.tailscale import (
 )
 from job_copilot.core.vault import SessionVault, VaultError
 from job_copilot.core.verifier import JobVerifier, saved_verdict
+from job_copilot.core.web_push import PushError
 from job_copilot.daily_commands import RESULT_NAME, last_result
 from job_copilot.document_commands import save_letter_pdf, write_letter, write_sheet
 from job_copilot.prepare_commands import (
@@ -750,7 +751,7 @@ def read_phones(request: Request) -> dict[str, Any]:
         "host": phones.host,
         "phones": [
             phone.model_dump(mode="json", include={"id", "name", "paired_at", "seen_at"})
-            | {"has_lock": phone.has_lock}
+            | {"has_lock": phone.has_lock, "is_told": phone.push is not None}
             for phone in phones.all()
         ],
     }
@@ -1035,6 +1036,7 @@ SHOWN_ERRORS = (
     EmailError,
     LatexError,
     PairingError,
+    PushError,
     LockError,
     ScheduleError,
     TailscaleError,

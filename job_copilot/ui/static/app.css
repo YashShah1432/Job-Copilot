@@ -220,6 +220,7 @@ label b, .label { display: block; margin-bottom: .35rem; font-weight: 600; }
 .today > :empty { display: none; }
 .types { border: 0; margin: 0; padding: 0; min-width: 0; }
 .types legend { padding: 0; margin-bottom: .85rem; font: 650 1.3rem/1.15 var(--sign); letter-spacing: -.015em; }
+fieldset.plain { border: 0; margin: 0; padding: 0; } .plain legend { padding: 0; margin-bottom: .6rem; font-weight: 600; }
 .types p { margin-top: .8rem; }
 .paste { display: flex; gap: .6rem; }
 .paste input { flex: 1; min-width: 0; }
