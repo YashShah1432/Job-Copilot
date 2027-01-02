@@ -27,6 +27,19 @@ To start it without PowerShell, build it once as a Windows program (see [below](
 4. **Today:** press **Find new jobs**, then **Start applying**. JobCopilot asks you here whenever it needs
    you, and fills in forms in a second browser window. You check everything and submit.
 
+### On your phone
+
+JobCopilot can also be opened on an Android phone (version 13 or newer). The laptop still does the work, so it has to be on.
+
+1. Install [Tailscale](https://tailscale.com/download) on the laptop and on the phone, and log in to both with the same account.
+2. Open the **Phone** page on the laptop and press **Let my phone reach this laptop**. Tailscale may ask you once to allow HTTPS.
+   The name of your laptop then appears in a public list of secure addresses. To show another one, rename the laptop in Tailscale first.
+3. Press **Connect a phone**, scan the code with the phone's camera and open it in Chrome.
+4. On the phone, switch the lock on and add JobCopilot to the home screen.
+
+If you lose the phone, press **Remove** next to it on the laptop. All features and changes are listed in the
+[project log](docs/PROJECT_LOG.md).
+
 If Windows cannot show the window, the dashboard opens in your browser instead. Then keep the PowerShell
 window open, and press Ctrl+C there to end it.
 

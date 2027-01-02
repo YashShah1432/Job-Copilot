@@ -4,6 +4,9 @@ Read at the start of every task. Update `Latest Changes` at the end.
 
 ## Current Focus
 
+**The phone (SPEC.md, section 10), one step at a time.** Step 1 is built and waits for the user to try it with Tailscale and
+their phone. Do not start step 2 before they say so.
+
 Step 11 of [SPEC.md](SPEC.md) is nearly done: twelve features the user approved on 2026-12-28, built one at a
 time. Only iCIMS is missing, whose company pages could not be reached. The earlier steps are done. Of the 13 portals, seven are searched (LinkedIn,
 Naukri, Hirist, Instahyre, Indeed, Unstop and Y Combinator) and six are set aside for the user to look at in
@@ -199,6 +202,10 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **Phone, step 1 is built: pairing, the way through Tailscale, the layout, the home screen icon and the lock.**
+  Tested with a real Chromium at phone size over HTTPS, under a made-up Tailscale name and with a virtual fingerprint reader. Not tried
+  yet: a real phone and the real Tailscale, which the user installs. Step 2 (notifications and answers) waits for the user's word.
+  [PROJECT_LOG.md](PROJECT_LOG.md) now lists all features and changes in plain words.
 - 2027-01-02: **Phone, step 1a: JobCopilot goes on without its window.** An icon near the clock opens or ends it; it can start with
   Windows, and it keeps the laptop awake during a run or while plugged in. The plan for the phone is in SPEC.md, section 10.
 - 2027-01-02: **Starting JobCopilot a second time no longer freezes its window.** Since the new top bar, bringing the window to the

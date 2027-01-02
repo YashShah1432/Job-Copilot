@@ -819,5 +819,14 @@ Built one step at a time. The user looks at each step before the next one starts
   The laptop lists the phones and can remove each one, which works at once.
 - A phone may not change secrets or who gets in: saved logins, AI keys, Gmail, pairing, restarting and ending the
   program stay on the laptop. Every route is listed as one or the other, and a test fails for a new one that is not.
-- The phone can ask for a fingerprint, a face or its screen lock before it shows anything (WebAuthn). The server checks it, and it
-  counts for a limited time.
+- The phone can ask for a fingerprint, a face or its screen lock before it shows anything (WebAuthn, `core/phone_lock.py`).
+  The server checks it. It counts until the phone was not used for 5 minutes, for 12 hours at most, and until JobCopilot ends.
+  Off until the user switches it on; switching it off needs the fingerprint again.
+
+### On the phone
+- The same pages. Chrome puts them on the home screen (`manifest.json`). Four pages are in a bar at the bottom, the others behind
+  More, and a job covers the list. Secrets are not asked for there.
+- `GET /api/run` tells a number that grows with each change. When it grows, the other device gets the open page anew. If something
+  was typed there, it asks first.
+- While the laptop is away, an open page stays and says so. Opened anew, the phone shows a page of its own (`sw.js`), which
+  holds no data of the user and opens JobCopilot once the laptop answers.

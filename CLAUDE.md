@@ -6,6 +6,7 @@ fills in applications. The user always submits. Full design: `docs/SPEC.md`.
 ## Every task
 1. **Start:** read `docs/STATUS.md`.
 2. **End:** update `Latest Changes` in `docs/STATUS.md`, plus the other sections if they changed.
+   Add what the user can notice to `docs/PROJECT_LOG.md`, in plain words.
 
 For features use the `feature-workflow` skill. Before committing use `verify-and-review`.
 
@@ -42,7 +43,7 @@ uv run mypy                           # type check
 
 ## Directory map
 ```text
-docs/                     SPEC.md (design), STATUS.md (current state)
+docs/                     SPEC.md (design), STATUS.md (current state), PROJECT_LOG.md (all features and changes, for the user)
 .claude/                  settings, lint/type-check hook, skills
 job_copilot/main.py       command-line options; *commands.py files do the work
 job_copilot/console.py    messages and questions, for the terminal or the dashboard
