@@ -1,8 +1,10 @@
 """JobCopilot's own window, which shows the dashboard. Without it, the system browser does."""
 
+import importlib
 import logging
 import sys
 from types import ModuleType
+from typing import Any
 
 from job_copilot.ui.top_bar import Look, TopBar
 
@@ -23,6 +25,20 @@ def find_library() -> ModuleType | None:
         return None
     # Without Edge's WebView2 it would use Internet Explorer.
     return webview if winforms.is_chromium else None
+
+
+def _bring_to_front(form: Any) -> None:
+    """Left to the thread that shows the window. The library's own way changes the window from here,
+    which waits for that thread, while the bar at the top waits for this one."""
+    if form is None:
+        return
+
+    def bring() -> None:
+        form.TopMost = True
+        form.TopMost = False
+        form.Activate()
+
+    form.BeginInvoke(importlib.import_module("System").Action(bring))
 
 
 class Window:
@@ -65,8 +81,7 @@ class Window:
             self._window.maximize()
         elif self._minimised:
             self._window.restore()
-        self._window.on_top = True
-        self._window.on_top = False
+        _bring_to_front(self._window.native)
 
     def paint(self, look: Look) -> None:
         """Let the bar at the top fit to the page, which just changed its look."""

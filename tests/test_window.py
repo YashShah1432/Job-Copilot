@@ -1,6 +1,8 @@
 """JobCopilot's own window, with a stand-in for the library that shows it."""
 
+import importlib
 import socket
+import sys
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +16,7 @@ import pytest
 
 from job_copilot.console import ask_user
 from job_copilot.ui import server
+from job_copilot.ui import window as window_module
 from job_copilot.ui.window import Window
 
 
@@ -49,7 +52,7 @@ class FakeLibrary:
         names = ("minimized", "restored", "maximized", "before_show")
         self.window = SimpleNamespace(
             events=SimpleNamespace(**{name: Event() for name in names}),
-            on_top=False,
+            native=None,
             restore=lambda: self.log.append("restored"),
             maximize=lambda: self.log.append("maximized"),
             destroy=self.closed.set,
@@ -185,6 +188,17 @@ def test_a_window_that_was_not_minimised_keeps_its_size() -> None:
     assert library.log == []
     window.close()
     assert library.closed.is_set()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has these windows")
+def test_the_window_comes_to_the_front_from_another_thread() -> None:
+    """With the own bar at the top, this froze the window for good."""
+    importlib.import_module("clr")
+    actions: list[Any] = []
+    form = SimpleNamespace(TopMost=False, BeginInvoke=actions.append, Activate=lambda: None)
+    window_module._bring_to_front(form)
+    assert form.TopMost is False
+    assert len(actions) == 1  # nothing was changed here
 
 
 def test_restart_closes_the_window_and_starts_the_new_program(
