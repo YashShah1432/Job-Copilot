@@ -6,6 +6,7 @@ from collections.abc import Callable
 import pytest
 from playwright.sync_api import Page
 
+from job_copilot.automation.assistant import Typed
 from job_copilot.automation.click_guard import (
     UnsafeClickError,
     add_job,
@@ -313,6 +314,23 @@ def test_newest_job_is_filled_in_first(
     assert _filled(page) == [NEWEST, BEFORE, FIRST_ONE]
     assert not [f.question for f in result.left if f.required]
     assert page.evaluate("window.sent") == 0
+
+
+def test_what_the_user_corrects_in_a_job_is_no_answer_for_other_forms(
+    site: Callable[..., Page], db: sqlite3.Connection
+) -> None:
+    page = _jobs_page(site, "['', '', '', '']")
+    book = AnswerBook(db, CONTACT, PROFILE, resume=WORKER)
+    left = fill_form(page, book, "Umbrella", None).left
+    assert [f.question for f in left] == ["Notice"]
+    typed = Typed(page, read_form(page))
+    page.locator(".named").last.fill("Initech Academy of Technology")
+    page.locator("#t2").fill("Trainee")
+    page.fill("[name=notice]", "None")
+    typed.look()
+    typed.remember(book, "Umbrella")
+    learned = [row["question"] for row in db.execute("SELECT question FROM qa_memory")]
+    assert learned == ["Notice"]
 
 
 def test_further_jobs_follow_once_the_user_completed_the_first(

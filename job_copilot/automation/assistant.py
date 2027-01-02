@@ -4,6 +4,7 @@ import contextlib
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -58,7 +59,7 @@ from job_copilot.core.job_url import LOGIN_HOSTS, PORTAL_DOMAINS, identify_site
 from job_copilot.core.text import normalise, without_accents
 
 _LOG = logging.getLogger("job_copilot.login_steps")  # `steps_log` says where it is kept
-MAX_STEPS = 20
+MAX_STEPS = 30
 MAX_CARDS = 3  # that appear only after a step was filled in
 MAX_LOGIN_FIELDS = 12
 MAX_LOOKS = 10
@@ -174,7 +175,8 @@ def fill_open_form(
     `ask` shows a report to the user and returns once they have dealt with it. Raises
     ApplicationEndedError once the site shows that the application was sent or cannot be.
     """
-    moved_on = is_begun = has_waited = False
+    moved_on = is_begun = False
+    can_load = True
     looked_at: list[str] = []
     cards = 0
     go_to_form(context)
@@ -219,11 +221,9 @@ def fill_open_form(
             cards += 1  # it came late, and its button would be taken for the one of the step
             page.wait_for_timeout(SETTLE_MS)
         questions = _questions(page)
-        if not (questions or has_waited) and is_loading(page):
-            has_waited = True  # once, since some pages are never done
-            _wait_until_loaded(page)
+        if can_load and is_loading(page):  # the next step, for example
+            can_load = _wait_until_loaded(page)  # some pages are never done
             continue
-        has_waited = has_waited and not questions
         if questions != looked_at and not (result.filled or result.left or result.skipped):
             looked_at = questions  # they may have come after the filling
             continue
@@ -326,6 +326,10 @@ class _Step:
 
     def show(self, ask: Ask, report: Report, book: AnswerBook, company: str) -> None:
         """Let the user do their part, and learn from it."""
+        asked = [f.question[:60] for f in report.left]
+        _LOG.info(
+            "the user is asked (%s), %d filled, left: %s", report.state, len(report.filled), asked
+        )
         if windows := describe_windows(self._page):
             _LOG.info("the user was asked while a window was open: %s", windows)
         watch = Watch(self._page)
@@ -594,10 +598,13 @@ def _questions(page: Page) -> list[str]:
 
 
 def _go_to_next_step(page: Page, questions: list[str], *, in_dialog: bool) -> bool:
-    before = _text(page)
+    before, was_covered = _text(page), is_loading(page)
     with submissions_blocked(page):
         if not click_next(page, in_dialog=in_dialog):
             return False
+        page.wait_for_timeout(SETTLE_MS)
+    if not was_covered and is_loading(page):
+        _wait_until_loaded(page)
         page.wait_for_timeout(SETTLE_MS)
     now = _questions(page)
     # A message about a wrong answer changes the text too, so that only counts without questions.
@@ -611,10 +618,14 @@ def _wait_for_step(page: Page, questions: list[str]) -> None:
         page.wait_for_timeout(250)
 
 
-def _wait_until_loaded(page: Page) -> None:
+def _wait_until_loaded(page: Page) -> bool:
+    """Returns whether the page was done in time."""
     deadline = time.monotonic() + LOADING_WAIT_MS / 1000
-    while time.monotonic() < deadline and is_loading(page) and not _questions(page):
+    while time.monotonic() < deadline:
         page.wait_for_timeout(250)
+        if not is_loading(page):
+            return True
+    return False
 
 
 def _text(page: Page) -> str:
@@ -657,18 +668,23 @@ class Typed:
 
     def __init__(self, page: Page, fields: list[Field]) -> None:
         self._page = page
-        self._before = {f.question: f.value for f in fields}
+        count = Counter(f.question for f in fields)
+        self._before = {f.question: f.value for f in fields if count[f.question] == 1}
         self._seen: dict[str, Field] = {}
 
     def look(self) -> None:
         with contextlib.suppress(Error):  # closed, or between two pages
-            fields = read_form(self._page)
+            every = read_form(self._page, with_locked=True)
+            fields = [f for f in every if not f.is_locked]
+            count = Counter(f.question for f in fields)
             for f in fields:
+                if count[f.question] > 1:  # which of them it was before cannot be told
+                    continue
                 before = self._before.get(f.question)
                 if before is None or f.kind in ("checkbox", "file"):
                     continue
                 if f.value and not _is_same_value(before, f.value):
-                    if not is_in_list(f, fields):  # one of several jobs, or skills for this job
+                    if not is_in_list(f, every):  # one of several jobs, or skills for this job
                         self._seen[f.question] = f
                 elif f.value:  # the user took a change back
                     self._seen.pop(f.question, None)

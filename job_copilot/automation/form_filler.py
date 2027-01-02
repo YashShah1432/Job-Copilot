@@ -85,8 +85,9 @@ def fill_form(
         left: list[Field] = []
         done = {field.question for field in filled}
         filled += _fill_lists(page, book)
-        fields = read_form(page)
-        of_lists = [f for f in fields if is_in_list(f, fields)] if book.jobs or book.skills else []
+        every = read_form(page, with_locked=True)
+        fields = [f for f in every if not f.is_locked]
+        of_lists = [f for f in fields if is_in_list(f, every)] if book.jobs or book.skills else []
         left += [f for f in of_lists if f.required and not f.value]
         fields = [f for f in fields if f not in of_lists]
         # Only where the form tells them apart.
@@ -132,11 +133,12 @@ def fill_form(
         # Some sites clear what was not picked from their own list, so look again. An upload can
         # look empty although the site has taken the file.
         page.wait_for_timeout(SETTLE_MS)
-        now = read_form(page)
-        if _enter_again(now, filled, book, company):
+        every = read_form(page, with_locked=True)
+        if _enter_again(every, filled, book, company):
             page.wait_for_timeout(SETTLE_MS)
-            now = read_form(page)
-        listed = [f for f in now if is_in_list(f, now)] if of_lists else []
+            every = read_form(page, with_locked=True)
+        now = [f for f in every if not f.is_locked]
+        listed = [f for f in now if is_in_list(f, every)] if of_lists else []
         blank = {f.question for f in now if not f.value and f.kind != "file" and f not in listed}
     left += [f for f in filled if f.question in blank]
     filled = [f for f in filled if f.question not in blank]
@@ -146,7 +148,8 @@ def fill_form(
 def _enter_again(now: list[Field], filled: list[Field], book: AnswerBook, company: str) -> bool:
     """Once more what a site emptied while it drew the form anew. Returns whether there was any."""
     gone = {f.question for f in filled if f.kind == "text" and not _PHONE.search(f.question)}
-    again = [f for f in now if f.question in gone and f.kind == "text" and not f.value]
+    empty = [f for f in now if not f.value and not f.is_locked]
+    again = [f for f in empty if f.question in gone and f.kind == "text"]
     # A job's date has no answer of its own, such as the end of the one the user still has.
     known = [(f, answers) for f in again if (answers := book.find(f.question, company))]
     return any([_answer(f, answers) for f, answers in known if not is_in_list(f, now)])
@@ -161,9 +164,10 @@ def _fill_lists(page: Page, book: AnswerBook) -> list[Field]:
         if done := fill_jobs(page, book.jobs):
             book.entered.add("jobs")
             filled += done
+            count = len(job_fields(read_form(page, with_locked=True)))
+            _LOG.info("%d of %d jobs are in the form", count, len(book.jobs))
             if lacks_jobs(page, book.jobs):
                 book.entered.add("jobs to add")
-                _LOG.info("the form took only some of %d jobs", len(book.jobs))
     if book.skills:
         for field in read_form(page):
             if field.question not in book.entered and is_skills_field(field):
@@ -187,7 +191,10 @@ def add_missing_jobs(page: Page, book: AnswerBook) -> bool:
 
 
 def is_in_list(field: Field, fields: list[Field]) -> bool:
-    """Whether it belongs to the list of jobs or skills, where no single answer is right."""
+    """Whether it belongs to the list of jobs or skills, where no single answer is right.
+
+    `fields` also has to have the locked ones: dates from a calendar tell that it is about a job.
+    """
     jobs = [item for group in job_fields(fields) for item in group.fields.values()]
     return field in jobs or is_skills_field(field)
 

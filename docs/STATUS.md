@@ -197,6 +197,11 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **First application sent at Accenture**, and JobCopilot recognised its confirmation by itself. Two faults of
+  that run: a name corrected in the second or third job was learned as an answer for other forms (dates from a calendar
+  were not seen, so those jobs did not count as jobs), and the user was called while a step was still being saved under a
+  turning circle. Questions that a form shows more than once are not learned either. `login_steps.log` now tells how
+  many jobs are in the form and what the user is asked for (questions only, never answers).
 - 2027-01-02: **Slow pages.** A list that the site draws anew just before the click is read again; it ended the whole run
   before. Fields that come just after the filling are filled too. Both came up as tests that failed on a busy computer.
 - 2027-01-02: **The bar at the top of the window is 40 pixels high, like a browser's** (user's request; Windows' own was 23

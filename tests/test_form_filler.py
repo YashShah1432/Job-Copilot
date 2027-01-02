@@ -610,6 +610,25 @@ def test_a_page_that_still_loads_is_no_reason_to_ask(
     assert page.locator("input").input_value()
 
 
+def test_the_step_before_stays_while_the_next_one_loads(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    """Accenture covers the page with a turning circle while it saves a step."""
+    html = """<main><label>First name* <input required></label>
+      <button type=button id=next>Continue</button></main><script>
+      document.getElementById('next').onclick = () => {
+        document.body.insertAdjacentHTML('beforeend',
+          '<div id=busy style="position:fixed;inset:0"><i></i></div>');
+        setTimeout(() => { busy.remove(); document.querySelector('main').innerHTML =
+          `<h1>Review</h1><label>Email* <input required></label>
+           <button type=button>Submit</button>`; }, 2500); };</script>"""
+    page = site({URL: html})
+    seen: list[RunState] = []
+    fill_open_form(page.context, book, lambda _, report: seen.append(report.state))
+    assert seen == [RunState.PAUSED_REVIEW]
+    assert page.locator("h1").inner_text() == "Review"
+
+
 def test_fields_that_come_just_after_the_filling_are_filled(
     site: Callable[..., Page], book: AnswerBook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
