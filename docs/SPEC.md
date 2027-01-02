@@ -716,7 +716,7 @@ CREATE TABLE ai_usage (               -- one row per AI request
 
 ## 7. Local API
 
-Loopback only, with a Host allowlist. Each launch makes a token that works once and is exchanged for an
+Loopback only, with a Host allowlist: this computer, and the laptop's Tailscale name if the user lets phones in. Each launch makes a token that works once and is exchanged for an
 HttpOnly, SameSite=Strict cookie. Everything but `/` and health needs that cookie, and writes also need
 the right Origin. A strict content policy lets only the app's own files load, and the page adds all text
 as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."}`.
@@ -744,6 +744,8 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/replies`; `DELETE /api/replies/{id}` | Last answers and silent applications; an email about something else |
 | `POST /api/jobs/{id}/standing`, `/reminder` | What the user heard; write a reminder, or `dismiss` it |
 | `GET, PUT /api/background`; `POST /api/end` | What goes on without the window; end JobCopilot, 409 during a run |
+| `GET /api/phones`; `PUT /api/phones/way`; `POST /api/phones/invite`; `DELETE /api/phones/{id}` | Connected phones; open the way through Tailscale; a code for one phone; remove one. Laptop only |
+| `POST /api/pair` | A phone exchanges the code for its own cookie |
 | `GET /api/companies`; `POST /api/companies/find` | Suggested career pages; look one up by name or link |
 | `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |
 | `PUT /api/resume/experience/{n}` | Correct and confirm the points of one job |

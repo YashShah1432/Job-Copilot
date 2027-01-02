@@ -94,6 +94,14 @@ from job_copilot.core.site_login import (
     save_site_login,
 )
 from job_copilot.core.skills import SkillLinks, load_profile
+from job_copilot.core.tailscale import (
+    DOWNLOAD,
+    ConsentNeededError,
+    TailscaleError,
+    close_way,
+    look,
+    open_way,
+)
 from job_copilot.core.vault import SessionVault, VaultError
 from job_copilot.core.verifier import JobVerifier, saved_verdict
 from job_copilot.daily_commands import last_result
@@ -190,6 +198,10 @@ class ChosenBackground(BaseModel):
     stays: bool
     keeps_awake: bool
     starts_with_windows: bool
+
+
+class WantedWay(BaseModel):
+    open: bool
 
 
 class AiKey(BaseModel):
@@ -712,14 +724,33 @@ def end(request: Request) -> dict[str, bool]:
 
 @laptop_router.get("/phones")
 def read_phones(request: Request) -> dict[str, Any]:
-    """Who may open the dashboard from afar."""
+    """Who may open the dashboard from afar, and whether the way there is open."""
     phones = _phones(request)
+    way = look(request.app.state.address)
     return {
+        "way": way.state if way.state != "on" or phones.host else "off",
+        "download": DOWNLOAD,
+        "name": way.host,
         "host": phones.host,
         "phones": [
             phone.model_dump(mode="json", exclude={"secret_hash"}) for phone in phones.all()
         ],
     }
+
+
+@laptop_router.put("/phones/way")
+def change_way(wanted: WantedWay, request: Request) -> dict[str, Any]:
+    """Let connected phones reach this laptop, or no longer."""
+    phones, address = _phones(request), request.app.state.address
+    if not wanted.open:
+        phones.set_host("")  # first, since this already keeps everybody out
+        close_way(address)
+        return read_phones(request)
+    try:
+        phones.set_host(open_way(address))
+    except ConsentNeededError as error:
+        return read_phones(request) | {"consent": error.link}
+    return read_phones(request)
 
 
 @laptop_router.post("/phones/invite")
@@ -987,6 +1018,7 @@ SHOWN_ERRORS = (
     LatexError,
     PairingError,
     ScheduleError,
+    TailscaleError,
     VaultError,
     ValueError,
 )

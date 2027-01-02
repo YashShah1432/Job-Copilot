@@ -327,6 +327,11 @@ details[open] > .stack { margin-top: .75rem; }
 .pairs select { width: 100%; }
 .answer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 1rem; align-items: start; }
 .answer + .answer { padding-top: 1rem; border-top: 1px solid var(--line); }
+/* The code that lets a phone in */
+.scan { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: center; }
+.scan img { border-radius: 1rem; background: #fff; }
+.scan .stack { flex: 1 1 16rem; }
+.steps { margin: 0; padding-left: 1.4rem; display: grid; gap: .4rem; }
 /* A long page, with its parts listed beside it. */
 .parted { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: clamp(1.25rem, 2vw, 2.5rem); align-items: start; }
 .parts { position: sticky; top: var(--bar); display: grid; gap: .1rem; }

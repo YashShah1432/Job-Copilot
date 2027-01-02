@@ -1,5 +1,6 @@
 // Every text is added as text, never as HTML: job descriptions come from strangers.
 const view = document.getElementById("view");
+const isPhone = document.documentElement.dataset.device === "phone";
 const PORTALS = {
   linkedin: "LinkedIn", naukri: "Naukri", indeed: "Indeed", hirist: "Hirist", instahyre: "Instahyre",
   cutshort: "Cutshort", weekday: "Weekday", wellfound: "Wellfound", glassdoor: "Glassdoor", foundit: "FoundIt",
@@ -1304,6 +1305,7 @@ async function settingsPage() {
 }
 
 async function phonePage() {
+  if (isPhone) { fill(view, head("Phone", "This phone is connected."), h("section", { class: "card stack" }, h("p", {}, "Phones are connected and removed on the laptop, on this same page."))); return undefined; }
   let background = await api("GET", "/background");
   const away = h("section", { class: "card stack" });
 
@@ -1324,7 +1326,60 @@ async function phonePage() {
       }, "quiet")));
   }
   drawAway();
-  fill(view, head("Phone", "What goes on while you are away from this laptop."), away);
+
+  const way = h("section", { class: "card stack" });
+  let phones = await api("GET", "/phones"), code = null, consent = "", timer;
+  const outside = (link, text) => h("a", { href: link, target: "_blank", rel: "noopener" }, text);
+  const change = async (open) => {
+    phones = await api("PUT", "/phones/way", { open });
+    consent = phones.consent ?? "";
+    code = null;
+    drawWay();
+  };
+  const again = button("Check again", async () => { phones = await api("GET", "/phones"); drawWay(); });
+
+  function steps() {
+    if (phones.way === "missing") return [
+      h("p", {}, "Your phone reaches this laptop through Tailscale, a free private link between your own devices. Nothing is put on the internet or in a cloud."),
+      h("ol", { class: "steps" }, h("li", {}, "Install Tailscale on this laptop: ", outside(phones.download, "tailscale.com/download")),
+        h("li", {}, "Install Tailscale on your phone from the Play Store."), h("li", {}, "Log in to both with the same account.")), h("div", {}, again)];
+    if (phones.way === "stopped") return [h("p", {}, "Tailscale is installed on this laptop, but it is not connected. Click its icon near the clock and log in."), h("div", {}, again)];
+    if (phones.way === "off") return [
+      consent ? h("p", {}, "Tailscale asks for your permission once: ", outside(consent, "open its page"), ", allow HTTPS there, then press the button again.")
+        : h("p", {}, "Tailscale is ready. JobCopilot can now be opened from your own devices, and only by phones you connect here."),
+      h("p", { class: "hint" }, `Your laptop's name, ${phones.name}, appears in a public list of secure addresses. Nobody else can open it.`),
+      h("div", {}, button(consent ? "I allowed it, go on" : "Let my phone reach this laptop", () => change(true), "go"))];
+    return [
+      phones.phones.length ? h("div", { class: "stack" }, phones.phones.map((phone) => h("div", { class: "site row spread" },
+        h("div", {}, h("b", {}, phone.name), h("span", { class: "soft small" }, `Connected ${ago(phone.paired_at)}, last used ${ago(phone.seen_at)}`)),
+        button("Remove", async () => { phones = await api("DELETE", `/phones/${phone.id}`); toast(`${phone.name} can no longer open JobCopilot.`); drawWay(); }, "quiet"))))
+        : h("p", {}, "The way is open. Now connect your phone."),
+      code ? h("div", { class: "scan" }, h("img", { src: code.picture, alt: "Code to scan with the phone", width: 260, height: 260 }),
+        h("div", { class: "stack" }, h("p", {}, "Switch on Tailscale on your phone, then scan this with its camera and open the link in Chrome."),
+          h("p", { class: "hint" }, "It works once and for 5 minutes. Show it to nobody: whoever scans it gets in, if they are in your Tailscale network."),
+          h("div", {}, button("Hide the code", () => { code = null; drawWay(); }, "quiet"))))
+        : h("div", { class: "row" }, button(phones.phones.length ? "Connect another phone" : "Connect a phone", async () => {
+          code = await api("POST", "/phones/invite");
+          code.until = Date.now() + code.seconds * 1000;
+          drawWay();
+        }, phones.phones.length ? "" : "go"), button("Close the way", () => change(false), "quiet"))];
+  }
+  function drawWay() {
+    clearTimeout(timer);
+    fill(way, h("h2", {}, "Your phone"), steps());
+    if (code) timer = setTimeout(waitForPhone, 2000);
+  }
+  /** While the code is shown, a phone may scan it at any moment. */
+  async function waitForPhone() {
+    const before = phones.phones.length;
+    phones = await api("GET", "/phones").catch(() => phones);
+    if (phones.phones.length > before) { code = null; toast(`${phones.phones.at(-1).name} is connected.`); drawWay(); }
+    else if (Date.now() > code?.until) { code = null; drawWay(); }
+    else if (code) timer = setTimeout(waitForPhone, 2000);
+  }
+  drawWay();
+  fill(view, head("Phone", "Use JobCopilot from your phone while this laptop does the work."), way, away);
+  return () => { code = null; clearTimeout(timer); };
 }
 
 /** After an update, the copy that is running still has the old code until it is started again. */

@@ -179,6 +179,7 @@ def test_secrets_and_pairing_stay_on_the_laptop(app: Any, phone: TestClient) -> 
         ("POST", "/api/phones/invite"),
         ("POST", "/api/restart"),
         ("PUT", "/api/background"),
+        ("PUT", "/api/phones/way"),
         ("PUT", "/api/site-login"),
     }
     routes = [route for route in laptop_router.routes if isinstance(route, APIRoute)]

@@ -1,6 +1,7 @@
 """The dashboard's local server: who may use it, and the page itself."""
 
 import contextlib
+import logging
 import secrets
 import socket
 import sqlite3
@@ -31,11 +32,13 @@ from job_copilot.core.notification import notify
 from job_copilot.core.paths import get_user_data_dir
 from job_copilot.core.phones import PhoneBook
 from job_copilot.core.settings import Config, load_settings
+from job_copilot.core.tailscale import TailscaleError, look, open_way
 from job_copilot.packaged import is_packaged, show_message
 from job_copilot.ui.api import SHOWN_ERRORS, judge_again, laptop_router, router
 from job_copilot.ui.runs import Runner
 from job_copilot.ui.window import Window, find_library
 
+_LOG = logging.getLogger(__name__)
 HOST = "127.0.0.1"
 PORT = 8765
 COOKIE = "jobcopilot"
@@ -48,6 +51,7 @@ _OPEN = ("/", "/api/health", "/api/show")  # paths that work without the cookie
 # The same for a phone. Chrome asks for some of them without telling who it is.
 _OPEN_TO_PHONES = ("/", "/pair", "/api/pair")
 _STOP_SECONDS = 10
+_WAY_TRIES, _WAY_SECONDS = 20, 30  # Tailscale may start later than JobCopilot
 _HEADERS = {
     # Job texts come from strangers, so nothing but our own files may run or load.
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; object-src 'none';"
@@ -71,6 +75,7 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.runner = Runner()
     app.state.code = code_state()
     app.state.launch_token = launch_token
+    app.state.address = f"http://{HOST}:{PORT}"
     app.state.show = lambda: False
     app.state.paint = lambda look: None
     app.state.end = lambda: None
@@ -271,6 +276,25 @@ def _tell_where_it_went() -> None:
     threading.Thread(target=notify, args=message, name="notify", daemon=True).start()
 
 
+def _keep_way_open(phones: PhoneBook, address: str, end: threading.Event) -> None:
+    """If a phone may come in: the laptop can have a new name, or the way was closed elsewhere."""
+    for _ in range(_WAY_TRIES):
+        if not phones.host:
+            return
+        try:
+            way = look(address)
+            if way.state == "off":
+                phones.set_host(open_way(address))
+                return
+            if way.state == "on":
+                phones.set_host(way.host)
+                return
+        except TailscaleError as error:
+            _LOG.warning("The way for the phone is not open: %s", error)
+        if end.wait(_WAY_SECONDS):
+            return
+
+
 def serve(*, in_background: bool = False) -> int:
     """Run the dashboard until the user ends it, at first without its window if `in_background`."""
     if _is_taken():
@@ -307,7 +331,13 @@ def serve(*, in_background: bool = False) -> int:
         judge_again()  # an update can bring new rules
     except (OSError, ValueError, sqlite3.Error) as error:
         say(f"The known jobs could not be checked again. {error}")
-    must_restart = threading.Event()
+    must_restart, has_ended = threading.Event(), threading.Event()
+    threading.Thread(
+        target=_keep_way_open,
+        args=(app.state.phones, app.state.address, has_ended),
+        name="way",
+        daemon=True,
+    ).start()
 
     address = f"http://{HOST}:{PORT}/?token={token}"
     if library:

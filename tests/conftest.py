@@ -15,7 +15,7 @@ from job_copilot.automation import (
     job_page,
     skill_fields,
 )
-from job_copilot.core import background, notification, schedule
+from job_copilot.core import background, notification, schedule, tailscale
 from job_copilot.core.database import open_database
 from job_copilot.ui import server
 from tests.world import world  # noqa: F401 - a fixture for every file
@@ -30,6 +30,7 @@ def no_real_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(background, "_startup_entry", lambda: None)
     monkeypatch.setattr(background, "_write_startup_entry", _refuse)
     monkeypatch.setattr(background, "_set_state", lambda _: None)
+    monkeypatch.setattr(tailscale, "_program", lambda: None)
     monkeypatch.setattr(server, "notify", lambda *_: False)
     monkeypatch.setattr(console, "notify", lambda *_: False)  # while a question waits
 
