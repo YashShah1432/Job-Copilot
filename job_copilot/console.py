@@ -11,7 +11,9 @@ from typing import Protocol
 from playwright.sync_api import Error, Page
 
 from job_copilot.automation.browser import current_page
+from job_copilot.core.background import UNUSED_SECONDS, seconds_unused
 from job_copilot.core.notification import notify
+from job_copilot.core.phone_messages import Kind, PhoneMessage
 
 YES_NO = ("yes", "no")
 POLL_SECONDS = 0.2
@@ -23,8 +25,11 @@ MAX_MESSAGE = 160
 class Console(Protocol):
     def say(self, text: str) -> None: ...
 
-    def ask(self, question: str, choices: Sequence[str]) -> None:
-        """Show a question. Without choices, the user only confirms that they are done."""
+    def ask(self, question: str, choices: Sequence[str], kind: Kind, job: str) -> None:
+        """Show a question. Without choices, the user only confirms that they are done.
+
+        `kind` and `job` say what it is about, for somebody who does not see the browser.
+        """
 
     def reply(self) -> str | None:
         """The answer, or None while the user has not given one."""
@@ -35,6 +40,9 @@ class Console(Protocol):
     def check(self) -> None:
         """Raises if the user asked to stop."""
 
+    def tell(self, message: PhoneMessage) -> None:
+        """Something worth knowing on the phone, which needs no answer."""
+
 
 class Terminal:
     def __init__(self) -> None:
@@ -44,7 +52,7 @@ class Terminal:
     def say(self, text: str) -> None:
         print(text)
 
-    def ask(self, question: str, choices: Sequence[str]) -> None:
+    def ask(self, question: str, choices: Sequence[str], kind: Kind, job: str) -> None:
         if choices:
             *others, last = choices
             print(f"{question}\n  Type {', '.join(others)} or {last}: ", end="", flush=True)
@@ -62,6 +70,8 @@ class Terminal:
         print()  # the reader goes on waiting, for the answer to the next question
 
     def check(self) -> None: ...
+
+    def tell(self, message: PhoneMessage) -> None: ...  # whoever reads the terminal is there
 
     def _read(self) -> None:
         self._reply = ""
@@ -94,6 +104,23 @@ def say(text: object) -> None:
     console().say(str(text))
 
 
+def tell_phone(
+    kind: Kind,
+    title: str,
+    text: str,
+    page: str = "today",
+    *,
+    tag: str = "",
+    if_unused: bool = False,
+) -> None:
+    """Notify the user's phones, if JobCopilot runs in the dashboard or by itself.
+
+    With `if_unused`, only if nobody is at the laptop, where it shows as well.
+    """
+    if not (if_unused and seconds_unused() < UNUSED_SECONDS):
+        console().tell(PhoneMessage(kind, title, text, page, tag))
+
+
 def ask_user(
     page: Page | None,
     question: str,
@@ -101,6 +128,8 @@ def ask_user(
     notice: Callable[[], str | None] | None = None,
     *,
     urgent: bool = False,
+    kind: Kind = Kind.QUESTION,
+    job: str = "",
 ) -> str:
     """Ask while keeping the browser responsive. `page` is None if it is closed.
 
@@ -108,7 +137,7 @@ def ask_user(
     If the user seems to be away, or it is `urgent`, Windows shows them a message too.
     """
     must_call = urgent or time.monotonic() - _last_answer[-1] > AWAY_SECONDS
-    console().ask(question, choices)
+    console().ask(question, choices, kind, job)
     try:
         while (reply := console().reply()) is None:
             if notice and (noticed := notice()) is not None:

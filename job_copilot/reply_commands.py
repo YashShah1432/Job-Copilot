@@ -10,7 +10,7 @@ from pathlib import Path
 
 from job_copilot.automation.ending import MAX_WORDS, Ending, How
 from job_copilot.automation.form_filler import upload_file
-from job_copilot.console import say
+from job_copilot.console import say, tell_phone
 from job_copilot.core.application_email import (
     EmailError,
     GmailAccount,
@@ -24,7 +24,9 @@ from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.jobs import JobStatus
 from job_copilot.core.mailbox import find_mail, open_inbox
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.phone_messages import Kind
 from job_copilot.core.replies import (
+    GOOD_NEWS,
     Application,
     NewReply,
     ReplyKind,
@@ -155,6 +157,10 @@ def look_for_replies(
     new = [reply for mail in in_order if (reply := store.add(mail, applications))]
     for reply in new:
         say(f"  {reply.application.company}: {LABELS[reply.kind]} ({reply.subject})")
+        if reply.kind is not ReplyKind.RECEIVED:  # an automatic one, which changes nothing
+            kind = Kind.INTERVIEW if reply.kind in GOOD_NEWS else Kind.REPLY
+            title = f"{reply.application.company}: {LABELS[reply.kind]}"
+            tell_phone(kind, title, f"{reply.application.title}. {reply.subject}", "jobs/applied")
     if not new:
         say("  Nothing new.")
     return new

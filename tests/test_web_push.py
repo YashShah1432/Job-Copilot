@@ -19,9 +19,10 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from job_copilot.core import phone_messages
-from job_copilot.core.phone_messages import Kind, Messenger, PhoneMessage, send_to_all
+from job_copilot.core.phone_messages import Kind, Messenger, PhoneMessage, send_to, send_to_all
 from job_copilot.core.phones import FILE_NAME, PhoneBook
 from job_copilot.core.web_push import KEY_FILE, PushError, PushKey, Subscription, encrypt, send_push
+from job_copilot.ui import server
 from tests.test_phones import app, connect, laptop, phone  # noqa: F401 - fixtures
 
 ADDRESS = "https://fcm.googleapis.com/fcm/send/abc:123"
@@ -88,6 +89,8 @@ def service(monkeypatch: pytest.MonkeyPatch) -> Service:
     )
     monkeypatch.setattr(httpx2, "Client", make)
     monkeypatch.setattr(phone_messages, "_PAUSES", (0, 0, 0))
+    monkeypatch.setattr(phone_messages, "send_to", send_to)
+    monkeypatch.setattr(server, "send_to", send_to)
     return service
 
 

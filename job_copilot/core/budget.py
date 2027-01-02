@@ -122,10 +122,14 @@ class AiBudget:
         conn: sqlite3.Connection,
         daily_limit_usd: Decimal,
         now: Callable[[], datetime] = _local_now,
+        on_reached: Callable[[str], None] = lambda _: None,
     ) -> None:
+        """`on_reached` is told once, in words, when a request has to be refused."""
         self._conn = conn
         self.daily_limit_usd = daily_limit_usd
         self._now = now
+        self._on_reached = on_reached
+        self._was_reached = False
         self._own_costs: dict[int, int] = {}
 
     def spent_today(self) -> Decimal:
@@ -147,6 +151,12 @@ class AiBudget:
         with transaction(self._conn):
             spent = self.spent_today()
             if spent + Decimal(cost) / MICRO > self.daily_limit_usd:
+                if not self._was_reached:
+                    self._was_reached = True
+                    self._on_reached(
+                        f"${spent:.2f} of ${self.daily_limit_usd:.2f} is used. Jobs are checked"
+                        " again after midnight."
+                    )
                 raise DailyBudgetReachedError(
                     f"Daily AI limit reached: ${spent:.4f} of ${self.daily_limit_usd:.2f} used, "
                     f"and the next request could cost ${Decimal(cost) / MICRO:.4f}. "

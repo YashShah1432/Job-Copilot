@@ -18,6 +18,7 @@ from job_copilot.browser_commands import (
     browser_problem,
     let_user_log_in,
     logs_in_by_itself,
+    tell_login_needed,
 )
 from job_copilot.console import console, say
 from job_copilot.core.company_boards import (
@@ -93,9 +94,11 @@ def find_jobs(site: str) -> int:
                         f"\nRun: job-copilot --login {portal}"
                     )
                     if is_missing and not is_login_saved():
+                        tell_login_needed(portal)
                         raise BrowserError(log_in_first)
                     with open_browser(login) as context:
                         if is_missing and not let_user_log_in(context, portal, may_ask=False):
+                            tell_login_needed(portal)
                             raise BrowserError(log_in_first)
                         limits = config.for_sites([portal])
                         if not _search(context, portal, titles, store, limits, profile):
@@ -157,6 +160,7 @@ def _search(
             is_out = _is_logged_out(context, problem, address, is_public=search.is_public)
         if is_out:
             say(f"  You are not logged in. Run: job-copilot --login {portal}")
+            tell_login_needed(portal)
             return False
         results = read_results(current_page(context), portal, now)
         store.mark_searched(portal, title)

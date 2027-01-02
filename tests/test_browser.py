@@ -20,7 +20,9 @@ class Listener:
     def say(self, text: str) -> None:
         self.lines.append(text)
 
-    def ask(self, question: str, choices: object) -> None: ...
+    def ask(self, *_: object) -> None: ...
+
+    def tell(self, message: object) -> None: ...
 
     def reply(self) -> str | None:
         return None

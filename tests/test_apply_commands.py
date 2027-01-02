@@ -698,12 +698,14 @@ def test_a_check_in_the_middle_of_an_application_waits_for_the_user(
     site({link: job_data() + step})
     waited: list[bool] = []
 
-    def ask(_: Page | None, question: str, choices: object = (), notice: Any = None) -> str:
+    def ask(
+        _: Page | None, question: str, choices: object = (), notice: Any = None, **__: Any
+    ) -> str:
         if "checking for robots" in question:
             waited.append(notice() is None)
         return "no" if "submit" in question else "yes"
 
-    monkeypatch.setattr(browser_commands, "ask_user", lambda *a, urgent=False: ask(*a))
+    monkeypatch.setattr(browser_commands, "ask_user", ask)
     monkeypatch.setattr(apply_commands, "ask_user", ask)
     assert launch_app(["--apply", link]) == 0
     assert waited == [True]
@@ -845,7 +847,9 @@ def test_it_goes_on_when_the_last_step_was_not_the_last_one(
     page = site({link: job_data() + "<label>Email* <input></label>", f"{link}/2": further})
     waits = 0
 
-    def ask(tab: Page | None, question: str, choices: object = (), notice: Any = None) -> str:
+    def ask(
+        tab: Page | None, question: str, choices: object = (), notice: Any = None, **_: Any
+    ) -> str:
         nonlocal waits
         world.user.asked.append(question)
         if "submit this application" not in question:

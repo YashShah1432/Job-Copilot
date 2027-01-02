@@ -8,6 +8,7 @@ from playwright.sync_api import Page
 
 from job_copilot import console
 from job_copilot.console import ask_user, use_console
+from job_copilot.core.phone_messages import Kind, PhoneMessage
 
 
 class Waiting:
@@ -18,7 +19,7 @@ class Waiting:
 
     def say(self, text: str) -> None: ...
 
-    def ask(self, question: str, choices: Sequence[str]) -> None:
+    def ask(self, question: str, choices: Sequence[str], kind: Kind, job: str) -> None:
         self.left = self.looks
 
     def reply(self) -> str | None:
@@ -27,6 +28,7 @@ class Waiting:
 
     def withdraw(self) -> None: ...
     def check(self) -> None: ...
+    def tell(self, message: PhoneMessage) -> None: ...
 
 
 @pytest.fixture

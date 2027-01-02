@@ -16,6 +16,7 @@ if sys.platform == "win32":
 
 FILE_NAME = "background.json"
 CHECK_SECONDS = 30
+UNUSED_SECONDS = 60  # after this long, nobody seems to be at the laptop
 # Windows lists what stands here under Settings, Apps, Startup. It can be switched off there too.
 _STARTUP = r"Software\Microsoft\Windows\CurrentVersion\Run"
 _NAME = "JobCopilot"
@@ -103,12 +104,28 @@ class _Power(ctypes.Structure):
     )
 
 
+class _LastInput(ctypes.Structure):
+    _fields_ = (("size", wintypes.UINT), ("time", wintypes.DWORD))
+
+
 def is_plugged_in() -> bool:
     if sys.platform != "win32":
         return False
     power = _Power()
     known = ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(power))
     return bool(known) and power.plugged_in == 1
+
+
+def seconds_unused() -> float:
+    """How long ago somebody last used the mouse or the keyboard of this laptop."""
+    if sys.platform != "win32":
+        return 0
+    last = _LastInput(ctypes.sizeof(_LastInput))
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+        return 0
+    # Both count milliseconds since Windows started, and begin again after 49 days.
+    now: int = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+    return float((now - last.time) & 0xFFFFFFFF) / 1000
 
 
 def _set_state(state: int) -> None:

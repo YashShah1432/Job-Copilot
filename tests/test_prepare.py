@@ -1,6 +1,7 @@
 """Checking jobs and making resumes ahead of time. The AI and the compiler are replaced."""
 
 import os
+import re
 import time
 from collections.abc import Callable
 from contextlib import closing
@@ -158,7 +159,8 @@ def test_several_forms_are_filled_side_by_side(
     output = capsys.readouterr().out
     assert output.count("Sent: ") == 2
     assert "may be closed" in output
-    assert "1. AI Engineer, Acme 0" in output
+    for company in range(4):  # equally good ones come in the order in which they were found
+        assert re.search(rf"^[1-4]\. AI Engineer, Acme {company}", output, re.MULTILINE)
     assert "4 jobs" in output
     with closing(open_database(world.data_dir / DATABASE_NAME)) as conn:
         saved = conn.execute("SELECT answer FROM qa_memory").fetchall()

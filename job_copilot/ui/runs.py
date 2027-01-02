@@ -3,18 +3,28 @@
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from job_copilot.console import use_console
-from job_copilot.core.background import stay_awake
+from job_copilot.core.background import UNUSED_SECONDS, seconds_unused, stay_awake
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.phone_messages import OPEN_QUESTION, Kind, PhoneMessage
 from job_copilot.core.run_lock import RunLock
 from job_copilot.packaged import LOG_NAME, is_packaged
 
 type RunState = Literal["IDLE", "RUNNING", "WAITING"]
 
 MAX_LINES = 2000
+# A question goes to the phone once nobody seems to see it on the laptop.
+UNANSWERED_SECONDS = 5
+_WATCHING_SECONDS = 5  # an open page on the phone asks for news every second
+_TITLES = {
+    Kind.QUESTION: "JobCopilot has a question",
+    Kind.APPLICATION: "Ready for you to check",
+    Kind.LOGIN: "A site needs you",
+}
 _LOG = logging.getLogger(__name__)
 # The same messages are used in the terminal, where the user types commands instead.
 _BUTTONS = [
@@ -47,7 +57,10 @@ class StopRequestedError(Exception):
 class Runner:
     """Implements `Console` for the thread that does the work."""
 
-    def __init__(self) -> None:
+    def __init__(self, tell: Callable[[PhoneMessage], None] = lambda _: None) -> None:
+        self.tell = tell  # notifies the phones
+        self._asked_at: float | None = None  # until the phones know of the open question
+        self._phone_seen_at = -float(_WATCHING_SECONDS)
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._stopping = False
@@ -106,17 +119,45 @@ class Runner:
         self.check()
         self._add(text)
 
-    def ask(self, question: str, choices: Sequence[str]) -> None:
+    def ask(self, question: str, choices: Sequence[str], kind: Kind, job: str) -> None:
         self.check()
         with self._lock:
             self._questions += 1
             self._answer = None
             text = _for_dashboard(question).strip()
-            self._question = {"id": self._questions, "text": text, "choices": list(choices)}
+            self._question = {
+                "id": self._questions,
+                "text": text,
+                "choices": list(choices),
+                "kind": kind,
+                "job": job,
+            }
+            self._asked_at = time.monotonic()
 
     def reply(self) -> str | None:
         self.check()
+        self._tell_if_unseen()
         return self._answer
+
+    def phone_is_open(self) -> None:
+        """Somebody looks at JobCopilot on a phone right now."""
+        self._phone_seen_at = time.monotonic()
+
+    def _tell_if_unseen(self) -> None:
+        """Once per question, and only if nobody is at the laptop or has it open on a phone."""
+        with self._lock:
+            question, now = self._question, time.monotonic()
+            if question is None or self._asked_at is None:
+                return
+            if now - self._asked_at < UNANSWERED_SECONDS or seconds_unused() < UNUSED_SECONDS:
+                return
+            if now - self._phone_seen_at < _WATCHING_SECONDS:
+                return
+            self._asked_at = None
+        title = _TITLES[question["kind"]]
+        if question["job"]:
+            title = f"{title}: {question['job']}"
+        self.tell(PhoneMessage(question["kind"], title, question["text"], tag=OPEN_QUESTION))
 
     def withdraw(self) -> None:
         with self._lock:

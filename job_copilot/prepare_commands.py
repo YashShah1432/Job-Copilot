@@ -42,11 +42,13 @@ from job_copilot.browser_commands import (
     browser_problem,
     let_user_log_in,
     logs_in_by_itself,
+    tell_limit_reached,
+    tell_login_needed,
     wants_to_log_in,
 )
 from job_copilot.commands import write_resume_pdf
 from job_copilot.compiler.latex import LatexError
-from job_copilot.console import console, say
+from job_copilot.console import console, say, tell_phone
 from job_copilot.core.ai_models import AiTask
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
@@ -55,10 +57,12 @@ from job_copilot.core.job_url import PORTAL_DOMAINS, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.match_score import Match, best_first, match
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.phone_messages import Kind
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume
 from job_copilot.core.resume_versions import VERSIONS, load_versions
 from job_copilot.core.settings import Config, Profile, load_settings
 from job_copilot.core.skills import for_resume, load_profile, was_refused_since
+from job_copilot.core.text import plural
 from job_copilot.core.vault import SessionVault, VaultError, session_key
 from job_copilot.core.verifier import NOT_READ_THERE, READ_THERE, JobVerifier
 from job_copilot.search_commands import ALL, PAUSE_MS, find_jobs, oldest_allowed
@@ -200,7 +204,7 @@ def open_desk() -> Iterator[Desk]:
         closing(open_database(data_dir / DATABASE_NAME)) as conn,
         httpx2.Client(timeout=60) as http,
     ):
-        budget = AiBudget(conn, config.daily_ai_budget_usd)
+        budget = AiBudget(conn, config.daily_ai_budget_usd, on_reached=tell_limit_reached)
         client = AiClient(load_ai_settings(data_dir), budget, http, tell=say)
         profile = load_profile(data_dir, conn)
         skills = SkillMatcher(conn, profile, SkillLinker(client), say)
@@ -263,8 +267,12 @@ def prepare_jobs(*, with_resumes: bool = True) -> int:
             say(CONFIRM_FIRST)
             return 1
         with open_desk() as desk:
+            known = {row["id"] for row in desk.waiting() if desk.is_checked(row)}
             try:
-                problems = _check_waiting(desk)
+                try:
+                    problems = _check_waiting(desk)
+                finally:  # also of those before the AI limit was reached
+                    _tell_new_jobs(desk, known)
                 ready = _make_resumes(desk) if with_resumes else 0
                 rows = {row["id"]: desk.is_checked(row) for row in desk.waiting()}
             finally:
@@ -286,6 +294,19 @@ def prepare_jobs(*, with_resumes: bool = True) -> int:
     else:
         say("\nNo suitable job is ready yet. Run: job-copilot --search")
     return 1 if problems else 0
+
+
+def _tell_new_jobs(desk: Desk, known: set[int]) -> None:
+    """Notify the phone of the jobs that turned out to suit the user just now, best first."""
+    new = [row for row in desk.waiting() if desk.is_checked(row) and row["id"] not in known]
+    if not new:
+        return
+    best = new[0]
+    text = f"{best['title']}, {best['company']} ({desk.match(best['id']).percent}% match)"
+    if len(new) > 1:
+        text += f" and {len(new) - 1} more"
+    suits = "suits" if len(new) == 1 else "suit"
+    tell_phone(Kind.JOBS, f"{plural(len(new), 'new job')} {suits} you", text, "jobs/waiting")
 
 
 def _check_waiting(desk: Desk) -> int:
@@ -377,6 +398,7 @@ def _check_on_site(desk: Desk, links: list[str], revisits: Sequence[str] = ()) -
                     is_out = bool(problem) or stays_logged_out(current_page(context), link)
                 if is_out:
                     say(f"You are not logged in. Run: job-copilot --login {session_key(link)}")
+                    tell_login_needed(session_key(link))
                     return False
                 if is_known:
                     _look_again(desk, context, link, job_id)

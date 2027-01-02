@@ -59,7 +59,7 @@ from job_copilot.browser_commands import (
     wants_to_log_in,
 )
 from job_copilot.commands import print_requirements
-from job_copilot.console import YES_NO, ask_user, say
+from job_copilot.console import YES_NO, ask_user, say, tell_phone
 from job_copilot.core.answers import AnswerBook
 from job_copilot.core.application_email import (
     EmailError,
@@ -80,6 +80,7 @@ from job_copilot.core.job_url import (
 )
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.phone_messages import Kind
 from job_copilot.core.resume import Contact, Resume, load_resume
 from job_copilot.core.settings import Config, load_settings, save_settings
 from job_copilot.core.site_login import is_company_page
@@ -336,7 +337,14 @@ def _review(desk: Desk, context: BrowserContext, forms: list[_OpenForm]) -> None
         )
         try:
             forms[0].page.bring_to_front()
-            noticed = ask_user(current_page(context), question, (), look)
+            noticed = ask_user(
+                current_page(context),
+                question,
+                (),
+                look,
+                kind=Kind.APPLICATION,
+                job=plural(len(forms), "application"),
+            )
         except (BrowserError, Error):  # the window was closed
             noticed = ""
         for form in [form for form in forms if str(form.job_id) == noticed]:
@@ -370,6 +378,9 @@ def _record(desk: Desk, job_id: int, ending: Ending) -> Outcome:
     """Keep how an application ended, so that the user does not have to."""
     if ending.how is How.SENT:
         found = describe(ending)
+        job = desk.store.get(job_id)
+        text = f"{job['title']}. It is marked as applied."
+        tell_phone(Kind.APPLICATION, f"Sent: {job['company']}", text, "jobs/applied")
         _mark_applied(desk, job_id, f"{found}\nMarked as applied.", detail=found)
         return Outcome.SENT
     desk.store.set_status(job_id, JobStatus.FAILED, detail=describe(ending))
@@ -574,6 +585,7 @@ def _apply_with(
     job = store.get(job_id)
     title: str = job["title"]
     company: str = job["company"]
+    name = f"{title}, {company}"
     # From here on the user may submit at any moment, so never lose track of the job.
     store.set_status(job_id, JobStatus.AWAITING_REVIEW)
     by_email = False
@@ -618,7 +630,9 @@ def _apply_with(
             watch = Watch(current_page(context))
             watch.look_in_mail = confirmation
             notice = _notice(watch, _pressed_apply(context))
-            answer = ask_user(current_page(context), question, choices, notice)
+            answer = ask_user(
+                current_page(context), question, choices, notice, job=f"{title}, {company}"
+            )
             watch.stop_if_over()
             if answer == _UNWANTED:
                 return _turn_down(desk, job_id)
@@ -654,7 +668,7 @@ def _apply_with(
                 typed = Typed(page, read_form(page))
                 if shown.watch:
                     shown.watch.look_in_mail = confirmation
-                answer = _ask_if_sent(context, shown.watch, typed, shown)
+                answer = _ask_if_sent(context, name, shown.watch, typed, shown)
                 typed.remember(book, company)
                 shown.goes_on = answer == GO_ON
                 is_sent = None if shown.goes_on else _is_yes(answer)
@@ -682,14 +696,14 @@ def _apply_with(
             say("The job is under To confirm. Mark it as applied there once the email is sent.")
             return Outcome.HANDLED
         if is_sent is None:
-            is_sent = _is_yes(_ask_if_sent(context, watch))
+            is_sent = _is_yes(_ask_if_sent(context, name, watch))
             if watch:
                 watch.stop_if_over()
     except ApplicationEndedError as over:
         return _record(desk, job_id, over.ending)
     except (BrowserError, Error, ValueError) as error:
         say(browser_problem(error) if isinstance(error, Error) else error)
-        is_sent = _is_yes(_ask_if_sent(context, watch))
+        is_sent = _is_yes(_ask_if_sent(context, name, watch))
         if watch and watch.ending:
             return _record(desk, job_id, watch.ending)
     if is_unwanted:
@@ -851,6 +865,7 @@ def _is_yes(answer: str) -> bool:
 
 def _ask_if_sent(
     context: BrowserContext,
+    name: str,
     watch: Watch | None,
     typed: Typed | None = None,
     shown: Report | None = None,
@@ -870,7 +885,7 @@ def _ask_if_sent(
     page = context.pages[-1] if context.pages else None
     if page:
         with contextlib.suppress(BrowserError, Error):  # closed while waiting
-            return ask_user(page, _SUBMITTED, _IF_SENT, notice)
+            return ask_user(page, _SUBMITTED, _IF_SENT, notice, kind=Kind.APPLICATION, job=name)
 
     deadline = time.monotonic() + CLOSED_WAIT_SECONDS
 
@@ -880,7 +895,7 @@ def _ask_if_sent(
             return _ENDED
         return _UNKNOWN if time.monotonic() > deadline else None
 
-    answer = ask_user(None, _SUBMITTED, _IF_SENT, notice_later)
+    answer = ask_user(None, _SUBMITTED, _IF_SENT, notice_later, kind=Kind.APPLICATION, job=name)
     if answer == _UNKNOWN:
         say(_NOT_SEEN)
     return answer

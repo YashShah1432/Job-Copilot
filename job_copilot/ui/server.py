@@ -85,7 +85,6 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app = FastAPI(
         title="JobCopilot", version=__version__, docs_url=None, redoc_url=None, openapi_url=None
     )
-    app.state.runner = Runner()
     app.state.code = code_state()
     app.state.launch_token = launch_token
     app.state.address = f"http://{HOST}:{PORT}"
@@ -96,7 +95,8 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.is_closing = False
     app.state.changes, app.state.daily_report = 0, None
     phones = app.state.phones = PhoneBook(get_user_data_dir())
-    app.state.messenger = Messenger(get_user_data_dir(), phones)
+    messenger = Messenger(get_user_data_dir(), phones)
+    app.state.runner = Runner(messenger.send)
     locks = PhoneLocks()
     session = secrets.token_urlsafe(32)
 

@@ -120,6 +120,7 @@ class Report:
     goes_on: bool = False
     # Notices how the application ended meanwhile.
     watch: Watch | None = None
+    company: str = ""
 
 
 type Ask = Callable[[Page, Report], None]
@@ -175,6 +176,7 @@ def fill_open_form(
     `ask` shows a report to the user and returns once they have dealt with it. Raises
     ApplicationEndedError once the site shows that the application was sent or cannot be.
     """
+    ask = partial(_ask_about, ask, company)
     moved_on = is_begun = False
     can_load = True
     looked_at: list[str] = []
@@ -262,6 +264,11 @@ def fill_open_form(
         if not moved_on:
             break
     return RunState.PAUSED_REVIEW
+
+
+def _ask_about(ask: Ask, company: str, page: Page, report: Report) -> None:
+    report.company = company
+    ask(page, report)
 
 
 def _wait_report(context: BrowserContext, problem: RunState, *, can_leave: bool) -> Report:

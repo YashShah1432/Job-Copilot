@@ -24,12 +24,13 @@ from job_copilot.automation.browser import (
 )
 from job_copilot.automation.ending import ApplicationEndedError, How, describe
 from job_copilot.automation.job_page import needs_login
-from job_copilot.console import YES_NO, ask_user, call_user, console, say
+from job_copilot.console import YES_NO, ask_user, call_user, console, say, tell_phone
 from job_copilot.core.answers import AnswerBook, Known, Unknown
 from job_copilot.core.budget import AiBudget, DailyBudgetReachedError
 from job_copilot.core.database import DATABASE_NAME, open_database
 from job_copilot.core.job_url import PORTAL_DOMAINS, employer_host, identify_site
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.phone_messages import Kind
 from job_copilot.core.resume import BASE_RESUME, Resume, load_resume, save_resume
 from job_copilot.core.resume_versions import VERSIONS, load_versions, save_versions
 from job_copilot.core.settings import Config, Profile, load_settings
@@ -89,8 +90,34 @@ _LOGIN_ADVICE = {
 }
 
 
-def wait_for_enter(page: Page, message: str, *, urgent: bool = False) -> None:
-    ask_user(page, message, urgent=urgent)
+# What a pause is about, for the phone.
+_KINDS = {
+    RunState.PAUSED_LOGIN: Kind.LOGIN,
+    RunState.PAUSED_BLOCKED: Kind.LOGIN,
+    RunState.PAUSED_REVIEW: Kind.APPLICATION,
+}
+_NAMES = {"linkedin": "LinkedIn", "ycombinator": "Y Combinator"}
+
+
+def wait_for_enter(
+    page: Page, message: str, *, urgent: bool = False, kind: Kind = Kind.APPLICATION, job: str = ""
+) -> None:
+    ask_user(page, message, urgent=urgent, kind=kind, job=job)
+
+
+def site_name(site: str) -> str:
+    return _NAMES.get(site, site.capitalize() if site in PORTAL_DOMAINS else site)
+
+
+def tell_login_needed(site: str) -> None:
+    """For the phone, when a run has to leave out a site whose login has ended."""
+    text = "Its jobs are left out until you log in again, on the Accounts page on your laptop."
+    title = f"Log in to {site_name(site)}"
+    tell_phone(Kind.LOGIN, title, text, "accounts", tag=f"login {site}", if_unused=True)
+
+
+def tell_limit_reached(text: str) -> None:
+    tell_phone(Kind.LIMIT, "Today's AI limit is reached", text, "costs", tag="limit")
 
 
 def login_advice(page: Page) -> str:
@@ -136,7 +163,11 @@ def ask_about_check(context: BrowserContext) -> str:
         return "skip" if is_over else None
 
     choices = ("continue", "skip", "stop")
-    answer = ask_user(current_page(context), question, choices, is_free, urgent=True).casefold()
+    page = current_page(context)
+    site = urlsplit(page.url).hostname or ""
+    answer = ask_user(
+        page, question, choices, is_free, urgent=True, kind=Kind.LOGIN, job=site
+    ).casefold()
     if answer == "continue" and find_problem(current_page(context)) is RunState.PAUSED_BLOCKED:
         return "skip"
     return answer if answer in choices else "stop"
@@ -183,12 +214,16 @@ def _logs_in_by_hand(context: BrowserContext, site: str) -> bool:
     advice = login_advice(page)
     say(advice if advice in _LOGIN_ADVICE.values() else by_email)
     if site not in PORTAL_LOGINS:
-        wait_for_enter(page, "Continue here once you see that you are logged in.", urgent=True)
+        text = "Continue here once you see that you are logged in."
+        wait_for_enter(page, text, urgent=True, kind=Kind.LOGIN, job=site_name(site))
         if needs_login(current_page(context), url):
             say("The page still asks you to log in, so nothing was saved. Try again.")
             return False
         return True
     call_user(page, f"Log in to {site} in the browser window.")
+    title = f"Log in to {site_name(site)}"
+    text = "JobCopilot waits 10 minutes for you, in the browser window on your laptop."
+    tell_phone(Kind.LOGIN, title, text, tag=f"login {site}", if_unused=True)
     if not _wait_for_login(context, url):
         say("You did not log in within 10 minutes, so nothing was saved. Try again.")
         return False
@@ -200,7 +235,8 @@ def wants_to_log_in(page: Page | None, site: str) -> bool:
         f"\nJobCopilot has no login for {site} that works. Log in now?\n"
         "The login page opens in the browser window, and JobCopilot goes on once you are in."
     )
-    return ask_user(page, question, YES_NO).casefold() in ("yes", "y")
+    answer = ask_user(page, question, YES_NO, kind=Kind.LOGIN, job=site_name(site))
+    return answer.casefold() in ("yes", "y")
 
 
 def _wait_for_login(context: BrowserContext, url: str) -> bool:
@@ -248,7 +284,7 @@ def fill_application(url: str, resume_file: str | None, company: str) -> int:
         ):
             client = None
             with contextlib.suppress(AiError):  # works without a key, but only word for word
-                budget = AiBudget(conn, config.daily_ai_budget_usd)
+                budget = AiBudget(conn, config.daily_ai_budget_usd, on_reached=tell_limit_reached)
                 client = AiClient(load_ai_settings(data_dir), budget, http, tell=say)
             book = answer_book(conn, resume, profile, config, client)
             company = company or company_from_url(url)
@@ -413,6 +449,8 @@ def show_report(page: Page, report: Report) -> None:
         (),
         lambda: GO_ON if report.is_done() else None,
         urgent=report.state in (RunState.PAUSED_BLOCKED, RunState.PAUSED_LOGIN),
+        kind=_KINDS.get(report.state, Kind.QUESTION),
+        job=report.company,
     )
     report.goes_on = answer == GO_ON
 

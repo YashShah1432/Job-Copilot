@@ -399,6 +399,8 @@ def restart(request: Request) -> dict[str, bool]:
 @router.get("/run")
 def run_state(request: Request, after: int = 0) -> dict[str, Any]:
     """`changes` counts what was saved, so that laptop and phone notice each other's changes."""
+    if request.state.from_phone:
+        _runner(request).phone_is_open()
     return _runner(request).snapshot(after) | {"changes": _count_changes(request)}
 
 

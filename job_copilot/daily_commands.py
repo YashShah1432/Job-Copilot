@@ -14,6 +14,8 @@ from job_copilot.core.background import stay_awake
 from job_copilot.core.database import utc_text
 from job_copilot.core.notification import notify
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.phone_messages import Kind, PhoneMessage, send_to_all
+from job_copilot.core.phones import PhoneBook
 from job_copilot.core.replies import GOOD_NEWS
 from job_copilot.core.resume import load_resume
 from job_copilot.core.run_lock import BusyError, RunLock
@@ -41,7 +43,7 @@ class Unattended:
         self.lines += text.splitlines()
         del self.lines[:-_MAX_LINES]
 
-    def ask(self, question: str, choices: Sequence[str]) -> None:
+    def ask(self, question: str, choices: Sequence[str], kind: Kind, job: str) -> None:
         self._reply = next((choice for choice in ("stop", "no") if choice in choices), "")
         self.say(f"{question}\n  Nobody was there to answer.")
 
@@ -51,6 +53,11 @@ class Unattended:
     def withdraw(self) -> None: ...
 
     def check(self) -> None: ...
+
+    def tell(self, message: PhoneMessage) -> None:
+        # Read anew each time: a phone can be connected or removed at any moment.
+        data_dir = get_user_data_dir()
+        send_to_all(data_dir, message, PhoneBook(data_dir))
 
 
 @dataclass(frozen=True)
