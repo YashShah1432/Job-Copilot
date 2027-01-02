@@ -35,7 +35,10 @@ JobCopilot can also be opened on an Android phone (version 13 or newer). The lap
 2. Open the **Phone** page on the laptop and press **Let my phone reach this laptop**. Tailscale may ask you once to allow HTTPS.
    The name of your laptop then appears in a public list of secure addresses. To show another one, rename the laptop in Tailscale first.
 3. Press **Connect a phone**, scan the code with the phone's camera and open it in Chrome.
-4. On the phone, switch the lock on and add JobCopilot to the home screen.
+4. On the phone, switch the lock on, switch notifications on and add JobCopilot to the home screen.
+
+The phone then tells you about new jobs, questions, applications, answers from companies and the AI limit, and you can answer what a
+form still asks right there. Checking and sending an application, logins and robot checks still need the laptop.
 
 If you lose the phone, press **Remove** next to it on the laptop. All features and changes are listed in the
 [project log](docs/PROJECT_LOG.md).

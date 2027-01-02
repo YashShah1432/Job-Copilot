@@ -53,15 +53,20 @@ of features too.
 - Can be put on the home screen, and locked with a fingerprint, a face or the screen lock.
 - What is changed on one device shows on the other within seconds.
 - Says so when the laptop is away, and comes back by itself.
+- Gets notifications: new jobs that suit, a question, an application that is ready or sent, a login that is needed,
+  an interview or test, other answers from companies, and the AI limit. Each kind can be switched off.
+- Answers what a form still asks. JobCopilot types it into the form on the laptop and remembers it.
 - Still to come:
-  1. Notifications, and answering questions from them.
-  2. Swiping through jobs, sharing a link to JobCopilot, and a queue that goes on while a job waits for the user.
-  3. Reviewing an application and seeing the laptop's browser live, with taking over by tap and typing, also for
+  1. Swiping through jobs, sharing a link to JobCopilot, and a queue that goes on while a job waits for the user.
+  2. Reviewing an application and seeing the laptop's browser live, with taking over by tap and typing, also for
      robot checks. Then summaries and quiet hours.
 
 ## What changed
 
 ### 2027-01-02
+- New: notifications on the phone, with a switch for each kind. Questions come only if nobody has used the laptop for a
+  minute and JobCopilot is not open on the phone.
+- New: questions that a form still asks can be answered on the phone or in the dashboard, without going to the browser window.
 - New: JobCopilot on the phone, first step: connecting a phone, a layout for small screens, an icon for the home
   screen, a lock with fingerprint or face, and a page for when the laptop is away.
 - New: it goes on near the clock after its window is closed, starts with Windows if wanted, and keeps the laptop awake

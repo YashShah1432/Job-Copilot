@@ -50,11 +50,11 @@ job_copilot/console.py    messages and questions, for the terminal or the dashbo
 job_copilot/packaged.py   what is different in the Windows program: no terminal, errors.log
 job_copilot/core/         paths, health, database, jobs, places, roles, company boards, settings, AI models and budget, filters, skills, verifier, import,
                           resume and its versions, answers, application emails, mailbox (reads Gmail), replies, documents, insights,
-                          vault (encrypted logins), site login and codes from emails, run lock, schedule (Windows task), notification
+                          vault (encrypted logins), site login and codes from emails, run lock, schedule (Windows task), notification, phones, messages to the phone
 job_copilot/ai/           AI client, providers (their formats), JD extraction, tailoring, email and letter writing, interview questions
 job_copilot/compiler/     LaTeX to PDF: one-page resume, cover letter
 job_copilot/automation/   browser, job search, job page reader (also at the company), assistant (one application),
-                          form reader and filler, lists of jobs and skills, account pages and sign-in, cookie notices and pop-ups,
+                          form reader and filler, open fields (answered in the dashboard), lists of jobs and skills, account pages and sign-in, cookie notices and pop-ups,
                           ending (sent, closed or failed?), click guard
 job_copilot/ui/           server (access), api (routes), runs (one run at a time), window and its top bar,
                           static (the page)

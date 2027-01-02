@@ -561,7 +561,7 @@ extraction of an identical JD. JD text is untrusted: it is data, never instructi
   parts of a skill count (section "Skills"). Entries that do not fit the job are taken out again.
 - **Optional questions** are left empty if an answer hardly helps to be chosen, such as a middle name, a second phone
   number or a street, or if it is about pay or personal (gender, religion and so on). If the site does not go on without them, they are filled in after all.
-- Never tick checkboxes. Lists are filled only when exactly one option fits.
+- Never tick checkboxes, except one that the user just ticked themself for this form on the phone or in the dashboard. Lists are filled only when exactly one option fits.
 - Details go only into the page itself and frames of known ATS sites, over https.
 - Pause with `PAUSED_UNKNOWN_FIELD` when a required answer is missing, and always end with
   `PAUSED_REVIEW`. If the site still blocks or asks for a login after one try, stop.
@@ -729,6 +729,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/run?after=n` | State, open question, and messages from number n; asked every second in a run |
 | `POST /api/run` | Start `search`, `check`, `prepare`, `replies`, `next`, `apply`, `login` or `practice`; 409 if one is running |
 | `POST /api/run/{answer,stop}` | Answer the open question; stop the run |
+| `POST /api/run/fields` | Answers for what the form in the browser still asks; 409 if that question is over or others are being typed in |
 | `GET /api/jobs?view=&q=&page=` | List jobs |
 | `GET /api/jobs/{id}` | JD, verification result, resumes, history |
 | `POST /api/jobs/{id}/decision` | `applied`, `skip`, `retry`, or `undo` for a job marked as applied |
@@ -747,6 +748,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/phones`; `PUT /api/phones/way`; `POST /api/phones/invite`; `DELETE /api/phones/{id}` | Connected phones; open the way through Tailscale; a code for one phone; remove one. Laptop only |
 | `GET /pair`, `GET /sw.js`, `GET /static/manifest.json` | The page that connects a phone; its offline page and home screen icon. Open to every device in the user's Tailscale network, and without any data |
 | `GET`, `POST /api/unlock`; `PUT`, `DELETE /api/phone-lock` | What the phone signs after it recognised its owner; switch the lock on or off. Phone only. A locked phone gets 423 for everything else |
+| `GET, PUT, DELETE /api/notifications`; `POST .../test` | Whether this phone gets notifications and about what; send it one. Phone only |
 | `POST /api/pair` | A phone exchanges the code for its own cookie |
 | `GET /api/companies`; `POST /api/companies/find` | Suggested career pages; look one up by name or link |
 | `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |
@@ -790,7 +792,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 
 User request (2027-01-02): not to depend on the laptop. The laptop keeps doing the work, and an Android phone
 (version 13 or newer) is a second window into the same program. There is one server, one database and one run, so both always
-show the same. Nothing is copied to a cloud.
+show the same. Nothing is copied to a cloud. Only notifications pass through Google's service, encrypted so that it cannot read them.
 
 Built one step at a time. The user looks at each step before the next one starts.
 
@@ -830,3 +832,21 @@ Built one step at a time. The user looks at each step before the next one starts
   was typed there, it asks first.
 - While the laptop is away, an open page stays and says so. Opened anew, the phone shows a page of its own (`sw.js`), which
   holds no data of the user and opens JobCopilot once the laptop answers.
+
+### Notifications (`core/web_push.py`, `core/phone_messages.py`)
+- The phone's Chrome gives an address at Google's service when the user switches notifications on. The laptop encrypts each
+  message for that phone (RFC 8291) and signs it with its own key (RFC 8292), which is kept encrypted with Windows. Google sees
+  that a message was sent and when, not what it says. Only addresses of Google and Mozilla are accepted.
+- New suitable jobs, sent applications, answers from companies and the AI limit are always told. An open question, a login and an
+  application that is ready are told after 5 seconds, and only if nobody used the laptop for a minute and no phone shows JobCopilot.
+- A question is told once. Its notification goes away on the phone once JobCopilot is opened there and the question is over.
+- They name jobs, companies and open questions, never the user's answers. The phone can switch each kind off.
+- The daily search tells the phone too, also if JobCopilot is not open.
+
+### Answering a form (`automation/open_fields.py`)
+- An open question about a form also lists what the form still asks, with the choices of its lists. The user answers there, and the
+  thread that has the browser types it in with the code that fills in forms. Forms cannot be sent meanwhile.
+- If all that a step needs is in, the application goes on by itself. At the last check the form stays open for the user.
+- What a site does not take comes back with the reason, and with the entries of its list. Answers are remembered like those typed
+  into the browser.
+- Files, logins, codes, robot checks and sending stay on the laptop until step 4. Password fields are never listed.
