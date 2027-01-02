@@ -194,6 +194,12 @@ def test_windows_that_matter_stay_open(site: Callable[..., Page], box: str, is_n
     assert pressed(site({URL: SCRIPT + box}), is_new=is_new) == []
 
 
+# Accenture's card between two steps
+DECLARATION = (
+    "Please declare your entire work history (if applicable) to ensure your latest employment"
+    " details are updated.By clicking Continue, you agree that the information is"
+    " complete,accurate and to the best of your knowledge."
+)
 ACCENTURE = "Complete Your Application ! Please review and update your profile details."
 
 
@@ -234,13 +240,15 @@ def test_it_goes_on_with_what_was_begun(
 @pytest.mark.parametrize(
     "box",
     [
-        # Accenture's last card before its next step
-        window(
-            "Please declare your entire work history. By clicking Continue, you agree that the"
-            " information is complete, accurate and to the best of your knowledge.",
-            button("Cancel"),
-            button("Continue"),
-        ),
+        # More than that the details are right
+        window(DECLARATION + " We will share it with third parties.", button("Continue")),
+        window(DECLARATION + " You also accept our terms.", button("Continue")),
+        window(DECLARATION + " Your application is then submitted.", button("Continue")),
+        window(DECLARATION, button("Confirm")),
+        window(DECLARATION, button("Submit")),
+        window(DECLARATION, button("Continue"), button("Withdraw")),
+        window(DECLARATION + "<input type=checkbox>", button("Continue")),
+        window(DECLARATION, button("Continue")) + button("Submit"),  # on the page below
         window("Your application will be submitted now.", button("Continue")),
         window("Ready to go on?", button("Continue")),
         window("Your details will be replaced by those of the resume.", button("OK")),
@@ -258,6 +266,15 @@ def test_a_card_that_decides_something_stays(site: Callable[..., Page], box: str
     page = site({URL: SCRIPT + box})
     assert pressed(page) == []
     assert "with [" in describe_windows(page)
+
+
+@pytest.mark.parametrize("label", ["Continue", "I agree", "Agree and continue"])
+def test_that_the_details_are_right_is_confirmed(
+    site: Callable[..., Page], capsys: pytest.CaptureFixture[str], label: str
+) -> None:
+    page = site({URL: SCRIPT + window(DECLARATION, button("Cancel"), button(label))})
+    assert pressed(page) == [label]
+    assert "confirmed that" in capsys.readouterr().out
 
 
 def test_a_card_on_a_portal_stays(site: Callable[..., Page]) -> None:

@@ -197,6 +197,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **Accenture's card "you agree that the information is complete, accurate" is confirmed by JobCopilot** (user's
+  request), and no other agreement. Before the final submit the user still checks everything.
 - 2027-01-02: **Closing the window asks nothing any more**, also while JobCopilot works (user's request). The work ends in the
   background, and a new start within those seconds waits for it.
 - 2027-01-02: **Cards such as Accenture's "Complete Your Application!" need nobody any more, and all jobs are entered** (user's

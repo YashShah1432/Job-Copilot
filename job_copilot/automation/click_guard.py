@@ -104,9 +104,13 @@ NOTICE_BUTTONS = {
         r"|(?:stay|keep me|remain) (?:signed|logged) in"
         r"|(?:extend|continue|keep)(?: (?:my|your|the))? session"
     ),
+    # Says that the user's details are right, which the user lets JobCopilot do. Not "Confirm",
+    # which can also send the application.
+    "declares": re.compile(r"(?:i )?agree(?: and (?:continue|proceed))?|continue|proceed|next"),
 }
 # These may stand in a form, where a button sends it unless the site says otherwise.
-_MAY_STAND_IN_FORM = ("goes_on", "keeps_on")
+_MAY_STAND_IN_FORM = ("goes_on", "keeps_on", "declares")
+_MAY_SEND = re.compile(r"\b(?:submit|send|finish|complete|apply)\b")
 _FINAL = re.compile(r"\b(?:submit|apply|send|finish|complete|confirm|pay|post)\b")
 
 _DESCRIBE_BUTTON = """el => ({
@@ -346,6 +350,14 @@ def press_notice_button(
 def switch_off_cookies(settings: ElementHandle) -> None:
     """Untick what is optional in the cookie settings of a site."""
     settings.evaluate(_SWITCH_OFF)
+
+
+def shows_final_button(page: Page) -> bool:
+    """Whether the application could be sent from the page that is open."""
+    return any(
+        b.is_visible() and _MAY_SEND.search(_wording(b))
+        for b in page.locator(_BUTTONS).element_handles()
+    )
 
 
 def upload_with_button(page: Page, file: FilePayload, *, in_dialog: bool = False) -> bool:

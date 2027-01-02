@@ -65,6 +65,7 @@ SETTLE_MS = 1000
 FORM_WAIT_MS = 5000
 EMPTY_WAIT_MS = 20_000
 UPLOAD_WAIT_MS = 10_000
+STEP_WAIT_MS = 10_000  # until a site has saved one step and shows the next
 _UPLOAD_NOT_SEEN = "The site did not show the new resume. Check that the right one is selected."
 CHECK_WAIT_SECONDS = 20
 CHECK_PATIENCE_SECONDS = 180.0  # until a site whose check nobody does is left
@@ -229,14 +230,15 @@ def fill_open_form(
                 continue  # an answer revealed more questions, or the user moved on
         can_go_on = bool(questions) or (moved_on and has_next)
         moved_on = can_go_on and _go_to_next_step(page, questions, in_dialog=in_dialog)
+        if not moved_on and has_next and cards < MAX_CARDS and clear_the_way(page):
+            cards += 1  # it came between the two steps
+            moved_on = True
+            _wait_for_step(page, questions)
+            continue
         if not moved_on and has_next and result.skipped and _questions(page) == questions:
             # The site may want what it did not mark, which costs less than asking the user.
             fill_form(page, book, company, None, everything=True)
             moved_on = _go_to_next_step(page, questions, in_dialog=in_dialog)
-        if not moved_on and has_next and cards < MAX_CARDS and clear_the_way(page):
-            cards += 1
-            moved_on = True
-            continue
         if not moved_on and has_next:
             # The click guard leaves some buttons to the user, such as one that sends a code.
             # Or the site wants an answer that it did not mark as required.
@@ -588,6 +590,13 @@ def _go_to_next_step(page: Page, questions: list[str], *, in_dialog: bool) -> bo
     now = _questions(page)
     # A message about a wrong answer changes the text too, so that only counts without questions.
     return now != questions or (not now and _text(page) != before)
+
+
+def _wait_for_step(page: Page, questions: list[str]) -> None:
+    """After a card that came between two steps, the next one can take a moment."""
+    deadline = time.monotonic() + STEP_WAIT_MS / 1000
+    while _questions(page) == questions and time.monotonic() < deadline:
+        page.wait_for_timeout(250)
 
 
 def _text(page: Page) -> str:

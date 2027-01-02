@@ -588,6 +588,36 @@ def test_a_card_over_a_step_needs_nobody(
     assert page.locator("h1").inner_text() == "2. Review"
 
 
+def test_a_declaration_between_two_steps_needs_nobody(
+    site: Callable[..., Page], book: AnswerBook
+) -> None:
+    card = CARD.replace(
+        "Please review and update your profile details.",
+        "By clicking Continue, you agree that the information is complete, accurate and to the"
+        " best of your knowledge.",
+    ).replace("passed++", "setTimeout(go, 1500)")
+    html = CARD_STEPS.replace(CARD, card).replace("SHOW", "")
+    html = html.replace(
+        "getElementById('next').onclick =", "getElementById('next').onclick = show;"
+    )
+    html = html.replace("show; () =>", "show; const go = () =>")
+    html = html.replace("<label>First", "<label>Middle name <input id=middle></label><label>First")
+    page = site(
+        {
+            URL: html.replace(
+                "document.querySelector('main').innerHTML",
+                "window.middle = document.getElementById('middle').value;"
+                "document.querySelector('main').innerHTML",
+            )
+        }
+    )
+    seen: list[RunState] = []
+    fill_open_form(page.context, book, lambda _, report: seen.append(report.state))
+    assert seen == [RunState.PAUSED_REVIEW]
+    assert page.locator("h1").inner_text() == "2. Review"
+    assert page.evaluate("window.middle") == ""  # the card was no sign that it was wanted
+
+
 def test_an_unfinished_step_is_the_last_one(site: Callable[..., Page], book: AnswerBook) -> None:
     page = site(STEPS)
     seen: list[RunState] = []

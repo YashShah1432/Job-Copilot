@@ -19,6 +19,7 @@ from job_copilot.automation.click_guard import (
     NOTICE_BUTTONS,
     UnsafeClickError,
     press_notice_button,
+    shows_final_button,
     switch_off_cookies,
 )
 from job_copilot.console import say
@@ -151,6 +152,16 @@ _MATTERS = re.compile(
     r"|not (?:able|found|available|eligible|allowed|possible)|sorry|unfortunately|expir\w*|ended"
     r"|closed|already appl\w*|thank(?:s| you) for (?:appl\w*|your application)|received|declar\w*"
     r"|certif\w*|aadhaar|pan)\b"
+)
+# A card with which the user declares that what was filled in is right, and nothing else.
+_DECLARES = re.compile(
+    r"\b(?:agree|declare|certify|confirm|acknowledge)\b(?: \w+){0,4} (?:information|details|data)\b"
+    r"(?: \w+){0,8} (?:complete|accurate|correct|true)\b"
+)
+_MORE_THAN_THAT = re.compile(
+    r"\b(?:submi\w*|send\w*|sent|terms|conditions|privacy|polic(?:y|ies)|consent\w*|accept\w*"
+    r"|shar(?:e|ed|ing)|process\w*|third part\w*|background|verification|contract|legal\w*|pay\w*"
+    r"|fees?|bond|salary|offer|final\w*|delet\w*|los(?:e|t|ing)|errors?|missing|aadhaar|pan)\b"
 )
 _SENDS_OR_AGREES = re.compile(r"\b(?:submi\w*|agree\w*|accept\w*|consent\w*|terms|pay\w*)\b")
 _NEEDS_LOCATION = re.compile(
@@ -305,9 +316,12 @@ def _pass_card(page: Page, buttons: list[_Button], shown: str) -> bool:
     """Go on from a card that a step of an application begins with. Returns whether it was one.
 
     Such a card asks nothing and has one way on, as Accenture's "Please review your details". Or it
-    offers to go on with what was begun. All that could send, agree to or lose something stays.
+    offers to go on with what was begun. All that could send, agree to or lose something stays,
+    apart from the declaration that the user's details are right.
     """
     text = normalise(shown)
+    if _DECLARES.search(text) and len(text) <= MAX_NOTICE:
+        return _declare(page, buttons, shown)
     if len(text) > MAX_NOTICE or _SENDS_OR_AGREES.search(text):
         return False
     begun = [button for button in buttons if _says(button, "keeps_on")]
@@ -320,6 +334,19 @@ def _pass_card(page: Page, buttons: list[_Button], shown: str) -> bool:
     if "?" in shown or _MATTERS.search(text) or ASKS_CONSENT.search(text):
         return False
     return _press(ways, "goes_on", page)
+
+
+def _declare(page: Page, buttons: list[_Button], shown: str) -> bool:
+    """Confirm that the user's details are right (user decision), if that cannot send anything."""
+    ways = [button for button in buttons if _says(button, "declares")]
+    others = [b.wording for b in buttons if b not in ways]
+    is_known = all(re.fullmatch(r"|close|x|cancel|(?:go )?back|edit", word) for word in others)
+    if len(ways) != 1 or not is_known or "?" in shown or _MORE_THAN_THAT.search(normalise(shown)):
+        return False
+    if shows_final_button(page) or not _press(ways, "declares", page):
+        return False
+    say("The site wanted to hear that your details are complete and right, so I confirmed that.")
+    return True
 
 
 def _buttons(found: JSHandle) -> list[_Button]:

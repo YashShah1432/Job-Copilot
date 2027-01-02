@@ -356,8 +356,11 @@ last question also offers "I don't want this job", which takes the place of aski
 - **Cards within an application** (user decision, 2027-01-02): a window that asks nothing and has one way on, such as
   Accenture's "Please review and update your profile details" with "Continue", is passed without the user, also one that comes
   late. So are "Continue where you left off" and "Stay signed in". Left to the user is every card with a question, a field, a
-  second choice such as "Cancel", or words about agreeing, sending, paying, losing something, a code or an error. At most
-  three late cards per application, and never on a portal. If the user is needed while a window is open, its text goes
+  second choice such as "Cancel", or words about agreeing, sending, paying, losing something, a code or an error.
+  One agreement is an exception (user decision, 2027-01-02): a card that only declares that the user's details are complete
+  and right, such as Accenture's after the work history, is confirmed, and the run says so. Not if it says anything more, such
+  as terms, privacy or sending, nor with "Confirm" or "Submit", nor while the page shows a button that sends the application.
+  Boxes to tick stay with the user. At most three late cards per application, and never on a portal. If the user is needed while a window is open, its text goes
   into `login_steps.log`, without numbers and email addresses.
 
 ## 3. Verification
