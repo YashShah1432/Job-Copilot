@@ -197,6 +197,8 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **Closing the window asks nothing any more**, also while JobCopilot works (user's request). The work ends in the
+  background, and a new start within those seconds waits for it.
 - 2027-01-02: **Cards such as Accenture's "Complete Your Application!" need nobody any more, and all jobs are entered** (user's
   test at Accenture, where the login and its code worked). "Add Organization" was refused because it counts as a button that
   sends the form; it is now pressed while nothing can be sent. Virtual internships are entered too, and empty parts for jobs are

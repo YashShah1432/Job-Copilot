@@ -2,7 +2,6 @@
 
 import socket
 import threading
-import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -46,10 +45,10 @@ class FakeLibrary:
     def create_window(self, title: str, address: str, **options: object) -> Any:
         self.address = address
         self.options = options
-        names = ("closing", "minimized", "restored", "maximized")
+        assert "confirm_close" not in options  # the window closes at once
+        names = ("minimized", "restored", "maximized")
         self.window = SimpleNamespace(
             events=SimpleNamespace(**{name: Event() for name in names}),
-            confirm_close=False,
             on_top=False,
             restore=lambda: self.log.append("restored"),
             maximize=lambda: self.log.append("maximized"),
@@ -130,14 +129,18 @@ def test_a_second_start_brings_the_window_to_the_front(
     assert "already open" in capsys.readouterr().out
 
 
-def test_closing_ends_the_work_that_is_going_on(port: int, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_closing_ends_the_work_without_a_question(
+    port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ended: list[bool] = []
+    answers: list[object] = []
 
     def work() -> int:
         try:
             ask_user(None, "Wait?")
         finally:
-            time.sleep(0.3)  # as when a browser is closed
+            # As when a browser is closed. Starting again now must wait, and not find a dead window.
+            answers.append(server._show_running())
             ended.append(True)
         return 0
 
@@ -152,23 +155,34 @@ def test_closing_ends_the_work_that_is_going_on(port: int, monkeypatch: pytest.M
 
     def use(library: FakeLibrary) -> None:
         apps[0].state.runner.start("next", work)
-        library.window.events.closing.fire()
-        library.log.append(f"asks first: {library.window.confirm_close}")
-        library.closed.set()
+        answers.append(server._show_running())
+        library.closed.set()  # the user presses the cross
 
     library = FakeLibrary(use)
     assert serve(monkeypatch, library) == 0
-    assert library.log == ["asks first: True"]
+    assert answers == ["shown", "closing"]
     assert ended == [True]
 
 
-def test_an_idle_window_closes_without_a_question() -> None:
+def test_a_start_while_the_last_one_ends_waits_for_it(
+    port: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("JOB_COPILOT_DATA_DIR", str(tmp_path))
+    old = socket.socket()
+    old.bind(("127.0.0.1", port))
+    monkeypatch.setattr(server, "_is_running", lambda: True)
+    monkeypatch.setattr(server, "_show_running", lambda: "closing")
+    threading.Timer(0.6, old.close).start()
+    opened = FakeLibrary(lambda library: library.closed.set())
+    assert serve(monkeypatch, opened) == 0
+    assert opened.address  # its own window
+
+
+def test_a_window_that_was_not_minimised_keeps_its_size() -> None:
     library = FakeLibrary()
-    window = Window(library, "http://127.0.0.1/", lambda: False)  # type: ignore[arg-type]
-    library.window.events.closing.fire()
-    assert library.window.confirm_close is False
+    window = Window(library, "http://127.0.0.1/")  # type: ignore[arg-type]
     window.show()
-    assert library.log == []  # it was not minimised, so its size stays
+    assert library.log == []
     window.close()
     assert library.closed.is_set()
 

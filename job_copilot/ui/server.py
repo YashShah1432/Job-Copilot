@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from collections.abc import Awaitable, Callable
 from contextlib import closing
@@ -63,6 +64,7 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.code = code_state()
     app.state.launch_token = launch_token
     app.state.show = lambda: False
+    app.state.is_closing = False
     session = secrets.token_urlsafe(32)
 
     @app.middleware("http")
@@ -108,7 +110,8 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     @app.post("/api/show")
     def show_window() -> dict[str, bool]:
         """For a second start. Tells whether there is a window, which then comes to the front."""
-        return {"shown": app.state.show()}
+        is_closing = app.state.is_closing  # without a window, but it still ends its work
+        return {"shown": not is_closing and app.state.show(), "closing": is_closing}
 
     app.include_router(router)
     app.mount("/static", StaticFiles(directory=STATIC))
@@ -161,16 +164,29 @@ def _is_taken() -> bool:
     return False
 
 
-def _show_running() -> bool:
+def _show_running() -> Literal["shown", "closing", "no window"]:
     """Bring the window of the copy that is running to the front, if it has one."""
     address = f"http://{HOST}:{PORT}"
     try:
         answer = httpx2.post(
             f"{address}/api/show", headers={"Origin": address}, timeout=5, trust_env=False
         )
-        return answer.is_success and answer.json()["shown"] is True
-    except (httpx2.HTTPError, ValueError, KeyError):
-        return False
+        about = answer.json() if answer.is_success else {}
+        if about.get("closing") is True:
+            return "closing"
+        return "shown" if about.get("shown") is True else "no window"
+    except (httpx2.HTTPError, ValueError, AttributeError):
+        return "no window"
+
+
+def _wait_until_ended() -> bool:
+    """Whether the copy that is closing has ended, which takes as long as its browser does."""
+    deadline = time.monotonic() + 2 * _STOP_SECONDS + 5
+    while _is_taken():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.2)
+    return True
 
 
 def serve() -> int:
@@ -180,13 +196,15 @@ def serve() -> int:
             return _give_up(
                 f"Another program uses port {PORT}, which JobCopilot needs. Close it and try again."
             )
-        if _show_running():
+        state = _show_running()
+        if state == "shown":
             say("JobCopilot is already open.")
             return 0
-        say("JobCopilot is already open, so its page was opened again.")
-        say("If it was updated since then, press Restart on that page.")
-        webbrowser.open(f"http://{HOST}:{PORT}/")
-        return 0
+        if state == "no window" or not _wait_until_ended():
+            say("JobCopilot is already open, so its page was opened again.")
+            say("If it was updated since then, press Restart on that page.")
+            webbrowser.open(f"http://{HOST}:{PORT}/")
+            return 0
     library = find_library()
     if library is None and is_packaged():  # nobody could end it without a window
         return _give_up(
@@ -209,8 +227,7 @@ def serve() -> int:
 
     address = f"http://{HOST}:{PORT}/?token={token}"
     if library:
-        runner: Runner = app.state.runner
-        window = Window(library, address, runner.is_busy, _look())
+        window = Window(library, address, _look())
 
         def show() -> bool:
             window.show()
@@ -221,7 +238,7 @@ def serve() -> int:
             window.close()
 
         app.state.show, app.state.restart = show, restart_window
-        return _serve_in_window(server, window, runner, must_restart)
+        return _serve_in_window(app, server, window, must_restart)
 
     say("The dashboard opens in your browser. Keep this window open, and press Ctrl+C to end it.")
 
@@ -258,7 +275,7 @@ def _give_up(reason: str) -> int:
 
 
 def _serve_in_window(
-    server: uvicorn.Server, window: Window, runner: Runner, must_restart: threading.Event
+    app: FastAPI, server: uvicorn.Server, window: Window, must_restart: threading.Event
 ) -> int:
     say("JobCopilot opens in its own window. Close that window to end it.")
     thread = threading.Thread(target=server.run, daemon=True)
@@ -270,7 +287,9 @@ def _serve_in_window(
     try:
         window.run()
     finally:
+        app.state.is_closing = True
         # Lets a run close its browser and save the login first.
+        runner: Runner = app.state.runner
         runner.stop()
         runner.wait(_STOP_SECONDS)
         server.should_exit = True

@@ -2,16 +2,11 @@
 
 import logging
 import sys
-from collections.abc import Callable
 from types import ModuleType
 from typing import Literal
 
 TITLE = "JobCopilot"
 _SKY = {"night": "#050b16", "day": "#dfeafa"}  # the page's own, so that nothing flashes
-_CLOSE_WHILE_WORKING = (
-    "JobCopilot is still working. If you close it now, the work stops and the browser window it"
-    " opened is closed. Nothing is submitted.\n\nClose it anyway?"
-)
 _LOG = logging.getLogger(__name__)
 
 
@@ -34,7 +29,6 @@ class Window:
         self,
         library: ModuleType,
         address: str,
-        is_working: Callable[[], bool],
         look: Literal["night", "day"] = "night",
     ) -> None:
         self._library = library
@@ -50,18 +44,16 @@ class Window:
             text_select=True,
             background_color=_SKY[look],
         )
-        self._is_working = is_working
         self._minimised = False
         self._is_full = True
         events = self._window.events
-        events.closing += self._before_closing
         events.minimized += lambda: self._remember(minimised=True, full=self._is_full)
         events.restored += lambda: self._remember(minimised=False, full=False)
         events.maximized += lambda: self._remember(minimised=False, full=True)
 
     def run(self) -> None:
-        """Show the window until it is closed. Only works in the main thread."""
-        self._library.start(localization={"global.quitConfirmation": _CLOSE_WHILE_WORKING})
+        """Show the window until it is closed, which asks nothing. Only in the main thread."""
+        self._library.start()
 
     def show(self) -> None:
         """Bring the window to the front."""
@@ -74,9 +66,6 @@ class Window:
 
     def close(self) -> None:
         self._window.destroy()
-
-    def _before_closing(self) -> None:
-        self._window.confirm_close = self._is_working()
 
     def _remember(self, *, minimised: bool, full: bool) -> None:
         self._minimised = minimised
