@@ -55,7 +55,8 @@ job_copilot/compiler/     LaTeX to PDF: one-page resume, cover letter
 job_copilot/automation/   browser, job search, job page reader (also at the company), assistant (one application),
                           form reader and filler, lists of jobs and skills, account pages and sign-in, cookie notices and pop-ups,
                           ending (sent, closed or failed?), click guard
-job_copilot/ui/           server (access), api (routes), runs (one run at a time), window, static (the page)
+job_copilot/ui/           server (access), api (routes), runs (one run at a time), window and its top bar,
+                          static (the page)
 job_copilot/templates/    bundled resume and letter templates and practice form
 packaging/                PyInstaller build and icon of the Windows program
 tests/                    pytest suite

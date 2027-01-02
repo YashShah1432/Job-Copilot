@@ -197,6 +197,13 @@ weekday there may be more, so count again before deciding:
 
 ## Latest Changes
 
+- 2027-01-02: **Slow pages.** A list that the site draws anew just before the click is read again; it ended the whole run
+  before. Fields that come just after the filling are filled too. Both came up as tests that failed on a busy computer.
+- 2027-01-02: **The bar at the top of the window is 40 pixels high, like a browser's** (user's request; Windows' own was 23
+  in a full window and cannot be changed). `ui/top_bar.py` draws logo, name and the three buttons natively above the page, so
+  they work while a dialog is open. Moving, double click, pulling the edges, the window menu and a taskbar that hides
+  itself work as before. If it fails, the bar of Windows stays. The choice of layouts when the mouse rests on the
+  Maximize button is gone; Win+Z and dragging to an edge still arrange windows.
 - 2027-01-02: **Accenture's "Please specify the name" is filled, so "Add Organization" works** (user's report). That field
   searches a list too, and JobCopilot emptied it when the company was not in there; the button stays off without the name.
   The name is now typed with real keys and stays. An entry saved as "Others" without a name counts as empty. Jobs the

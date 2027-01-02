@@ -6,8 +6,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
+from types import ModuleType, SimpleNamespace
+from typing import Any, cast
 
 import httpx2
 import pytest
@@ -46,7 +46,7 @@ class FakeLibrary:
         self.address = address
         self.options = options
         assert "confirm_close" not in options  # the window closes at once
-        names = ("minimized", "restored", "maximized")
+        names = ("minimized", "restored", "maximized", "before_show")
         self.window = SimpleNamespace(
             events=SimpleNamespace(**{name: Event() for name in names}),
             on_top=False,
@@ -199,3 +199,36 @@ def test_restart_closes_the_window_and_starts_the_new_program(
             page.post(f"{address}/api/restart").raise_for_status()
 
     assert serve(monkeypatch, FakeLibrary(use)) == 5
+
+
+def test_the_bar_follows_the_look_of_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    bar = SimpleNamespace(paint_soon=seen.append)
+
+    def put(form: object, look: str) -> object:
+        seen.append(f"{form} by {look}")
+        return bar
+
+    library = FakeLibrary()
+    window = Window(cast(ModuleType, library), "http://127.0.0.1/", "day")
+    window.paint("night")  # before there is a bar
+    library.window.native = "form"
+    monkeypatch.setattr("job_copilot.ui.window.TopBar", put)
+    library.window.events.before_show.fire()
+    window.paint("day")
+    assert seen == ["form by night", "day"]
+
+
+def test_without_an_own_bar_the_one_of_windows_stays(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fail(*_: object) -> None:
+        raise RuntimeError("no such part")
+
+    library = FakeLibrary()
+    window = Window(cast(ModuleType, library), "http://127.0.0.1/")
+    library.window.native = None
+    monkeypatch.setattr("job_copilot.ui.window.TopBar", fail)
+    library.window.events.before_show.fire()
+    window.paint("day")
+    assert "keeps the bar of Windows" in caplog.text

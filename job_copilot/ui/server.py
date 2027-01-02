@@ -64,6 +64,7 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.code = code_state()
     app.state.launch_token = launch_token
     app.state.show = lambda: False
+    app.state.paint = lambda look: None
     app.state.is_closing = False
     session = secrets.token_urlsafe(32)
 
@@ -238,6 +239,7 @@ def serve() -> int:
             window.close()
 
         app.state.show, app.state.restart = show, restart_window
+        app.state.paint = window.paint
         return _serve_in_window(app, server, window, must_restart)
 
     say("The dashboard opens in your browser. Keep this window open, and press Ctrl+C to end it.")

@@ -3,7 +3,8 @@
 import logging
 import sys
 from types import ModuleType
-from typing import Literal
+
+from job_copilot.ui.top_bar import Look, TopBar
 
 TITLE = "JobCopilot"
 _SKY = {"night": "#050b16", "day": "#dfeafa"}  # the page's own, so that nothing flashes
@@ -29,7 +30,7 @@ class Window:
         self,
         library: ModuleType,
         address: str,
-        look: Literal["night", "day"] = "night",
+        look: Look = "night",
     ) -> None:
         self._library = library
         library.settings["ALLOW_DOWNLOADS"] = True
@@ -46,7 +47,10 @@ class Window:
         )
         self._minimised = False
         self._is_full = True
+        self._look: Look = look
+        self._bar: TopBar | None = None
         events = self._window.events
+        events.before_show += self._put_bar
         events.minimized += lambda: self._remember(minimised=True, full=self._is_full)
         events.restored += lambda: self._remember(minimised=False, full=False)
         events.maximized += lambda: self._remember(minimised=False, full=True)
@@ -63,6 +67,18 @@ class Window:
             self._window.restore()
         self._window.on_top = True
         self._window.on_top = False
+
+    def paint(self, look: Look) -> None:
+        """Let the bar at the top fit to the page, which just changed its look."""
+        self._look = look
+        if self._bar:
+            self._bar.paint_soon(look)
+
+    def _put_bar(self) -> None:
+        try:
+            self._bar = TopBar(self._window.native, self._look)
+        except Exception:  # parts of Windows can fail in many ways, and its own bar does as well
+            _LOG.exception("The window keeps the bar of Windows")
 
     def close(self) -> None:
         self._window.destroy()

@@ -614,11 +614,12 @@ def choose_job_types(chosen: ChosenTypes) -> dict[str, Any]:
 
 
 @router.put("/look")
-def choose_look(chosen: ChosenLook) -> dict[str, str]:
+def choose_look(chosen: ChosenLook, request: Request) -> dict[str, str]:
     """Show the dashboard by night or by day from now on."""
     config = _config()
     config.look = chosen.look
     save_settings(get_user_data_dir() / "config.json", config)
+    request.app.state.paint(config.look)  # the bar of the window too
     return {"look": config.look}
 
 
