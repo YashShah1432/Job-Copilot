@@ -743,6 +743,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 | `GET /api/insights` | Missing skills, results per site and kind of job, why jobs were left out |
 | `GET /api/replies`; `DELETE /api/replies/{id}` | Last answers and silent applications; an email about something else |
 | `POST /api/jobs/{id}/standing`, `/reminder` | What the user heard; write a reminder, or `dismiss` it |
+| `GET, PUT /api/background`; `POST /api/end` | What goes on without the window; end JobCopilot, 409 during a run |
 | `GET /api/companies`; `POST /api/companies/find` | Suggested career pages; look one up by name or link |
 | `GET, PUT /api/resume`; `GET /api/resume.pdf` | Base resume. `PUT` never changes the points of jobs |
 | `PUT /api/resume/experience/{n}` | Correct and confirm the points of one job |
@@ -759,7 +760,7 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
 - Submitting applications, or an unattended mode
 - Solving CAPTCHAs, stealth plugins, proxies or fingerprint spoofing
 - Codes from a phone or an authenticator app
-- Hirect; mobile apps
+- Hirect; an app from a store (the phone shows the same dashboard, see section 10)
 - Multiple users, hosting, or cloud sync
 - Messages to recruiters
 - Installers for macOS and Linux (the code stays portable; packaging is Windows first)
@@ -780,3 +781,39 @@ as text, never as HTML. Secrets are never returned. Errors use `{"detail": "..."
     prepared in advance, noticing sent applications, daily search, replies and follow-ups, skill gaps and
     results, cover letter and interview sheet, SmartRecruiters and
     Taleo jobs (done), iCIMS
+
+## 10. On the phone
+
+User request (2027-01-02): not to depend on the laptop. The laptop keeps doing the work, and an Android phone
+(version 13 or newer) is a second window into the same program. There is one server, one database and one run, so both always
+show the same. Nothing is copied to a cloud.
+
+Built one step at a time. The user looks at each step before the next one starts.
+
+1. **Background running, pairing, phone layout.** See below.
+2. **Notifications and answers.** Messages on the phone for new suitable jobs, open questions, applications that are
+   ready or sent, answers from companies, a login that is needed, and the AI limit. Questions are answered there.
+3. **Swiping, sharing, queue.** Jobs are taken or skipped one by one, a link is shared from another app, and a job
+   that needs the user no longer holds up the others.
+4. **Review and live view**, then summaries in the morning and evening and quiet hours. The live view shows on the phone what
+   happens in the laptop's browser, at any time during a run. When it is the user's turn, they take over from the phone:
+   tap, type and scroll, for a robot check, a code or any field, without going to the laptop. Every tap is the
+   user's own. JobCopilot never solves a robot check and never taps by itself through this way.
+   Still open: whether the user's own tap may also press the final Submit button. Until they say so, it may not.
+
+### In the background
+- Closing the window hides it at once. JobCopilot stays as an icon near the clock, whose menu opens or ends it, and work
+  goes on. A switch on the Phone page brings back the old way, where closing ends it.
+- JobCopilot can start with Windows, without its window (`--background`). Off until the user switches it on.
+- The laptop does not fall asleep by itself during a run, or, if the user wants that, while it is plugged in.
+
+### The way in
+- The server still binds to loopback only. Tailscale Serve, which the user installs, passes requests from the user's own devices on to it
+  over HTTPS. `core/tailscale.py` switches it on and off and never uses Funnel, which would open it to the internet.
+- Being in the same Tailscale network is not enough. Each phone is paired once: the laptop shows a QR code with a secret that works once
+  and for five minutes, and the phone gets its own cookie for it. Only a hash of that is kept (`core/phones.py`).
+  The laptop lists the phones and can remove each one, which works at once.
+- A phone may not change secrets or who gets in: saved logins, AI keys, Gmail, pairing, restarting and ending the
+  program stay on the laptop. Every route is listed as one or the other, and a test fails for a new one that is not.
+- The phone can ask for a fingerprint, a face or its screen lock before it shows anything (WebAuthn). The server checks it, and it
+  counts for a limited time.
