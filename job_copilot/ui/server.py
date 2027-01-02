@@ -17,12 +17,11 @@ from urllib.parse import urlsplit
 
 import httpx2
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
-from starlette.middleware.trustedhost import TrustedHostMiddleware
+from pydantic import BaseModel, Field, ValidationError
 
 from job_copilot import __version__
 from job_copilot.console import say
@@ -30,9 +29,10 @@ from job_copilot.core.background import Waker, load_background, save_background
 from job_copilot.core.health import HealthReport, code_state, run_health_checks
 from job_copilot.core.notification import notify
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.phones import PhoneBook
 from job_copilot.core.settings import Config, load_settings
 from job_copilot.packaged import is_packaged, show_message
-from job_copilot.ui.api import SHOWN_ERRORS, judge_again, router
+from job_copilot.ui.api import SHOWN_ERRORS, judge_again, laptop_router, router
 from job_copilot.ui.runs import Runner
 from job_copilot.ui.window import Window, find_library
 
@@ -40,7 +40,13 @@ HOST = "127.0.0.1"
 PORT = 8765
 COOKIE = "jobcopilot"
 STATIC = Path(__file__).parent / "static"
+# It can only be sent over HTTPS, and only to this very address.
+PHONE_COOKIE = "__Host-jobcopilot-phone"
+_KEPT_SECONDS = 400 * 24 * 3600  # Chrome keeps no cookie for longer. Each visit counts anew.
+_LAPTOP_HOSTS = (HOST, "localhost")
 _OPEN = ("/", "/api/health", "/api/show")  # paths that work without the cookie
+# The same for a phone. Chrome asks for some of them without telling who it is.
+_OPEN_TO_PHONES = ("/", "/pair", "/api/pair")
 _STOP_SECONDS = 10
 _HEADERS = {
     # Job texts come from strangers, so nothing but our own files may run or load.
@@ -70,15 +76,32 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     app.state.end = lambda: None
     app.state.waker = Waker(get_user_data_dir())
     app.state.is_closing = False
+    phones = app.state.phones = PhoneBook(get_user_data_dir())
     session = secrets.token_urlsafe(32)
 
     @app.middleware("http")
     async def protect(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        known = secrets.compare_digest(request.cookies.get(COOKIE, "").encode(), session.encode())
-        if not known and request.url.path not in _OPEN:
-            response: Response = JSONResponse({"detail": "Open JobCopilot again."}, 401)
+        host = request.headers.get("host", "").rpartition(":")[0] or request.headers.get("host")
+        from_phone = host not in _LAPTOP_HOSTS
+        if from_phone and not (phones.host and request.headers.get("host") == phones.host):
+            # So that a website cannot reach this server by DNS rebinding.
+            return Response("Invalid host header", 400)
+        path, phone = request.url.path, None
+        if from_phone:
+            phone = phones.find(request.cookies.get(PHONE_COOKIE, ""))
+            known = phone is not None
+            is_open = path in _OPEN_TO_PHONES or path.startswith("/static/")
+        else:
+            cookie = request.cookies.get(COOKIE, "")
+            known = secrets.compare_digest(cookie.encode(), session.encode())
+            is_open = path in _OPEN
+        request.state.from_phone = from_phone
+        request.state.phone = phone
+        if not known and not is_open:
+            detail = "Connect this phone again." if from_phone else "Open JobCopilot again."
+            response: Response = JSONResponse({"detail": detail}, 401)
         elif request.method not in ("GET", "HEAD") and not _is_own_page(request):
             response = JSONResponse({"detail": "This request came from another page."}, 403)
         else:
@@ -90,12 +113,10 @@ def create_app(launch_token: str | None = None) -> FastAPI:
             response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
         return response
 
-    # Added last, so it runs first. Rejects other hostnames, so a website cannot reach this server
-    # by DNS rebinding.
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[HOST, "localhost"])
-
     @app.get("/")
     def page(request: Request, token: str = "") -> Response:
+        if request.state.from_phone:
+            return _page_for_phone(request)
         expected = app.state.launch_token
         if token and expected and secrets.compare_digest(token.encode(), expected.encode()):
             app.state.launch_token = None
@@ -105,8 +126,24 @@ def create_app(launch_token: str | None = None) -> FastAPI:
             return response
         if not request.state.known:
             return HTMLResponse(_CLOSED, 401)
-        text = (STATIC / "index.html").read_text(encoding="utf-8")
-        return HTMLResponse(text.replace('data-look="night"', f'data-look="{_look()}"', 1))
+        return _dashboard("laptop")
+
+    @app.get("/pair")
+    def pairing_page(request: Request) -> Response:
+        """Opened by the code on the laptop. What follows the "#" stays in the phone."""
+        if not request.state.from_phone:
+            return RedirectResponse("/", 303)
+        return HTMLResponse((STATIC / "pair.html").read_text(encoding="utf-8"))
+
+    @app.post("/api/pair")
+    def pair(wanted: Pairing, request: Request, response: Response) -> dict[str, str]:
+        if not request.state.from_phone:
+            raise HTTPException(403, "Only a phone can be connected.")
+        phone, secret = phones.pair(wanted.code, wanted.name)
+        _remember_phone(response, secret)
+        message = ("A phone was connected", f"{phone.name} can now open JobCopilot.")
+        threading.Thread(target=notify, args=message, name="notify", daemon=True).start()
+        return {"name": phone.name}
 
     @app.get("/api/health")
     def health() -> HealthReport:
@@ -119,6 +156,7 @@ def create_app(launch_token: str | None = None) -> FastAPI:
         return {"shown": not is_closing and app.state.show(), "closing": is_closing}
 
     app.include_router(router)
+    app.include_router(laptop_router)
     app.mount("/static", StaticFiles(directory=STATIC))
 
     async def show(_: Request, error: Exception) -> Response:
@@ -137,6 +175,31 @@ def create_app(launch_token: str | None = None) -> FastAPI:
     return app
 
 
+class Pairing(BaseModel):
+    code: str = Field(max_length=100)
+    name: str = Field(max_length=200)
+
+
+def _remember_phone(response: Response, secret: str) -> None:
+    response.set_cookie(
+        PHONE_COOKIE, secret, max_age=_KEPT_SECONDS, secure=True, httponly=True, samesite="strict"
+    )
+
+
+def _page_for_phone(request: Request) -> Response:
+    if request.state.phone is None:
+        return HTMLResponse((STATIC / "pair.html").read_text(encoding="utf-8"))
+    response = _dashboard("phone")
+    _remember_phone(response, request.cookies[PHONE_COOKIE])
+    return response
+
+
+def _dashboard(device: Literal["laptop", "phone"]) -> Response:
+    text = (STATIC / "index.html").read_text(encoding="utf-8")
+    text = text.replace('data-look="night"', f'data-look="{_look()}"', 1)
+    return HTMLResponse(text.replace('data-device="laptop"', f'data-device="{device}"', 1))
+
+
 def _look() -> Literal["night", "day"]:
     """By night or by day. Settings that cannot be read are reported on the page itself."""
     try:
@@ -147,7 +210,8 @@ def _look() -> Literal["night", "day"]:
 
 def _is_own_page(request: Request) -> bool:
     origin = urlsplit(request.headers.get("origin", ""))
-    return origin.scheme == "http" and origin.netloc == request.headers.get("host")
+    scheme = "https" if request.state.from_phone else "http"
+    return origin.scheme == scheme and origin.netloc == request.headers.get("host")
 
 
 def _is_running() -> bool:

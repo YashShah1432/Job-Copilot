@@ -5,6 +5,7 @@ description = "Human-in-the-loop job application assistant"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=51.0.1",
     "fastapi>=0.115",
     "httpx2>=2.0",
     "jinja2>=3.1",
@@ -12,6 +13,7 @@ dependencies = [
     "pypdf>=5.0",
     "python-dotenv>=1.0",
     "pywebview>=6.0",
+    "segno>=1.6.6",
     "uvicorn>=0.32",
 ]
 

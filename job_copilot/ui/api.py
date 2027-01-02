@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx2
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+import segno
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, SecretStr
 
@@ -70,6 +71,7 @@ from job_copilot.core.job_url import PORTAL_DOMAINS, SET_ASIDE, identify_site
 from job_copilot.core.jobs import JobStatus, JobStore
 from job_copilot.core.match_score import Match, best_first, match, needs_in_short
 from job_copilot.core.paths import get_user_data_dir
+from job_copilot.core.phones import CODE_SECONDS, PairingError, PhoneBook
 from job_copilot.core.places import indian_cities
 from job_copilot.core.replies import ReplyKind, ReplyStore
 from job_copilot.core.requirements import Requirements
@@ -108,7 +110,15 @@ from job_copilot.reply_commands import check_replies, write_follow_up
 from job_copilot.search_commands import oldest_allowed
 from job_copilot.ui.runs import AlreadyRunningError, Runner
 
+
+def _stay_on_laptop(request: Request) -> None:
+    if request.state.from_phone:
+        raise HTTPException(403, "For safety, this can only be done on the laptop.")
+
+
 router = APIRouter(prefix="/api")
+# For secrets, for who gets in, and for what would end the program that the phone talks to.
+laptop_router = APIRouter(prefix="/api", dependencies=[Depends(_stay_on_laptop)])
 
 
 class Start(BaseModel):
@@ -257,6 +267,11 @@ def _follow_facts(resume: Resume, profile: Profile, now: Resume, new: Profile) -
             forget_corrections(conn, before, after)
 
 
+def _phones(request: Request) -> PhoneBook:
+    phones: PhoneBook = request.app.state.phones
+    return phones
+
+
 def _runner(request: Request) -> Runner:
     runner: Runner = request.app.state.runner
     return runner
@@ -345,7 +360,7 @@ def update(request: Request) -> dict[str, bool]:
     return {"outdated": code_state() != request.app.state.code}
 
 
-@router.post("/restart")
+@laptop_router.post("/restart")
 def restart(request: Request) -> dict[str, bool]:
     if _runner(request).snapshot()["state"] != "IDLE":
         raise HTTPException(409, "JobCopilot is still working. Stop that first, then restart.")
@@ -672,7 +687,7 @@ def read_background() -> dict[str, bool]:
     }
 
 
-@router.put("/background")
+@laptop_router.put("/background")
 def write_background(chosen: ChosenBackground, request: Request) -> dict[str, bool]:
     data_dir = get_user_data_dir()
     background = load_background(data_dir)
@@ -686,13 +701,43 @@ def write_background(chosen: ChosenBackground, request: Request) -> dict[str, bo
     return read_background()
 
 
-@router.post("/end")
+@laptop_router.post("/end")
 def end(request: Request) -> dict[str, bool]:
     """End JobCopilot for good, also if closing the window only hides it."""
     if _runner(request).snapshot()["state"] != "IDLE":
         raise HTTPException(409, "JobCopilot is still working. Stop that first, then end it.")
     threading.Timer(0.3, request.app.state.end).start()  # once this answer is sent
     return {"ending": True}
+
+
+@laptop_router.get("/phones")
+def read_phones(request: Request) -> dict[str, Any]:
+    """Who may open the dashboard from afar."""
+    phones = _phones(request)
+    return {
+        "host": phones.host,
+        "phones": [
+            phone.model_dump(mode="json", exclude={"secret_hash"}) for phone in phones.all()
+        ],
+    }
+
+
+@laptop_router.post("/phones/invite")
+def invite_phone(request: Request) -> dict[str, Any]:
+    """A picture of the link that lets in one phone. The link itself is a secret."""
+    phones = _phones(request)
+    if not phones.host:
+        raise HTTPException(409, "Connect this laptop first.")
+    # What follows the "#" never leaves the phone by itself, so it stands in no log.
+    link = f"https://{phones.host}/pair#{phones.invite()}"
+    picture = segno.make(link, error="m", micro=False).svg_data_uri(scale=8, border=3, light="#fff")
+    return {"picture": picture, "seconds": CODE_SECONDS}
+
+
+@laptop_router.delete("/phones/{phone_id}")
+def remove_phone(phone_id: str, request: Request) -> dict[str, Any]:
+    _phones(request).remove(phone_id)
+    return read_phones(request)
 
 
 @router.get("/companies")
@@ -822,7 +867,7 @@ def delete_answer(answer_id: int) -> list[dict[str, Any]]:
     return answers()
 
 
-@router.post("/gmail")
+@laptop_router.post("/gmail")
 def connect_gmail(gmail: GmailPassword) -> dict[str, bool]:
     data_dir = get_user_data_dir()
     save_gmail_login(
@@ -870,7 +915,7 @@ def read_ai() -> dict[str, Any]:
     }
 
 
-@router.post("/ai/keys/{provider}")
+@laptop_router.post("/ai/keys/{provider}")
 def connect_ai(provider: str, typed: AiKey) -> dict[str, Any]:
     if provider not in PROVIDERS:
         raise HTTPException(404, "Unknown AI provider.")
@@ -881,7 +926,7 @@ def connect_ai(provider: str, typed: AiKey) -> dict[str, Any]:
         return {"cost": float(budget.spent_here())}
 
 
-@router.delete("/ai/keys/{provider}")
+@laptop_router.delete("/ai/keys/{provider}")
 def disconnect_ai(provider: str) -> dict[str, bool]:
     if provider not in PROVIDERS:
         raise HTTPException(404, "Unknown AI provider.")
@@ -909,7 +954,7 @@ def read_site_login() -> dict[str, Any]:
         }
 
 
-@router.put("/site-login")
+@laptop_router.put("/site-login")
 def write_site_login(changed: ChangedLogin) -> dict[str, Any]:
     data_dir = get_user_data_dir()
     if changed.password is not None:
@@ -927,7 +972,7 @@ def write_site_login(changed: ChangedLogin) -> dict[str, Any]:
     return read_site_login()
 
 
-@router.delete("/site-login")
+@laptop_router.delete("/site-login")
 def delete_site_login() -> dict[str, Any]:
     forget_site_login(get_user_data_dir())
     return read_site_login()
@@ -940,6 +985,7 @@ SHOWN_ERRORS = (
     DailyBudgetReachedError,
     EmailError,
     LatexError,
+    PairingError,
     ScheduleError,
     VaultError,
     ValueError,

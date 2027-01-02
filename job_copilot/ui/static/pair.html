@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" data-look="night" data-device="phone">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050b16">
+<title>Connect this phone - JobCopilot</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/pair.js" type="module"></script>
+</head>
+<body>
+<div id="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+<main id="view">
+  <section class="card stack">
+    <img src="/static/icon.svg" alt="" width="56" height="56">
+    <h1>Connect this phone</h1>
+    <form id="connect" class="stack" hidden>
+      <p class="soft">This phone can then see your jobs, answer questions and start JobCopilot on your laptop.</p>
+      <label><b>Name of this phone</b><input id="name" maxlength="60" required></label>
+      <button class="go">Connect</button>
+    </form>
+    <p id="how" class="soft" hidden>On your laptop, open JobCopilot and go to the Phone page. Press Connect a phone, then scan the code there with this phone's camera.</p>
+    <p id="problem" class="doubt" role="alert" hidden></p>
+  </section>
+</main>
+</body>
+</html>
