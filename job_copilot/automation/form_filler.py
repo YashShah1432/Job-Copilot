@@ -399,8 +399,9 @@ def _pick_from_list(field: Field, answer: str) -> bool:
         if not close and (index := _match([answer], texts, field.question)) is not None:
             close = [without_accents(texts[index])]
         if name := wanted if wanted in options else close[0] if len(close) == 1 else None:
-            choose_option(options[name])
-            return True
+            with contextlib.suppress(Error):  # drawn anew just now, so look again
+                choose_option(options[name])
+                return True
         if len(close) > 1:
             break
         field.frame.wait_for_timeout(100)

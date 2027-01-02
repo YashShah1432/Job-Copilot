@@ -669,7 +669,9 @@ def leave_list(box: ElementHandle) -> None:
 
 
 def choose_option(option: ElementHandle) -> None:
-    """Pick an entry in an open list."""
+    """Pick an entry in an open list. Raises Error if the site has just drawn the list anew."""
+    if not option.evaluate("el => el.isConnected"):
+        raise Error("The list was drawn anew")
     if not option.evaluate(_IS_PLAIN_OPTION):
         raise UnsafeClickError("Not a list option")
     option.click()

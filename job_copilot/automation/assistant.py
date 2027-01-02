@@ -175,6 +175,7 @@ def fill_open_form(
     ApplicationEndedError once the site shows that the application was sent or cannot be.
     """
     moved_on = is_begun = has_waited = False
+    looked_at: list[str] = []
     cards = 0
     go_to_form(context)
     for _ in range(MAX_STEPS):
@@ -223,6 +224,9 @@ def fill_open_form(
             _wait_until_loaded(page)
             continue
         has_waited = has_waited and not questions
+        if questions != looked_at and not (result.filled or result.left or result.skipped):
+            looked_at = questions  # they may have come after the filling
+            continue
         has_next = _steady(page, partial(shows_next, in_dialog=in_dialog))
         if not questions and moved_on and not has_next:  # the last step only shows a summary
             if not _review(page, result.filled, ask, book, company):

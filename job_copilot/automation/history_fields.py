@@ -317,8 +317,9 @@ def _pick(
         shown = [(option, normalise(option.inner_text())) for option in _options(item)]
         for option, name in shown:
             if name in wanted or any(is_same_company(name, other) for other in accepted[:1]):
-                choose_option(option)
-                return True
+                with contextlib.suppress(Error):  # drawn anew just now, so look again
+                    choose_option(option)
+                    return True
         names = "|".join(name for _, name in shown)
         if names == seen and (shown or passed > EMPTY_WAIT_SECONDS):  # complete, without it
             break

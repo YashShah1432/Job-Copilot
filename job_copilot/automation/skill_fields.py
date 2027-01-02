@@ -150,7 +150,12 @@ def _add(page: Page, field: Field, choice: SkillChoice, before: int) -> bool:
         option = _find(page, field, choice)
         if option is None:
             continue
-        choose_option(option)
+        try:
+            choose_option(option)
+        except Error:  # drawn anew just now, so look again
+            if (option := _find(page, field, choice)) is None:
+                continue
+            choose_option(option)
         for _ in range(10):
             page.wait_for_timeout(PAUSE_MS)
             if len(_entries(element)) > before:

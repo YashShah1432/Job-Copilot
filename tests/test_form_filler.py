@@ -1,11 +1,12 @@
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.sync_api import Error, Page
 
-from job_copilot.automation import assistant
+from job_copilot.automation import assistant, form_filler
 from job_copilot.automation.assistant import (
     Report,
     RunState,
@@ -15,6 +16,7 @@ from job_copilot.automation.assistant import (
     find_problem,
     open_page,
 )
+from job_copilot.automation.click_guard import choose_option
 from job_copilot.automation.form_filler import fill_form, is_resume_upload
 from job_copilot.automation.form_reader import read_form
 from job_copilot.browser_commands import PRACTICE_FORM
@@ -606,6 +608,52 @@ def test_a_page_that_still_loads_is_no_reason_to_ask(
     fill_open_form(page.context, book, lambda _, report: seen.append(report.state))
     assert seen == [RunState.PAUSED_REVIEW]
     assert page.locator("input").input_value()
+
+
+def test_fields_that_come_just_after_the_filling_are_filled(
+    site: Callable[..., Page], book: AnswerBook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = site({URL: "<main></main>"})
+    form = "<label>First name* <input required></label><button type=button>Submit</button>"
+    fill = fill_form
+    calls: list[int] = []
+
+    def fill_and_show(*args: Any, **options: Any) -> Any:
+        result = fill(*args, **options)
+        calls.append(len(result.filled))
+        if len(calls) == 1:
+            page.evaluate("html => { document.querySelector('main').innerHTML = html; }", form)
+        return result
+
+    monkeypatch.setattr(assistant, "fill_form", fill_and_show)
+    seen: list[RunState] = []
+    fill_open_form(page.context, book, lambda _, report: seen.append(report.state))
+    assert (seen, calls) == ([RunState.PAUSED_REVIEW], [0, 1])
+
+
+def test_a_list_drawn_anew_before_the_click_is_read_again(
+    site: Callable[..., Page], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    form = """<label>City <input role=combobox aria-controls=all></label>
+      <div id=all role=listbox></div><script>
+      const draw = () => { all.innerHTML = '<div role=option>Pune</div>';
+        all.firstChild.onclick = () => { document.querySelector('input').value = 'Pune!'; }; };
+      draw(); </script>"""
+    page = site({URL: form})
+    [field] = read_form(page)
+    choose = choose_option
+    tries: list[Any] = []
+
+    def choose_late(option: Any) -> None:
+        tries.append(option)
+        if len(tries) == 1:
+            page.evaluate("draw()")
+        choose(option)
+
+    monkeypatch.setattr(form_filler, "choose_option", choose_late)
+    assert form_filler._pick_from_list(field, "Pune")
+    assert len(tries) == 2
+    assert page.locator("input").input_value() == "Pune!"
 
 
 def test_a_declaration_between_two_steps_needs_nobody(
